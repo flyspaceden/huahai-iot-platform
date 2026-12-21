@@ -81,7 +81,7 @@ def parse_request(payload):
             and _int(body["expires_at_ms"], 946684800000, 4102444800000)
             and _uuid(body["request_id"])
             and ((body["direction"] in _DIRECTIONS) if step else body["direction"] is None)
-            and ((body["step"] in STEPS) if step else body["step"] is None)
+            and ((body["step"] in ("SMALL", "LARGE")) if step else body["step"] is None)
         )
     if not good:
         raise CameraError("CAMERA_PTZ_PAYLOAD_INVALID")
@@ -113,7 +113,11 @@ def _zoom_scale():
 
 
 def to_device(pan, tilt, zoom):
-    return _round(pan * PAN_SCALE), _round(tilt * TILT_SCALE), _round(zoom * _zoom_scale())
+    return (
+        _round(pan * PAN_SCALE) % (360 * PAN_SCALE),
+        _round(tilt * TILT_SCALE),
+        _round(zoom * _zoom_scale()),
+    )
 
 
 def from_device(pan, tilt, zoom):
@@ -127,18 +131,44 @@ def _captured_at(unix_ms):
 
 
 class _Sink:
-    """预览收进内存；超过 MAX_PREVIEW_BYTES 抛错，Snapshot 收拾连接后交回来算拍失败。"""
+    """预览收进内存：按收到的段原样存成列表（不拼成一大块、不反复搬），边收边算 sha256。
+    超过 MAX_PREVIEW_BYTES 抛错，Snapshot 收拾连接后交回来算拍失败。read 按游标一段段交给 PUT。"""
 
     def __init__(self):
-        self.data = bytearray()
+        self.parts = []
+        self.size = 0
+        self.hash = hashlib.sha256()
+        self.rewind()
 
     def write(self, part):
-        if len(self.data) + len(part) > MAX_PREVIEW_BYTES:
+        if self.size + len(part) > MAX_PREVIEW_BYTES:
             raise CameraError("PREVIEW_TOO_LARGE")
-        self.data += part
+        if type(part) is not bytes:
+            part = bytes(part)
+        self.parts.append(part)
+        self.hash.update(part)
+        self.size += len(part)
 
     def abort(self):
-        self.data = bytearray()
+        self.parts = []
+        self.size = 0
+
+    def rewind(self):
+        self.index = 0
+        self.offset = 0
+
+    def read(self, want):
+        """最多 want 字节，不跨段；读完回 b""。"""
+        if self.index >= len(self.parts):
+            return b""
+        part = self.parts[self.index]
+        whole = self.offset == 0 and len(part) <= want
+        piece = part if whole else part[self.offset : self.offset + want]
+        self.offset += len(piece)
+        if self.offset >= len(part):
+            self.index += 1
+            self.offset = 0
+        return piece
 
 
 class PtzJob:
@@ -169,7 +199,6 @@ class PtzJob:
         self.digest = None
         self.captured_at = None
         self.put = None
-        self.sent = 0
         self.begins = 0
         action = request["action"]
         if action == "END":
@@ -231,15 +260,15 @@ class PtzJob:
 
     def _start(self, phase, path=None):
         camera = self.camera
-        args = (camera["address"], camera["user"], camera["password"])
+        address, user, password = camera["address"], camera["user"], camera["password"]
         if phase == SNAP:
             self.sink = _Sink()
             self.captured_at = _captured_at(self.start_ms + self._since_start())
-            self.job = Snapshot(*args, self.sink, self.clock, self.socket)
+            self.job = Snapshot(address, user, password, self.sink, self.clock, self.socket)
         elif phase == READ:
-            self.job = Status(*args, self.clock, self.socket)
+            self.job = Status(address, user, password, self.clock, self.socket)
         else:
-            self.job = Command(*args, path, self.clock, self.socket)
+            self.job = Command(address, user, password, path, self.clock, self.socket)
         self.phase = phase
 
     def _run(self, left):
@@ -269,7 +298,7 @@ class PtzJob:
         elif phase == READ:
             self._read(value)
         elif phase == SNAP:
-            self.digest = hashlib.sha256(self.sink.data).digest()
+            self.digest = self.sink.hash.digest()
             self.phase = REPORT
         return True
 
@@ -317,24 +346,24 @@ class PtzJob:
 
     def _begin(self):
         self.begins += 1
-        data = self.sink.data
+        size = self.sink.size
         try:
             answer = self.uplink.preview_begin(
                 self.request["request_id"],
                 self.captured_at,
-                len(data),
+                size,
                 binascii.hexlify(self.digest).decode(),
             )
             if type(answer) is not dict or answer.get("state") != "UPLOAD":
                 self._end()  # DONE / REJECTED / 看不懂：都结束
                 return
             self.put = self.uplink.start_put(
-                answer.get("upload_id"), answer.get("grant"), len(data), kind="camera-previews"
+                answer.get("upload_id"), answer.get("grant"), size, kind="camera-previews"
             )
         except Exception:  # noqa: BLE001 - 平台回绝或网络不通
             self._again(True)
             return
-        self.sent = 0
+        self.sink.rewind()
         self.phase = PUT
 
     def _again(self, retry):
@@ -344,13 +373,8 @@ class PtzJob:
         else:
             self._end()
 
-    def _chunk(self, want):
-        piece = bytes(self.sink.data[self.sent : self.sent + want])
-        self.sent += len(piece)
-        return piece
-
     def _put(self, left):
-        result = self.put.step(self._chunk, left)
+        result = self.put.step(self.sink.read, left)
         if result is None:
             return False
         status, reason = result

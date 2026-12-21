@@ -61,6 +61,7 @@ class Dome:
         self.wrong_password = False
         self.reject_moves = False
         self.photo_size = 60000
+        self.recv_bytes = None  # 每次 recv 最多给多少字节（默认按调用方要的）
         self.requests = []  # (时刻, 路径, 带认证)
         self.connects = 0
 
@@ -115,6 +116,7 @@ class Conn:
         self.dome.clock.ms += 5
         if self.dome.silent:
             raise OSError(11)
+        size = min(size, self.dome.recv_bytes or size)
         part, self.reply = self.reply[:size], self.reply[size:]
         return part
 
@@ -152,6 +154,9 @@ class Put:
         platform.events.append(("put", platform.clock.ms, self.upload_id))
         if platform.put_answer is not None:
             return platform.put_answer
+        if platform.fail_first_put:
+            platform.fail_first_put = None
+            return (401, "GRANT_INVALID")
         begun = platform.begins[-1]
         assert len(data) == begun["byte_size"] and hashlib.sha256(data).hexdigest() == begun["sha256"]
         platform.received.append(data)
@@ -166,6 +171,7 @@ class Platform:
         self.received = []
         self.put_answer = None  # 例如 (503, None)：PUT 一直失败
         self.begin_state = "UPLOAD"
+        self.fail_first_put = None
 
     def preview_begin(self, request_id, captured_at, byte_size, sha256):
         self.clock.ms += TLS_MS
@@ -255,6 +261,8 @@ def test_parse_request_exact_keys():
         payload(request_id="not-a-uuid"),
         payload(direction="SPIN"),
         payload(expires_at_ms="soon"),
+        payload(step=["SMALL"]),
+        payload(direction={"a": 1}),
         b"[]",
         b"\xff",
     ]
@@ -275,6 +283,7 @@ def test_next_position_small_and_large():
     assert ptz.next_position(0, 0, 20, "ZOOM_IN", "LARGE") == (0, 0, ptz.ZOOM_MAX)
     assert ptz.next_position(0, 0, 1, "ZOOM_OUT", "SMALL") == (0, 0, 1)
     assert ptz.to_device(234.4, -3.6, 6.25) == (234, -4, 6)
+    assert ptz.to_device(359.6, 0, 1) == (0, 0, 1)
     assert ptz.from_device(234, -4, 6) == (234.0, -4.0, 6.0)
 
 
@@ -431,3 +440,20 @@ def test_each_step_under_budget(action, direction, step):
     rig.run()
     assert rig.reports and rig.reports[0][0] == "OK"
     assert max(rig.durations) <= 300
+
+
+def test_preview_in_many_odd_chunks_uploads_identical_bytes():
+    rig = Rig()
+    rig.dome.recv_bytes = 1000  # 段比 PUT 的 4096 小，PUT 要跨段读
+    rig.dome.photo_size = 123457
+    rig.run()
+    assert rig.reports[0][0] == "OK"
+    assert rig.platform.received == [jpeg(123457)]
+    assert rig.platform.begins[0]["sha256"] == hashlib.sha256(jpeg(123457)).hexdigest()
+
+
+def test_reupload_after_grant_invalid_sends_whole_preview_again():
+    rig = Rig()
+    rig.platform.fail_first_put = True
+    rig.run()
+    assert len(rig.platform.begins) == 2 and rig.platform.received == [jpeg()]
