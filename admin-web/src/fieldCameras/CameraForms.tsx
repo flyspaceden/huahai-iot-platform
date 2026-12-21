@@ -155,7 +155,7 @@ function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; o
   const [draft, setDraft] = useState<Schedule>(box.schedule ?? DEFAULT_SCHEDULE)
   const { busy, error, submit } = useSubmit(api, onSaved)
   const save = () => submit(() => {
-    if (!draft.capture_hours.length || draft.capture_hours.length > 12) return '每天拍 1–12 次。'
+    if (!draft.capture_hours.length) return '至少选一个钟点。'
     if (!draft.night_start || !draft.night_end) return '请填写夜间时段。'
     const { version, ...plan } = draft
     const sorted = (hours: number[]) => [...hours].sort((a, b) => a - b)

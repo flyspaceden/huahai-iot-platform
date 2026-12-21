@@ -9,6 +9,8 @@ import { PtzPanel, ptzBlockedText } from './PtzPanel'
 import './fieldCameras.css'
 
 const ROUND_LABEL: Record<RoundState, string> = { COMPLETE: '收齐', PARTIAL: '部分', NOT_RECEIVED: '没收到', WAITING: '等待中' }
+/** 没收到但缺的每张盒子都报了原因：盒子拍了、相机没拍成，叫“没拍到”。 */
+const roundLabel = (round: Round) => round.state === 'NOT_RECEIVED' && round.missing.length > 0 && round.missing.every(item => item.reason) ? '没拍到' : ROUND_LABEL[round.state]
 const REASON_LABEL: Record<string, string> = { UNREACHABLE: '连不上相机', AUTH_FAILED: '相机密码不对', TIMEOUT: '相机没响应', CARD_FULL: '存储卡满了' }
 const cameraColumns: TableColumn<Camera>[] = [
   { key: 'slot_no', title: '编号', width: 72, render: camera => `${camera.slot_no}号` },
@@ -27,7 +29,7 @@ function Rounds({ box }: { box: CameraBox }) {
   if (!box.rounds_today.length) return null
   return <div className="field-cameras-rounds" role="group" aria-label={`${box.name}今天各轮次`}>
     {box.rounds_today.map(round => <button key={round.scheduled_at} type="button" className="field-cameras-round" data-state={round.state} title={missingText(round).join('\n') || undefined} aria-expanded={round.missing.length ? open === round.scheduled_at : undefined} disabled={!round.missing.length} onClick={() => setOpen(open === round.scheduled_at ? '' : round.scheduled_at)}>
-      <strong>{minuteText(round.scheduled_at).slice(-5)}</strong>{' '}<span>{ROUND_LABEL[round.state]}{round.state === 'PARTIAL' && ` ${round.received}/${round.expected}`}</span>
+      <strong>{minuteText(round.scheduled_at).slice(-5)}</strong>{' '}<span>{roundLabel(round)}{round.state === 'PARTIAL' && ` ${round.received}/${round.expected}`}</span>
     </button>)}
     {shown && <ul className="field-cameras-missing">{missingText(shown).map((text, index) => <li key={index}>{text}</li>)}</ul>}
   </div>
