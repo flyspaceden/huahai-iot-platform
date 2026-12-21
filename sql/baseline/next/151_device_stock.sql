@@ -21,9 +21,9 @@
 --   并发：出库按编号顺序锁设备行再核对状态，部分唯一索引兜底；配件锁型号行后核对结存；
 --   后台写调用是 SERIALIZABLE，撞上时另一方得到 STOCK_DEVICE_TAKEN 或序列化冲突，整张单不保存。
 --
--- 依赖 007（farm.reject_history_mutation）、016（admin_rpc.role_settings_actor）、070（admin_rpc.insurer_command_key）。
+-- 依赖 007（farm.reject_history_mutation）、016（admin_rpc.role_settings_actor）、070（admin_rpc.insurer_command_key）、110（billing.features，加一行 STOCK_DOCUMENT）。
 -- 只新增，不改现有表和函数。可重复执行。
--- 回退：sql/baseline/next/rollback/151_device_stock_down.sql（已有进货单或出库单时拒绝）
+-- 回退：sql/baseline/next/rollback/151_device_stock_down.sql（已有进货单、出库单或配件盘点时拒绝）
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -1826,5 +1826,10 @@ BEGIN
            ELSE 'huahai_admin_rpc_owner' END);
   END LOOP;
 END $$;
+
+-- 拍单识别的大模型花费算平台的（billing.features 见 110）；后台页面上改过的不覆盖
+INSERT INTO billing.features(system_code, feature_code, name, payer, multiplier, updated_by)
+VALUES ('IOT', 'STOCK_DOCUMENT', '进出库拍单识别', 'PLATFORM', 1, 'migration-151')
+ON CONFLICT DO NOTHING;
 
 COMMIT;
