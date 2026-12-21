@@ -595,8 +595,8 @@ CREATE OR REPLACE FUNCTION stock._receipt_row(p_receipt uuid) RETURNS jsonb
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
   SELECT jsonb_build_object('receipt_id', r.receipt_id, 'receipt_no', r.receipt_no, 'received_on', r.received_on,
-    'supplier', r.supplier, 'contract_no', r.contract_no, 'status', r.status, 'version', r.version)
-    || stock._line_totals(r.receipt_id, NULL)
+    'supplier', r.supplier, 'contract_no', r.contract_no, 'status', r.status, 'version', r.version,
+    'total_amount', stock._money_text(r.total_amount)) || stock._line_totals(r.receipt_id, NULL)
   FROM stock.receipts r WHERE r.receipt_id = p_receipt
 $$;
 
@@ -605,7 +605,7 @@ CREATE OR REPLACE FUNCTION stock._receipt(p_receipt uuid) RETURNS jsonb
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
   SELECT stock._receipt_row(r.receipt_id) || jsonb_build_object(
-    'total_amount', stock._money_text(r.total_amount), 'note', r.note, 'document_id', r.document_id,
+    'note', r.note, 'document_id', r.document_id,
     'void_reason', r.void_reason,
     'can_void', r.status = 'ACTIVE'
       AND NOT EXISTS (SELECT 1 FROM stock.devices d JOIN stock.receipt_lines l ON l.line_id = d.receipt_line_id
@@ -627,8 +627,8 @@ CREATE OR REPLACE FUNCTION stock._shipment_row(p_shipment uuid) RETURNS jsonb
     AS $$
   SELECT jsonb_build_object('shipment_id', s.shipment_id, 'shipment_no', s.shipment_no, 'shipped_on', s.shipped_on,
     'holder', stock._holder(h.organization_id, h.customer_id, h.name), 'method', s.method,
-    'contract_no', s.contract_no, 'status', s.status, 'version', s.version)
-    || stock._line_totals(NULL, s.shipment_id)
+    'contract_no', s.contract_no, 'status', s.status, 'version', s.version,
+    'total_amount', stock._money_text(s.total_amount)) || stock._line_totals(NULL, s.shipment_id)
   FROM stock.shipments s JOIN stock.shipment_holders h ON h.shipment_id = s.shipment_id
   WHERE s.shipment_id = p_shipment
 $$;
@@ -638,7 +638,7 @@ CREATE OR REPLACE FUNCTION stock._shipment(p_shipment uuid) RETURNS jsonb
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
   SELECT stock._shipment_row(s.shipment_id) || jsonb_build_object(
-    'total_amount', stock._money_text(s.total_amount), 'note', s.note, 'document_id', s.document_id,
+    'note', s.note, 'document_id', s.document_id,
     'void_reason', s.void_reason,
     'can_void', s.status = 'ACTIVE'
       AND NOT EXISTS (SELECT 1 FROM stock.shipment_lines l JOIN stock.devices d ON d.device_code = l.device_code

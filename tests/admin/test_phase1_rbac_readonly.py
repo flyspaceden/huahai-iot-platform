@@ -196,7 +196,7 @@ def test_phase2_openapi_exposes_only_explicit_crud_and_no_feeding_dispatch_route
         "/receipts",
     )
     # 设备进出库的“进货单”也叫 receipts，和投喂回执无关
-    others = [path for path in paths if not path.startswith(f"{API_PREFIX}/stock/")]
+    others = [path for path in paths if not path.startswith(f"{API_PREFIX}/stock/receipts")]
     assert not any(fragment in path for path in others for fragment in forbidden_fragments)
     assert set(paths[f"{API_PREFIX}/organizations"]) == {"get", "post"}
     assert set(paths[f"{API_PREFIX}/stations"]) == {"get", "post"}

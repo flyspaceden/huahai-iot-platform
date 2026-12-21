@@ -41,8 +41,8 @@ DETAIL = {
                  "before": (dict, type(None)), "after": (dict, type(None))}],
 }
 ROW = {"contract_no": TEXT, "status": str, "version": int, "summary": [{"model_name": str, "quantity": str}],
-       "lines_total": TEXT, "total_complete": bool}
-FULL = {"total_amount": TEXT, "note": TEXT, "document_id": TEXT, "void_reason": TEXT, "can_void": bool}
+       "lines_total": TEXT, "total_complete": bool, "total_amount": TEXT}
+FULL = {"note": TEXT, "document_id": TEXT, "void_reason": TEXT, "can_void": bool}
 LINE = {"line_id": str, "model_id": str, "model_name": str, "kind": str, "quantity": str, "unit_price": TEXT}
 RECEIPT_ROW = {**ROW, "receipt_id": str, "receipt_no": str, "received_on": str, "supplier": TEXT}
 RECEIPT = {**RECEIPT_ROW, **FULL, "lines": [{**LINE, "device_codes": list}]}

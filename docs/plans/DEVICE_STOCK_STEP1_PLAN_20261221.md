@@ -101,15 +101,15 @@ type ReceiptInput = { received_on: string; supplier: string | null; contract_no:
   document_id: string | null; lines: Array<{ model_id: string; quantity: string; unit_price: Money; serials?: string[] }>; aliases?: Alias[] }
 type ReceiptRow = { receipt_id: string; receipt_no: string; received_on: string; supplier: string | null; contract_no: string | null
   status: 'ACTIVE' | 'VOID'; version: number; summary: Array<{ model_name: string; quantity: string }>
-  lines_total: Money; total_complete: boolean /* 每行都填了单价 */ }
-type Receipt = ReceiptRow & { total_amount: Money; note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean
+  lines_total: Money; total_complete: boolean /* 每行都填了单价 */; total_amount: Money /* 合同总金额 */ }
+type Receipt = ReceiptRow & { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean
   lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; quantity: string; unit_price: Money; device_codes: string[] }> }
 type ShipmentInput = { recipient: { organization_id: string } | { customer_id: string } | { customer: { name: string; phone: string | null } }
   method: Method; contract_no: string | null; shipped_on: string; total_amount: Money; note: string | null; document_id: string | null
   lines: Array<{ device_code: string; unit_price: Money; replaces_code?: string | null } | { model_id: string; quantity: string; unit_price: Money }>; aliases?: Alias[] }
 type ShipmentRow = { shipment_id: string; shipment_no: string; shipped_on: string; holder: Holder; method: Method; contract_no: string | null
-  status: 'ACTIVE' | 'VOID'; version: number; summary: ReceiptRow['summary']; lines_total: Money; total_complete: boolean }
-type Shipment = ShipmentRow & { total_amount: Money; note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean
+  status: 'ACTIVE' | 'VOID'; version: number; summary: ReceiptRow['summary']; lines_total: Money; total_complete: boolean; total_amount: Money }
+type Shipment = ShipmentRow & { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean
   lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; device_code: string | null; quantity: string; unit_price: Money; replaces_code: string | null }> }
 type Customer = { customer_id: string; name: string; phone: string | null; organization_id: string | null; organization_name: string | null; device_count: number; version: number }
 ```
