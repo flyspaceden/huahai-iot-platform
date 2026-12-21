@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from hashlib import sha256
 from uuid import UUID
@@ -36,6 +37,10 @@ MAX_SUMMARY = 60
 MAX_WHERE = 30
 # 和结论表 raw_text 的上限一致：更长的原话存不全，不能当成功
 MAX_RAW = 20000
+
+# 拍照识别的药名检查只认它资料里有的药，“打药”“多菌灵”这类果园常见说法会漏。看图说明用不到这些字，
+# 宁可多清空一句，也不能在页面上显示用药建议；原话另外完整保存。
+_ORCHARD_DRUG = re.compile(r"药|喷|菌灵|霜灵|菌素|霉素|波尔多|石硫|锰锌|酯|胺|唑|磷")
 
 _PURPOSES = {"PANORAMA": "全景，拍的是一片树", "TREE": "特写，拍的是一棵样本树"}
 
@@ -125,7 +130,7 @@ def _text(value, limit: int, field: str, terms: frozenset[str]) -> str:
     # 空字符、半个代理对这类字符 jsonb 存不进去，会让花过钱的结论写不进库
     text = "".join(c for c in " ".join(value.split()) if not unicodedata.category(c).startswith("C"))
     # 先查全文再截断，免得药名正好被截成半个、查不出来
-    if kb.has_drug_advice(text, terms):
+    if kb.has_drug_advice(text, terms) or _ORCHARD_DRUG.search(text.replace(" ", "")):
         return ""
     return text[:limit]
 

@@ -1,6 +1,7 @@
 """AI 看照片：问法内容、模型原话到结论的校验、要不要复核和抽查。"""
 
 import json
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -77,6 +78,27 @@ def test_long_or_drug_text(snap):
     assert p.validate(_raw(说明="叶" * 80), snap)["summary"] == "叶" * 60
     assert p.validate(_raw(说明="建议喷施"), snap)["summary"] == ""
     assert p.validate(_raw(说明="约30%的叶子发黄"), snap)["summary"] == ""
+
+
+@pytest.mark.parametrize("text", [
+    "建议打药", "可喷 施多菌灵", "用波尔多液", "甲霜灵对水喷洒", "建议用咪鲜胺",
+])
+def test_orchard_drug_words_are_cleared(snap, text):
+    """这几种说法拍照识别的药名检查认不出来，这里要单独拦。"""
+    result = p.validate(_raw(说明=text, 枯梢={"程度": "疑似", "位置": text}), snap)
+    assert (result["summary"], result["dieback"]) == ("", {"level": "SUSPECTED", "where": ""})
+
+
+def test_plain_description_is_kept(snap):
+    text = "右上角两棵树的枝梢干枯，树下有成批落果，果皮发褐"
+    assert p.validate(_raw(说明=text), snap)["summary"] == text
+
+
+def test_prompt_text_change_needs_new_version():
+    """结论里只存问法版本号：改了字不升版本，以后就说不清当时是怎么问的。"""
+    digest = sha256((p._PROMPT_HEAD + p._PROMPT_TAIL).encode()).hexdigest()
+    assert (p.PROMPT_VERSION, digest) == (
+        "camera-ai-v1", "1d1473ff7072bdf95ecd0e72522a4a1199d30f489f5aa4fdf6a4b66af5809ada")
 
 
 @pytest.mark.parametrize("changes, expected", [
