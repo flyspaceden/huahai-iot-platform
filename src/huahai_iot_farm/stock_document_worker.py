@@ -57,6 +57,10 @@ FINISH_RETRY_SECONDS = 3
 MAX_IMAGE_PIXELS = 50_000_000  # 解码前先看尺寸，免得一张图撑爆内存
 
 
+class DocumentGone(Exception):
+    """单据已被开单用掉、丢弃，或租约过期：不再归本进程。"""
+
+
 class StockDocumentRepository:
     """每次调用开一个连接、一个事务。"""
 
@@ -91,7 +95,12 @@ class StockDocumentRepository:
         return self._call("recognition_claim")
 
     def file(self, job: dict, file_no: int) -> bytes:
-        return self._call("recognition_file", UUID(job["document_id"]), UUID(job["lease_token"]), file_no)
+        try:
+            return self._call("recognition_file", UUID(job["document_id"]), UUID(job["lease_token"]), file_no)
+        except psycopg.errors.RaiseException as error:
+            if error.diag.message_primary == "HUAI_REASON:STOCK_DOCUMENT_STATE":
+                raise DocumentGone from None
+            raise
 
     def finish(self, job: dict, outcome: str, recognized: dict | None, error_code: str | None) -> bool:
         return self._call(
@@ -141,11 +150,10 @@ def _list_pages(repository, job) -> list[dict]:
     """把各文件摊成从 1 起连续编号的页。数不出页数的 PDF 占一页、直接算读不了：不能只读第一页当成全部。"""
     pages = []
     for file in job["files"]:
-        content = repository.file(job, file["file_no"])
         count, unreadable = 1, False
         if file["content_type"] == PDF:
             try:
-                count = _pdf_page_count(content)
+                count = _pdf_page_count(repository.file(job, file["file_no"]))
             except EvidenceError as error:
                 unreadable = True
                 log.warning("stock document %s page %s: %s",
@@ -154,13 +162,13 @@ def _list_pages(repository, job) -> list[dict]:
             pages.append({
                 "file_no": file["file_no"], "page_no": len(pages) + 1, "content": None,
                 "unreadable": unreadable,
-                "source": (content, file["content_type"], number, count),
+                "source": (file["content_type"], number, count),
             })
     return pages
 
 
-def _page_image(page) -> bytes:
-    content, content_type, number, count = page["source"]
+def _page_image(content: bytes, page) -> bytes:
+    content_type, number, count = page["source"]
     if content_type == PDF:
         return _render_pdf_page(content, number, count)
     from PIL import Image
@@ -171,9 +179,11 @@ def _page_image(page) -> bytes:
     return downscale(content, long_edge=LONG_EDGE)
 
 
-def _read_page(provider, job, page) -> dict:
+def _read_page(repository, provider, job, page) -> dict:
+    # 每页都现读文件：单据中途被人用掉或丢弃时，这里就会知道，后面的页不再花钱
+    content = repository.file(job, page["file_no"])
     try:
-        jpeg = _page_image(page)
+        jpeg = _page_image(content, page)
     except Exception:
         page["unreadable"] = True
         raise
@@ -197,7 +207,9 @@ def _recognize(repository, provider, job, claimed_at) -> tuple[str, dict | None,
             continue
         reason = "OK"
         try:
-            page["content"] = _read_page(provider, job, page)
+            page["content"] = _read_page(repository, provider, job, page)
+        except DocumentGone:
+            raise
         except Exception as error:  # noqa: BLE001 - 一页失败只标那一页
             reason = _reason(error)
         log.info("stock document %s page %s: %s %.1fs",
@@ -236,6 +248,9 @@ def run_once(repository, provider) -> bool:
         return False
     try:
         outcome, recognized, code = _recognize(repository, provider, job, claimed_at)
+    except DocumentGone:
+        log.info("stock document %s: no longer ours, stopped", job["document_id"])
+        return True
     except Exception as error:  # noqa: BLE001 - 例如读文件时数据库断开
         log.error("stock document %s: %s", job["document_id"], _reason(error))
         outcome, recognized, code = "FAILED", None, "STOCK_RECOGNITION_FAILED"
