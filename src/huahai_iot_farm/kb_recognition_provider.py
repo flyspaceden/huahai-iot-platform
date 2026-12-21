@@ -198,8 +198,8 @@ def settings_from_env(
     )
 
 
-def downscale(content: bytes) -> bytes:
-    """只在内存里生成缩小副本：转正方向 → RGB（透明铺白底）→ 长边 ≤1600 → JPEG q85。"""
+def downscale(content: bytes, *, long_edge: int = LONG_EDGE) -> bytes:
+    """只在内存里生成缩小副本：转正方向 → RGB（透明铺白底）→ 长边 ≤long_edge → JPEG q85。"""
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(content)) as source:
@@ -211,7 +211,7 @@ def downscale(content: bytes) -> bytes:
             image = flattened
         elif image.mode != "RGB":
             image = image.convert("RGB")
-        image.thumbnail((LONG_EDGE, LONG_EDGE))
+        image.thumbnail((long_edge, long_edge))
         output = io.BytesIO()
         image.save(output, "JPEG", quality=JPEG_QUALITY)
     return output.getvalue()
@@ -280,10 +280,14 @@ def _decode(raw) -> dict:
 class KbRecognitionProvider:
     """百炼兼容模式单次调用；构造不读密钥、不联网。"""
 
-    def __init__(self, settings: KbRecognitionSettings, *, transport=bounded_https):
+    def __init__(
+        self, settings: KbRecognitionSettings, *, transport=bounded_https,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
+    ):
         if not isinstance(settings, KbRecognitionSettings) or not callable(transport):
             raise ValueError("explicit kb recognition provider configuration required")
         self.settings, self.transport = settings, transport
+        self.max_output_tokens = max_output_tokens
 
     def _request(self, model: str, prompt: str, images: Sequence[bytes]) -> bytes:
         limit = "max_completion_tokens" if model == "qwen3.8-flash" else "max_tokens"
@@ -300,7 +304,7 @@ class KbRecognitionProvider:
             "enable_thinking": False,
             "temperature": 0,
             "response_format": {"type": "json_object"},
-            limit: MAX_OUTPUT_TOKENS,
+            limit: self.max_output_tokens,
             "messages": [{"role": "user", "content": content}],
         }
         return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
