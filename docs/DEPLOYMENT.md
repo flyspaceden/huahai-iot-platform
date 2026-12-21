@@ -6071,10 +6071,10 @@ curl -s -o /dev/null -w '%{http_code} 修改\n' -X PATCH "$E/$U"    # 同上
 - 不涉及历史契约登记的对象，执行前后 `farm._history_contract_ok()` / `_hash()` 应当不变。
 - 后台启动核对（`admin_rpc.*_contract_status()`）执行前后必须一字不差。2026-12-22 第一次上线就栽在这里：进货单函数原来叫 `stock_receipt*`，而 phase4/phase5 核对不许 `admin_rpc` 里有名字带 `receipt` 的函数，执行 151 后重启后台，新旧代码都起不来，停了约 3 分钟，撤掉 151 后恢复。现已改名 `stock_purchase*`，CI 有 `tests/admin/test_admin_rpc_reserved_names.py` 拦这类名字。
 
-照 30.1 的四步做（取文件并核对摘要 → 备份并记下契约 → 临时库演练“执行 → 再执行 → 回退 → 执行” → 用户同意后执行），把文件名换成 `151_device_stock.sql` 和 `151_device_stock_down.sql`，备份目录换成 `/data/backups/huahai-stock-<日期时间>`。演练和线上执行，都在 151 之前和之后各跑一次下面的启动核对，两次输出不同就回退、不要重启后台（`D` 是要查的库）：
+照 30.1 的四步做（取文件并核对摘要 → 备份并记下契约 → 临时库演练“执行 → 再执行 → 回退 → 执行” → 用户同意后执行），把文件名换成 `151_device_stock.sql` 和 `151_device_stock_down.sql`，备份目录换成 `/data/backups/huahai-stock-<日期时间>`。演练和线上执行，都在 151 之前和之后各跑一次后台启动核对；之后那次不过就马上回退，**不要重启后台**。脚本从发布提交取出，和迁移文件一起传到 `$S`：
 
 ```bash
-pgdb "$D" -Atc "SELECT admin_rpc.phase3_contract_status(), admin_rpc.phase4_contract_status(), admin_rpc.phase5_contract_status(), admin_rpc.operations_readonly_contract_status(), admin_rpc.operations_bounded_contract_status(), admin_rpc.ingest_scope_projection_contract_status()" | sha256sum
+bash "$S/scripts/check_admin_startup.sh" huahai_iot_restore_test      # 演练；线上执行后换成 huahai_iot。应输出“启动核对通过”
 ```
 
 第 2 步不用查 148、149，改查：
