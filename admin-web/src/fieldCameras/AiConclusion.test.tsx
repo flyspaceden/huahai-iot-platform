@@ -38,6 +38,11 @@ it('初筛有结论、复核被拒时写明只经初筛和原因', () => {
   expect(screen.getByText('只经初筛，没有复核：本周额度已用完')).toBeInTheDocument()
 })
 
+it('初筛没成、复核被拒时写出原因', () => {
+  render(<AiConclusion ai={{ state: 'FAILED', reason: null, final: null, review: null, passes: [pass('SCREEN', { status: 'FAILED', result: null }), pass('REVIEW', { status: 'NOT_RUN', error_code: 'CAMERA_AI_QUOTA_EXHAUSTED', model: null, result: null })] }} />)
+  expect(screen.getByText('没分析成，没有复核：本周额度已用完')).toBeInTheDocument()
+})
+
 it('不能用的照片写原因，不写物候', () => {
   render(<AiConclusion ai={done({ passes: [pass('SCREEN', { result: { ...RESULT, usable: false, unusable_reason: 'BACKLIGHT', phenology: null, fruit: null, leaf_drop: null, dieback: null, fruit_drop: null, wind_damage: null, diseases: [], summary: '' } })] })} />)
   expect(text()).toContain('逆光')

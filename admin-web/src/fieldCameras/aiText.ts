@@ -25,14 +25,15 @@ const withReason = (text: string, code: string | null) => { const reason = code 
 /** 标题右边的一句：结论是哪一步给的；没有结论时写为什么没有。 */
 export function aiSource(ai: PhotoAi): string {
   if (ai.state === 'WAITING') return '等待分析'
-  if (ai.state === 'FAILED') return '没分析成'
+  const second = ai.passes.find(pass => pass.role !== 'SCREEN')
+  // 初筛没成、复核又被拒（例如没额度）：写出复核没做的原因
+  if (ai.state === 'FAILED') return second?.status === 'NOT_RUN' ? withReason('没分析成，没有复核', second.error_code) : '没分析成'
   if (ai.state === 'NOT_RUN') return withReason('未分析', ai.reason)
   if (ai.final === 'REVIEW') return '已复核'
   if (ai.final === 'SPOT') return '已复核（抽查）'
   // 只有初筛的结论：该复核却没有时要说清楚，不能看着像复核过
   if (ai.review === 'WAITING') return '只经初筛，等待复核'
   if (ai.review === 'MISSED') return '只经初筛，没有复核'
-  const second = ai.passes.find(pass => pass.role !== 'SCREEN')
   if (!second) return '只经初筛'
   return second.status === 'NOT_RUN' ? withReason('只经初筛，没有复核', second.error_code) : '只经初筛，没有复核：没分析成'
 }
@@ -62,7 +63,7 @@ export function checkLines({ state, bad_files }: EvidenceCheck): string[] {
   const lines = [
     ...(state === 'NOT_SEALED' ? ['这天还没有摘要'] : []),
     ...(state === 'CHANGED' ? ['对不上：这天的记录被改过'] : []),
-    ...(state === 'CHAIN_BROKEN' ? ['对不上：和前一天接不上'] : []),
+    ...(state === 'CHAIN_BROKEN' ? ['对不上：和前后一天接不上'] : []),
     ...(bad_files > 0 ? [`对不上：${bad_files} 张照片文件被换过或不见了`] : []),
   ]
   return lines.length ? lines : ['对得上']

@@ -285,12 +285,21 @@ def test_check_finds_any_change(s):
             assert _check(s, day)["state"] == "CHANGED", sql
         assert _check(s, day)["state"] == "MATCH"
 
-    # 连摘要一起改成对得上的：那天自己看不出，后一天的链断了
+    # 连摘要一起改成对得上的：重算看不出，但和后一天接不上，点哪一天都要报
     _tamper(s, changes[2][0], (kept["judgment_id"],))
     _tamper(s, f"UPDATE {DAYS} SET digest=%s WHERE organization_id=%s AND day=%s",
             (_check(s, day)["recomputed"], s.mine.org, day))  # fmt: skip
-    assert _check(s, day)["state"] == "MATCH"
+    assert _check(s, day)["state"] == "CHAIN_BROKEN"
     assert _check(s, next_day)["state"] == "CHAIN_BROKEN"
+
+
+def test_check_finds_a_missing_day(s):
+    _photo(s, _at(5, 9))
+    _seal(s)
+    days = [_at(n, 0).date() for n in (5, 4, 3)]
+    assert [_check(s, day)["state"] for day in days] == ["MATCH"] * 3
+    _tamper(s, f"DELETE FROM {DAYS} WHERE organization_id=%s AND day=%s", (s.mine.org, days[1]))
+    assert [_check(s, day)["state"] for day in days] == ["CHAIN_BROKEN", "NOT_SEALED", "CHAIN_BROKEN"]
 
 
 def test_digest_covers_every_column(s):

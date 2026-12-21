@@ -381,6 +381,18 @@ def test_backlog_newest_first_and_capped(s):
     assert len(rows(s)) == 25
 
 
+def test_daily_limit_stops_calling(s, monkeypatch):
+    """盒子出错反复传照片时，一家公司一天最多调这么多次，剩下的明天再看。"""
+    monkeypatch.setattr(camera_ai_worker, "MAX_DAILY_CALLS", 2)
+    for n in range(3):
+        photo(s, n)
+    assert look(s) == {"calls": 2, "judged": 2}
+    assert look(s) == {"calls": 0, "judged": 0, "state": "daily_limit"}
+    tamper("UPDATE farm.camera_ai_claims SET claimed_at=claimed_at-interval '1 day' WHERE organization_id=%s",
+           (s.farm.org,))
+    assert look(s) == {"calls": 1, "judged": 1}
+
+
 def test_bad_file_does_not_block_others(s):
     buffer = io.BytesIO()
     Image.effect_noise((640, 480), 50).convert("RGB").save(buffer, "JPEG")

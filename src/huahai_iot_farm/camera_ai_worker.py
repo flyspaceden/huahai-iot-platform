@@ -37,6 +37,9 @@ log = logging.getLogger(__name__)
 FEATURE = "ORCHARD_CAMERA"
 MAX_CALLS = 20
 MAX_SECONDS = 300
+# 一家公司一天（北京时间）最多调这么多次，防盒子出错反复传照片时一直花钱。
+# 正常一台盒子 5 个视角、每天 2 轮，最多 20 次；到了上限剩下的照片第二天再看
+MAX_DAILY_CALLS = 300
 RETRY_MINUTES = 10
 MAX_RETRY_MINUTES = 240
 MAX_IMAGE_BYTES = 20_000_000
@@ -62,6 +65,12 @@ FROM farm.camera_ai_judgments
 WHERE organization_id=%(org)s AND status='FAILED' AND error_code<>'CAMERA_AI_INTERRUPTED'
   AND created_at>coalesce((SELECT max(created_at) FROM farm.camera_ai_judgments
     WHERE organization_id=%(org)s AND status IN('SUCCEEDED','INVALID_RESULT')),'-infinity')
+"""
+
+CALLED_TODAY = """
+SELECT count(*) AS calls FROM farm.camera_ai_claims WHERE organization_id=%s
+  AND claimed_at>=date_trunc('day',clock_timestamp() AT TIME ZONE 'Asia/Shanghai')
+    AT TIME ZONE 'Asia/Shanghai'
 """
 
 # 平台 7 天内收到、还没做第 1 步或在等第 2 步的照片；已经占了位的（别的进程正在看）不拿
@@ -302,6 +311,10 @@ class _Round:
         photos = self.run(lambda tx: tx.all(WAITING, (tx.org,)))
         if not photos:
             return self.result()
+        left = MAX_DAILY_CALLS - self.run(lambda tx: tx.one(CALLED_TODAY, (tx.org,)))["calls"]
+        if left <= 0:
+            log.error("AI 看照片今天已调满 %s 次，剩下的明天再看：公司 %s", MAX_DAILY_CALLS, self.org)
+            return self.result("daily_limit")
         # 目录和知识库先查一遍再开始：不能等模型花了钱才发现存不了
         photo_path(self.service.camera_storage_root, photos[0]["asset_id"])
         kb.drug_terms()
@@ -309,7 +322,7 @@ class _Round:
 
         second = [p for p in photos if p["next_step"]]
         first = [p for p in photos if not p["next_step"]]
-        while (first or second) and self.calls < MAX_CALLS and _clock() < deadline:
+        while (first or second) and self.calls < min(MAX_CALLS, left) and _clock() < deadline:
             # 平时先做完等第 2 步的；正在连续失败时拿没初筛的去试，免得一张照片两次机会都用在故障里
             queue = (first or second) if failing else (second or first)
             photo = queue.pop(0)
@@ -335,7 +348,8 @@ class _Round:
 
 def camera_ai_once(service, actor: dict, company_id: UUID) -> dict:
     """一家公司一轮，从不抛异常。返回 {"calls": 模型调用次数, "judged": 写入行数}，
-    另有 state：disabled（开关没开）、waiting（连续失败，还没到再试的时间）、failed（这一轮有没做成的）。"""
+    另有 state：disabled（开关没开）、waiting（连续失败，还没到再试的时间）、
+    daily_limit（今天调满了）、failed（这一轮有没做成的）。"""
     if service.camera_ai_provider is None:
         return {"calls": 0, "judged": 0, "state": "disabled"}
     this = _Round(service, actor, company_id)
