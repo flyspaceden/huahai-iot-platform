@@ -121,6 +121,7 @@ def test_upload_body_exception_is_exact_in_both_hops():
             "location = /api/iot/admin/v1/sensor-documents",
             'location ~ "^/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-calibrations/[A-Za-z0-9_.:-]{1,128}$"',
             'location ~ "^/api/iot/admin/v1/sensors/[A-Za-z0-9_.:-]{1,128}/calibrations$"',
+            'location ~ "^/api/iot/admin/v1/stock/documents/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/files$"',
         ])
         start = text.index("location = /api/iot/admin/v1/sensor-documents {")
         end = text.index("location ^~ /api/iot/admin/v1/", start)
