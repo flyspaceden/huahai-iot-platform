@@ -24,6 +24,7 @@ from .kb_recognition_provider import (
 from .pond_map_provider import bounded_https
 
 LONG_EDGE = 2000
+TIMEOUT_SECONDS = 120.0  # 一页明细多时回答很长
 MAX_OUTPUT_TOKENS = 8192
 MAX_PAGE_LINES = 50
 MAX_LINES = 200
@@ -125,7 +126,7 @@ class StockDocumentProvider:
     def __init__(self, settings: KbRecognitionSettings, *, transport=bounded_https):
         self._model = settings.model
         self._provider = KbRecognitionProvider(
-            settings, transport=transport, max_output_tokens=MAX_OUTPUT_TOKENS
+            settings, transport=transport, max_output_tokens=MAX_OUTPUT_TOKENS, timeout=TIMEOUT_SECONDS
         )
 
     def read_page(self, jpeg: bytes, purpose: str) -> dict:

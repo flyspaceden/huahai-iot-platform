@@ -57,7 +57,8 @@ def test_settings_switch_model_and_endpoint():
 def test_one_page_one_request(tmp_path):
     bodies = []
 
-    def transport(_endpoint, _token, body, _timeout):
+    def transport(_endpoint, _token, body, timeout):
+        assert timeout == 120
         bodies.append(json.loads(body))
         return _reply(_content())
 

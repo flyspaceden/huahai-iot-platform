@@ -133,6 +133,8 @@ type Customer = { customer_id: string; name: string; phone: string | null; organ
 | `STOCK_DOCUMENT_TYPE` | 422 | 只能上传照片（JPG、PNG）或 PDF |
 | `STOCK_RECOGNITION_OFF` | 409 | 自动识别还没打开，请手工填写 |
 
+单据 `error_code` 的页面文字：`STOCK_RECOGNITION_FAILED` 没读出来；`STOCK_RECOGNITION_INTERRUPTED` 识别中断了；`STOCK_DOCUMENT_PAGES` 超过 10 页，没有识别；`STOCK_DOCUMENT_UNREADABLE` 这个文件读不了，请重新拍照上传（重新识别也没用，不给“重新识别”按钮）。
+
 其他沿用 `crop_admin.py` 的 `_SHARED`。
 
 ### 数据库函数
@@ -157,7 +159,7 @@ type Customer = { customer_id: string; name: string; phone: string | null; organ
 - 出库：按编号顺序 `FOR UPDATE` 锁设备行，再核对状态是 `IN_STOCK`。另有部分唯一索引兜底：同一台设备在有效出库单里只能有一行。配件：锁型号行后核对够不够。
 - 换新：`replaces_code` 必须是同一个收货方手里 `SHIPPED` 的设备；确认后它变 `SCRAPPED`、原因“换新”、记下是哪张出库单；作废那张单时变回 `SHIPPED`。
 - 作废出库单：单里有设备是 `SCRAPPED` 就拒绝；作废后设备回 `IN_STOCK`。作废进货单：设备必须全部 `IN_STOCK`，作废后配件库存不能为负；设备变 `VOID`。
-- 单据：第一张用到它的进货或出库单把 READY、FAILED、QUEUED 改成 USED（识别没完也能手工填完；迟到的识别结果由 `recognition_finish` 返回 false 丢弃）；USED 仍可再开单。用途不同的单据不能混用。`DRAFT` 才能加文件，`submit` 要求至少一个文件。
+- 单据：第一张用到它的进货或出库单把 READY、FAILED、QUEUED、RUNNING 改成 USED（识别没完也能手工填完；迟到的识别结果由 `recognition_finish` 返回 false 丢弃）；USED 仍可再开单。QUEUED、RUNNING 也能丢弃（识别进程停了也不会卡住）。用途不同的单据不能混用。`DRAFT` 才能加文件，`submit` 要求至少一个文件。
 - `duplicates`：别的单据里有同样 SHA-256 的文件且开过有效的单，或有效的单用了同样的合同编号。
 - `aliases`：随进货单、出库单一起保存，同样的写法（去空格、全半角统一、不分大小写）覆盖旧的。
 - 改动记录：每次写都进 `stock.change_log`（触发器拒绝改和删），同时照 097 写一条 `write_success_audit`。单据文件、识别内容不进；电话只留后四位。

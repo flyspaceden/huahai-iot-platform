@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
 import os
 import signal
@@ -34,6 +35,7 @@ from .lab_document_evidence import EXTRACTOR_VERSION, EvidenceError, extract_evi
 from .lab_document_pages import render_visual_bytes
 from .stock_document_provider import (
     LONG_EDGE,
+    TIMEOUT_SECONDS,
     StockDocumentProvider,
     merge_pages,
     stock_settings_from_env,
@@ -47,9 +49,12 @@ MAX_PAGES = 10
 POLL_SECONDS = 2
 ERROR_WAIT_SECONDS = 10
 LEASE_SECONDS = 15 * 60  # 和 stock.recognition_claim 的租约一致
-# 开始一页之前至少要剩这么久：PDF 转图最长 30 秒；调用总时限 60 秒，但最后一次读取
-# 可能再等一个 60 秒的读超时；另留 15 秒写结果。不够就不再调用，免得租约到期、结果白花钱。
-MIN_LEASE_FOR_PAGE = 30 + 120 + 15
+# 开始一页之前至少要剩这么久：PDF 转图最长 30 秒；bounded_https 到了总时限不会打断正在等的
+# 那次读取，它最多再等一个同样长的读超时，所以调用按两倍时限算；另留 15 秒写结果。
+# 不够就不再调用，免得租约到期、结果白花钱。
+MIN_LEASE_FOR_PAGE = 30 + 2 * TIMEOUT_SECONDS + 15
+FINISH_RETRY_SECONDS = 3
+MAX_IMAGE_PIXELS = 50_000_000  # 解码前先看尺寸，免得一张图撑爆内存
 
 
 class StockDocumentRepository:
@@ -99,6 +104,10 @@ class StockDocumentRepository:
         )
 
 
+class _ImageTooLarge(Exception):
+    code = "IMAGE_TOO_LARGE"
+
+
 def _reason(error: Exception) -> str:
     """只取原因码或异常类名，不取异常文字（里面可能有路径或单据内容）。"""
     return str(getattr(error, "code", None) or type(error).__name__).removeprefix("KB_RECOGNITION_")
@@ -129,31 +138,45 @@ def _render_pdf_page(content: bytes, number: int, count: int) -> bytes:
 
 
 def _list_pages(repository, job) -> list[dict]:
-    """把各文件摊成从 1 起连续编号的页。数不出页数的 PDF 当一页，轮到它时照样转图失败，只标那一页。"""
+    """把各文件摊成从 1 起连续编号的页。数不出页数的 PDF 占一页、直接算读不了：不能只读第一页当成全部。"""
     pages = []
     for file in job["files"]:
         content = repository.file(job, file["file_no"])
-        count = 1
+        count, unreadable = 1, False
         if file["content_type"] == PDF:
             try:
                 count = _pdf_page_count(content)
             except EvidenceError as error:
+                unreadable = True
                 log.warning("stock document %s page %s: %s",
                             job["document_id"], len(pages) + 1, _reason(error))
         for number in range(1, count + 1):
             pages.append({
                 "file_no": file["file_no"], "page_no": len(pages) + 1, "content": None,
+                "unreadable": unreadable,
                 "source": (content, file["content_type"], number, count),
             })
     return pages
 
 
-def _read_page(provider, job, page) -> dict:
+def _page_image(page) -> bytes:
     content, content_type, number, count = page["source"]
     if content_type == PDF:
-        jpeg = _render_pdf_page(content, number, count)
-    else:
-        jpeg = downscale(content, long_edge=LONG_EDGE)
+        return _render_pdf_page(content, number, count)
+    from PIL import Image
+
+    with Image.open(io.BytesIO(content)) as image:  # 只读文件头，不解码
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            raise _ImageTooLarge
+    return downscale(content, long_edge=LONG_EDGE)
+
+
+def _read_page(provider, job, page) -> dict:
+    try:
+        jpeg = _page_image(page)
+    except Exception:
+        page["unreadable"] = True
+        raise
     # 计量：回答不合格会抛错，billing_call 自己记成 REJECTED
     with billing_call("STOCK_DOCUMENT", tenant_id=None, source_id=f"{job['document_id']}:{page['page_no']}",
                       attempt=job["attempt_no"]):
@@ -166,6 +189,8 @@ def _recognize(repository, provider, job, claimed_at) -> tuple[str, dict | None,
     if len(pages) > MAX_PAGES:
         return "FAILED", None, "STOCK_DOCUMENT_PAGES"
     for page in pages:
+        if page["unreadable"]:  # 数页时已记过日志
+            continue
         started = time.monotonic()
         if started - claimed_at > LEASE_SECONDS - MIN_LEASE_FOR_PAGE:
             log.warning("stock document %s page %s: LEASE_TOO_SHORT", document, page["page_no"])
@@ -178,8 +203,29 @@ def _recognize(repository, provider, job, claimed_at) -> tuple[str, dict | None,
         log.info("stock document %s page %s: %s %.1fs",
                  document, page["page_no"], reason, time.monotonic() - started)
     if all(page["content"] is None for page in pages):
-        return "FAILED", None, "STOCK_RECOGNITION_FAILED"
+        # 一次模型都没调、全都读不了：重新识别也没用，用单独的码
+        unreadable = all(page["unreadable"] for page in pages)
+        return "FAILED", None, "STOCK_DOCUMENT_UNREADABLE" if unreadable else "STOCK_RECOGNITION_FAILED"
     return "READY", merge_pages(pages), None
+
+
+def _finish(repository, job, claimed_at, outcome, recognized, code) -> str:
+    """写回结果，返回记日志用的原因码。数据库连不上时在租约内隔几秒再写，不重调模型。"""
+    retried = False
+    while True:
+        try:
+            saved = repository.finish(job, outcome, recognized, code)
+        except (psycopg.OperationalError, psycopg.InterfaceError) as error:
+            if time.monotonic() - claimed_at + FINISH_RETRY_SECONDS >= LEASE_SECONDS:
+                raise
+            log.warning("stock document %s: finish retry %s", job["document_id"], _reason(error))
+            retried = True
+            time.sleep(FINISH_RETRY_SECONDS)
+            continue
+        if saved:
+            return code or "OK"
+        # 重试后返回 false：多半是上一次其实已经写上，只是没收到回答
+        return "ALREADY_FINISHED" if retried else "LEASE_LOST"
 
 
 def run_once(repository, provider) -> bool:
@@ -193,9 +239,9 @@ def run_once(repository, provider) -> bool:
     except Exception as error:  # noqa: BLE001 - 例如读文件时数据库断开
         log.error("stock document %s: %s", job["document_id"], _reason(error))
         outcome, recognized, code = "FAILED", None, "STOCK_RECOGNITION_FAILED"
-    saved = repository.finish(job, outcome, recognized, code)
-    log.info("stock document %s: %s %s %.1fs", job["document_id"], outcome,
-             (code or "OK") if saved else "LEASE_LOST", time.monotonic() - claimed_at)
+    result = _finish(repository, job, claimed_at, outcome, recognized, code)
+    log.info("stock document %s: %s %s %.1fs",
+             job["document_id"], outcome, result, time.monotonic() - claimed_at)
     return True
 
 

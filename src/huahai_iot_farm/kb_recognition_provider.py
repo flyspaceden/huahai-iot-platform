@@ -282,12 +282,12 @@ class KbRecognitionProvider:
 
     def __init__(
         self, settings: KbRecognitionSettings, *, transport=bounded_https,
-        max_output_tokens: int = MAX_OUTPUT_TOKENS,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS, timeout: float = TIMEOUT_SECONDS,
     ):
         if not isinstance(settings, KbRecognitionSettings) or not callable(transport):
             raise ValueError("explicit kb recognition provider configuration required")
         self.settings, self.transport = settings, transport
-        self.max_output_tokens = max_output_tokens
+        self.max_output_tokens, self.timeout = max_output_tokens, timeout
 
     def _request(self, model: str, prompt: str, images: Sequence[bytes]) -> bytes:
         limit = "max_completion_tokens" if model == "qwen3.8-flash" else "max_tokens"
@@ -334,7 +334,7 @@ class KbRecognitionProvider:
             raise KbProviderError("KB_RECOGNITION_PROVIDER_NOT_CONFIGURED", False, "FAILED") from None
         on_attempt_started()
         try:
-            raw = self.transport(self.settings.endpoint, token, body, TIMEOUT_SECONDS)
+            raw = self.transport(self.settings.endpoint, token, body, self.timeout)
         except BillingDenied:
             raise  # 收费服务拒绝：请求没发出，原样交给识别进程按“被拒绝”收尾（不当成结果未知、不换后备）
         except PondMapProviderError as error:

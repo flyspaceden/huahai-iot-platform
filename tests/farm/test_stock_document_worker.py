@@ -9,6 +9,7 @@ import threading
 from contextlib import contextmanager
 from uuid import uuid4
 
+import psycopg
 import pytest
 from PIL import Image
 from psycopg.types.json import Jsonb
@@ -21,9 +22,9 @@ from huahai_iot_farm.stock_document_provider import parse_page
 SECRET = "供应商甲"
 
 
-def _photo():
+def _photo(size=(3000, 1500)):
     buffer = io.BytesIO()
-    Image.new("RGB", (3000, 1500), "white").save(buffer, "JPEG")
+    Image.new("L", size, "white").save(buffer, "JPEG")
     return "image/jpeg", buffer.getvalue()
 
 
@@ -154,6 +155,61 @@ def test_metering_uses_attempt_from_claim(monkeypatch):
 def test_every_page_failed():
     provider = _Provider(KbProviderError("KB_RECOGNITION_PROVIDER_FAILED", True))
     assert _run(_Database(_photo()), provider) == ("FAILED", None, "STOCK_RECOGNITION_FAILED")
+
+
+def test_nothing_readable_never_calls_the_model():
+    # 第三个文件 3 页，但数页失败：不能只读第一页当成全部
+    database = _Database(_photo((10_000, 5_001)), (w.PDF, b"%PDF-broken"), _pdf(3))
+    provider = _Provider()
+    count = w._pdf_page_count
+
+    def fail_on_third(content):
+        if content == database.files[2][1]:
+            raise w.EvidenceError("PDF_UNSAFE")
+        return count(content)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(w, "_pdf_page_count", fail_on_third)
+        assert _run(database, provider) == ("FAILED", None, "STOCK_DOCUMENT_UNREADABLE")
+    assert provider.images == []
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_finish_is_retried_without_calling_the_model_again(monkeypatch, caplog, saved):
+    caplog.set_level(logging.INFO)
+    waits = []
+    monkeypatch.setattr(w.time, "sleep", waits.append)
+    database, provider = _Database(_photo(), saved=saved), _Provider(_page())
+    repository = w.StockDocumentRepository(database.connect)
+    finish, attempts = repository.finish, []
+
+    def flaky(*args):
+        attempts.append(args)
+        if len(attempts) < 3:
+            raise psycopg.OperationalError("connection lost")
+        return finish(*args)
+
+    repository.finish = flaky
+    assert w.run_once(repository, provider) is True
+    assert len(attempts) == 3 and len(waits) == 2 and len(provider.images) == 1
+    assert database.finished[0][0] == "READY"
+    assert ("READY OK" if saved else "READY ALREADY_FINISHED") in caplog.text
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+def test_finish_stops_retrying_when_lease_ends(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(w.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(w.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    repository = w.StockDocumentRepository(_Database(_photo()).connect)
+
+    def down(*_args):
+        raise psycopg.OperationalError("connection lost")
+
+    repository.finish = down
+    with pytest.raises(psycopg.OperationalError):
+        w.run_once(repository, _Provider(_page()))
+    assert w.LEASE_SECONDS - 2 * w.FINISH_RETRY_SECONDS <= now[0] < w.LEASE_SECONDS
 
 
 def test_too_many_pages_calls_nothing():
