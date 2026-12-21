@@ -5905,7 +5905,9 @@ pgdb huahai_iot -Atc "SELECT pg_get_functiondef('farm.device_box_records(uuid)':
    回退脚本是单个事务、可重复执行，执行账号要是超级用户或带 BYPASSRLS（`huahai_owner` 可以，拍照计划表强制行级安全）；被拒绝时什么都没改。没有打印“回退执行完成”就停。
 3. **要连 149 一起撤时，先撤 150，再撤 149**（30.6）：150 用着 149 给 hello 表的列授权、策略和索引，149 的回退会收回这些列授权，先撤 149 时盒子页读数函数会报没有权限，盒子页打不开。150 的回退不收这些，留给 149 的回退收。
 
-## 33. 直接填写土壤化验值（迁移 152，本机完成，未上线）
+## 33. 直接填写土壤化验值（迁移 152，2026-12-22 已上线，小程序只传了开发版）
+
+**2026-12-22 已按本章上线**（PR #45，main `2f604a81`）：迁移 152、两层 nginx、后端 `manual-soil-npk`、网页 `manual-soil-npk-web`。152 在生产用时不到 1 秒，契约前后不变；临时库恢复约 17 分钟，在服务器上脱离会话跑。小程序开发版 `0.6.20-rc.20261221` 已上传，没设体验版、没提审、没发布。登录后的页面和小程序真机由用户核对。
 
 没有化验单原件时，也能在后台（基地页地块行的“化验值”）和小程序（地块详情土壤养分卡片的“填写”）直接填碱解氮、有效磷、速效钾；公司大屏、小程序、保险公司页面、AI 报告按采样日期最新的一份显示。含迁移，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
 设计稿 `docs/plans/MANUAL_SOIL_NUTRIENTS_DESIGN_20261221.md`，计划 `docs/plans/MANUAL_SOIL_NUTRIENTS_PLAN_20261221.md`，本机验收 `docs/plans/MANUAL_SOIL_NUTRIENTS_ACCEPTANCE_20261221.md`。
@@ -6012,13 +6014,13 @@ pgdb huahai_iot -Atc "SELECT has_table_privilege('huahai_farm_runtime','farm.soi
 ```bash
 U=00000000-0000-4000-8000-000000000000; E="https://<后台域名>/api/iot/farm/v1/organizations/$U/units/$U/soil-nutrient-entries"
 curl -s -o /dev/null -w '%{http_code} 列表\n' "$E"                # 401
-curl -s -o /dev/null -w '%{http_code} 填写\n' -X POST "$E"        # 401；403 也算通（同 26.4）
-curl -s -o /dev/null -w '%{http_code} 修改\n' -X PATCH "$E/$U"    # 401；403 也算通
+curl -s -o /dev/null -w '%{http_code} 填写\n' -X POST "$E"        # 422：空内容先被内容校验挡下，说明已到后端；401、403 也算通
+curl -s -o /dev/null -w '%{http_code} 修改\n' -X PATCH "$E/$U"    # 同上
 ```
 
 ### 33.3 小程序
 
-小程序仓库分支 `claude/mini-manual-soil-npk-20261221`，**后端和 nginx 都好了之后**再上传开发版；上传、提审、发布各是单独的步骤，每步都要用户另外同意。旧版小程序不受影响，照常显示化验值。
+小程序仓库 PR #17（main `40ecef2`），开发版 `0.6.20-rc.20261221`，2026-12-22 在后端和 nginx 都好了之后上传；体验版、提审、发布各是单独的步骤，每步都要用户另外同意。旧版小程序不受影响，照常显示化验值。
 
 ### 33.4 上线后核对
 
