@@ -79,7 +79,7 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
             pattern = re.sub(r"\{[a-z_]+_id\}", lambda _: UUID_PATTERN, pattern)
             pattern = pattern.replace("{version}", "[1-9][0-9]{0,9}")
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 406  # 2026-12-21 多了直接填写土壤化验值 3 条
+    assert len(expected) == 409  # 2026-12-21 多了直接填写土壤化验值 3 条、摄像头整季变化和存证 3 条
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
