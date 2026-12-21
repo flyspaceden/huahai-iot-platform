@@ -33,6 +33,7 @@ MODEL_FILES = {
     "ED2-V1": (
         "board_ed2.py", "multi_bus.py", "segment_outbox.py",
         "camera_store.py", "camera_dahua.py", "camera_hw.py", "camera_uplink.py", "camera_worker.py",
+        "camera_ptz.py",
     ),
 }
 ROOT_FILES = ("main.py", "app_slots.py", "config_store.py", "config.example.py")

@@ -380,3 +380,26 @@ def test_no_settings_file_skips_importing_camera_module(monkeypatch, tmp_path):
         assert len(group.step(tick)) == 1
     assert "camera_worker" not in sys.modules  # 没装相机的 ED2 不编译、不常驻相机模块
     assert group.camera is None and group.camera_error is None
+
+
+def test_multi_bus_forwards_camera_ptz(monkeypatch):
+    class Camera:
+        def __init__(self):
+            self.got = []
+
+        def step(self, now_ms=None):
+            pass
+
+        def ptz_submit(self, request, report):
+            self.got.append((request, report))
+            return None
+
+    camera = Camera()
+    group, _ = camera_rig(monkeypatch, lambda _runtime: camera)
+    group.step(0)
+    request, report = {"action": "END"}, object()
+    assert group.camera_ptz(request, report) is None and camera.got == [(request, report)]
+
+    bare, _ = camera_rig(monkeypatch, lambda _runtime: None)
+    bare.step(0)
+    assert bare.camera_ptz(request, report) == "UNKNOWN_CAMERA"

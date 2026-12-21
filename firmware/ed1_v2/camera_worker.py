@@ -3,6 +3,8 @@
 两条互不阻塞的线，每次 step 先推拍照、时间片有剩再推上传（约定 G）：
 拍照 IDLE →（合继电器）→ LAN → NEXT → MOVE / WAIT / SHOOT … → CLOCK →（断继电器）→ IDLE；
 上传 取清单 / 领单 → 逐张 PUT。等开机、等对焦、等退避都是“到点再来”，不占时间。
+调球机任务（camera_ptz.PtzJob）和拍照互斥：拍照中来的指令回 BUSY_ROUND；任务排队或进行中
+不开始新一轮、不推上传线，任务（含传预览）做完再接着来。
 相机密码只交给 camera_dahua 算摘要；状态、错误码、上传内容里都没有它。
 """
 
@@ -20,7 +22,7 @@ PLAN_PATH = "/ed1/state/camera-plan.json"
 STEP_BUDGET_MS = 300
 SECOND = 1000
 MINUTE = 60 * SECOND
-PLAN_EVERY_MS = 6 * 60 * MINUTE
+PLAN_EVERY_MS = 10 * MINUTE  # 平台改了拍照时间，10 分钟内生效
 PLAN_RETRY_MS = 5 * MINUTE
 PLAN_SOON_MS = MINUTE  # 平台说相机或视角对不上：1 分钟后重取清单
 BACKOFF_MIN_MS = MINUTE
@@ -321,6 +323,7 @@ class CameraWorker:
         self.subnet_check = None
         self.state_loaded = False
         self.max_step_ms = 0  # 这次开机 step 最长用了多少毫秒（实物上看主循环被卡多久）
+        self.ptz = None  # 调球机任务 {request, report, address, job}
 
     # ---- 对外 ----
 
@@ -332,10 +335,45 @@ class CameraWorker:
             "last_error": self.last_error,
             "last_photo": self.last_photo,
             "max_step_ms": self.max_step_ms,
+            "ptz": self.ptz["request"]["action"] if self.ptz else None,
         }
+
+    def ptz_submit(self, request, report):
+        """收调球机指令：不连网，当场回 None（已排队）或失败码（调用方直接回报 FAILED）。"""
+        if self.phase != IDLE or self.ptz is not None or self._round_waiting():
+            return "BUSY_ROUND"
+        if self.settings.get("dome_relay"):
+            return "RELAY_POWERED"
+        camera_no = request["camera_no"]
+        cameras = self.plan["cameras"] if self.plan else ()
+        found = [c for c in cameras if c["slot_no"] == camera_no and c["kind"] == "PTZ"]
+        if not found:
+            due = self.plan_due  # 只提前、不推后：连着按也不会一直把取清单往后拖
+            if due is not None and not self._since(due[0], due[1] - PLAN_SOON_MS):
+                self.plan_due = (self._now(), PLAN_SOON_MS)
+            return "UNKNOWN_CAMERA"
+        if self._locked(camera_no):
+            return "CAMERA_AUTH_FAILED"
+        self.ptz = {"request": request, "report": report, "address": found[0]["lan_address"], "job": None}
+        return None
+
+    def _round_waiting(self):
+        """到点的轮次还没开始（下一圈就开始）：照片优先，免得连着的指令把这一轮推过 :50。"""
+        plan = self.plan
+        if not plan or not plan["cameras"] or not clock_trusted(self.runtime, self.clock):
+            return False
+        return due_round(self._beijing_now(), plan["schedule"]["capture_hours"], self.state) is not None
 
     def step(self, now_ms=None):
         start = self.clock.ticks_ms()
+        if self.ptz is not None:
+            try:
+                self._ptz_step(start)
+            except Exception as error:
+                self.last_error = _code(error)
+                self._ptz_done("CAMERA_INTERNAL_ERROR")
+            self._note_spent(start)
+            return
         try:
             if not self.card_ok and self.phase == IDLE:
                 self._ensure_card(False)  # 一轮中途不重挂、不整理（会删正在收的 .part、换掉进度）
@@ -349,9 +387,63 @@ class CameraWorker:
         except Exception as error:
             self.last_error = _code(error)
             self._drop_put()
+        self._note_spent(start)
+
+    def _note_spent(self, start):
         spent = self._elapsed(start)
         if spent > self.max_step_ms:
             self.max_step_ms = spent
+
+    # ---- 调球机任务 ----
+
+    def _ptz_step(self, start):
+        ptz = self.ptz
+        if ptz["job"] is None:
+            request = ptz["request"]
+            if self.wall.now_ms() >= request["expires_at_ms"]:
+                self.ptz = None  # 排队时已过期：不动球机、不回报（平台自己记过期）
+                return
+            if not self.lan_open or ptz.get("since") is not None:
+                code = self.lan.open(self.runtime.wlan)
+                if code in ("UP", "NO_LINK"):
+                    self.lan_open = True
+                else:
+                    self.last_error = code
+                if code == "NO_LINK":  # 刚开的网口等网线通 10 秒（不占时间片），还不通也去试
+                    if ptz.get("since") is None:
+                        ptz["since"] = self._now()
+                    if not self._since(ptz["since"], LINK_WAIT_MS):
+                        return
+            if self.lan_open:
+                self._keep_wifi()  # 传预览要连平台；这里查出撞网段会关网口
+            if not self.lan_open:
+                self._ptz_done("CAMERA_UNREACHABLE")
+                return
+            if self.put is not None:
+                # 暂停的照片 PUT 先关掉（连接撑不过任务，也省内存）；单留在 queue，任务完照常重传
+                self._drop_put()
+            settings = self.settings
+            camera = {"address": ptz["address"], "user": settings["user"], "password": settings["password"],
+                      "wait_ms": self.preset_wait_ms}
+            parts = {"clock": self.clock, "uplink": self.uplink, "socket": self.socket}
+            # 用时才导入：camera_ptz 在盒子上导入出错只让这条指令回 CAMERA_INTERNAL_ERROR，整点拍照照常
+            from camera_ptz import PtzJob  # noqa: PLC0415
+
+            ptz["job"] = PtzJob(request, camera, parts, self.wall.now_ms, ptz["report"])
+        left = STEP_BUDGET_MS - self._elapsed(start)
+        if left > 0 and ptz["job"].step(left):
+            self._ptz_done(None)
+
+    def _ptz_done(self, code):
+        """任务结束；没回报过的用 code 回 FAILED。球机拒绝了密码就照拍照线一样锁住这台。"""
+        ptz, self.ptz = self.ptz, None
+        if ptz is None:
+            return
+        job = ptz["job"]
+        if job is not None and job.auth_failed:
+            self._lock(ptz["request"]["camera_no"])
+        if code and (job is None or not job.reported):
+            ptz["report"]("FAILED", code, None, None, None)
 
     # ---- 小工具 ----
 

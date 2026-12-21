@@ -2102,3 +2102,321 @@ def test_app_upgrade_or_rollback_waits_for_durable_identity_result(tmp_path):
     with pytest.raises(application.ApplicationError) as stopped:
         app.stage_app_release(None,{},b'{}')
     assert stopped.value.reason_code=='IDENTITY_MIGRATION_PENDING'
+
+
+# ---- 调球机（CAMERA_PTZ） ----
+
+from huahai_iot.camera_ptz_control import PtzRequest  # noqa: E402
+from huahai_iot.camera_ptz_control import parse_result as parse_ptz_result  # noqa: E402
+from huahai_iot.camera_ptz_control import signed_message as signed_ptz_message  # noqa: E402
+from huahai_iot.config_dispatch import GatewayHello  # noqa: E402
+
+DESIRED = b"huahai/control/v1/devices/node-01/desired"
+PTZ_ID = "7d4f2a1e-3b6c-4d8e-9f01-23456789abcd"
+
+
+def ptz_request(action="GOTO", expires_at_ms=1800000060000, **extra):
+    values = {"request_id": PTZ_ID, "camera_no": 1, "preset_no": 3, "action": action,
+              "direction": None, "step": None, "expires_at_ms": expires_at_ms}
+    values.update(extra)
+    return PtzRequest(**values)
+
+
+class FakeCamera:
+    """假相机模块：记录收到的请求；answer 是失败码（None = 排队并立刻回 OK）。"""
+
+    def __init__(self, answer=None, position=(239.0, 0.0, 5.1)):
+        self.answer = answer
+        self.position = position
+        self.requests = []
+
+    def __call__(self, request, report):
+        self.requests.append(request)
+        if self.answer is None:
+            report("OK", None, *self.position)
+        return self.answer
+
+
+def ptz_app(tmp_path, camera, messages=()):
+    client = Client(messages=list(messages))
+    app, clock, runtime, scheduler, outbox, store, applied = make_app(tmp_path, client=client)
+    floor = [0]
+
+    def accept(epoch, seq, kind, digest, version=None):
+        floor[0] = seq + 1
+        return True
+
+    scheduler.camera = object()
+    scheduler.camera_ptz = camera
+    app.command_min_seq = lambda: floor[0]
+    app.command_seq_accept = accept
+    return app, client, scheduler
+
+
+def ptz_results(client):
+    return [(topic, body) for topic, body, *_ in client.published if topic.endswith(b"/diagnostic")]
+
+
+def test_camera_ptz_goto_end_to_end(tmp_path):
+    request = ptz_request()
+    raw = signed_ptz_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=9, key=KEY)
+    camera = FakeCamera()
+    app, client, _ = ptz_app(tmp_path, camera, [(DESIRED, raw)])
+    app.step(0)
+    app.step(0)
+    assert camera.requests == [json.loads(request.payload())]
+    results = ptz_results(client)
+    assert len(results) == 1
+    topic, body = results[0]
+    assert topic == b"huahai/control/v1/devices/node-01/diagnostic"
+    wire = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("ascii")
+    parsed = parse_ptz_result(wire, node=NODE, request=request, epoch=1, nonce=NONCE, seq=9,
+                              digest=hashlib.sha256(request.payload()).hexdigest())
+    assert len(body) == 14 and parsed["status"] == "OK" and body["boot_id"] == BOOT_ID
+    assert (body["pan_deg"], body["tilt_deg"], body["zoom"]) == (239.0, 0.0, 5.1)
+
+
+def test_camera_ptz_busy_reported_immediately(tmp_path):
+    request = ptz_request()
+    raw = signed_ptz_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=9, key=KEY)
+    app, client, _ = ptz_app(tmp_path, FakeCamera("BUSY_ROUND"), [(DESIRED, raw)])
+    app.step(0)
+    app.step(0)
+    bodies = [body for _, body in ptz_results(client)]
+    assert len(bodies) == 1
+    assert (bodies[0]["status"], bodies[0]["error_code"]) == ("FAILED", "BUSY_ROUND")
+    assert (bodies[0]["pan_deg"], bodies[0]["tilt_deg"], bodies[0]["zoom"]) == (None, None, None)
+
+
+def test_camera_ptz_scheduler_error_reported_once_without_crash(tmp_path):
+    """相机模块抛错（如板子时间坏了 CAMERA_CLOCK_INVALID）回 FAILED，不打断主循环，也不重复回报。"""
+    request = ptz_request()
+    raw = signed_ptz_message(request=request, node=NODE, epoch=1, nonce=NONCE, seq=9, key=KEY)
+
+    def broken(_request, report):
+        raise application.ApplicationError("CAMERA_CLOCK_INVALID")
+
+    def reported_then_broken(_request, report):
+        report("FAILED", "PTZ_REJECTED", None, None, None)
+        raise ValueError("boom")
+
+    for camera, code in ((broken, "CAMERA_CLOCK_INVALID"), (reported_then_broken, "PTZ_REJECTED")):
+        app, client, _ = ptz_app(tmp_path / code, camera, [(DESIRED, raw)])
+        app.step(0)
+        app.step(0)
+        bodies = [body for _, body in ptz_results(client)]
+        assert [(b["status"], b["error_code"]) for b in bodies] == [("FAILED", code)]
+    plain = ptz_app(tmp_path / "plain", lambda *_: (_ for _ in ()).throw(ValueError("x")), [(DESIRED, raw)])
+    plain[0].step(0)
+    plain[0].step(0)
+    assert [b["error_code"] for _, b in ptz_results(plain[1])] == ["CAMERA_INTERNAL_ERROR"]
+
+
+def test_camera_ptz_replay_rejected(tmp_path):
+    raw = signed_ptz_message(request=ptz_request(), node=NODE, epoch=1, nonce=NONCE, seq=9, key=KEY)
+    camera = FakeCamera()
+    app, client, _ = ptz_app(tmp_path, camera, [(DESIRED, raw)])
+    app.step(0)
+    app.step(0)
+    client.messages.append((DESIRED, raw))
+    app.step(0)
+    app.step(0)
+    assert len(camera.requests) == 1 and len(ptz_results(client)) == 1
+    assert app.last_error == "CAMERA_PTZ_SEQUENCE_REPLAY"
+
+
+def test_camera_ptz_bad_signature_or_expired_no_result(tmp_path):
+    good = ptz_request()
+    cases = {
+        "INVALID_SIGNATURE": signed_ptz_message(request=good, node=NODE, epoch=1, nonce=NONCE, seq=9,
+                                                key=b"f" * 32),
+        "NONCE_MISMATCH": signed_ptz_message(request=good, node=NODE, epoch=1, nonce="old-nonce", seq=9,
+                                             key=KEY),
+        "CAMERA_PTZ_EXPIRED": signed_ptz_message(request=ptz_request(expires_at_ms=1799999990000), node=NODE,
+                                                 epoch=1, nonce=NONCE, seq=9, key=KEY),
+        "CAMERA_PTZ_EXPIRED_FAR": signed_ptz_message(request=ptz_request(expires_at_ms=1800000130000),
+                                                     node=NODE, epoch=1, nonce=NONCE, seq=9, key=KEY),
+    }
+    for name, raw in cases.items():
+        camera = FakeCamera()
+        accepted = []
+        app, client, _ = ptz_app(tmp_path / name, camera)
+        app.command_seq_accept = accepted.append  # 返回 None：被调用即说明记了序号
+        app.step(0)
+        app._handle_desired(raw)
+        assert app.last_error == name.replace("_FAR", "")
+        app.step(0)
+        assert camera.requests == [] and ptz_results(client) == [] and accepted == []
+
+
+def test_camera_ptz_without_camera_module_only_sets_last_error(tmp_path):
+    """ED1（调度器没有 camera_ptz）：不声明能力，收到也只记 last_error。"""
+    raw = signed_ptz_message(request=ptz_request(), node=NODE, epoch=1, nonce=NONCE, seq=9, key=KEY)
+    client = Client()
+    app, *_ = make_app(tmp_path, client=client)
+    accepted = []
+    app.command_min_seq = lambda: 0
+    app.command_seq_accept = lambda *args: accepted.append(args) or True
+    app.step(0)
+    app._handle_desired(raw)
+    assert app.last_error == "CAMERA_PTZ_UNSUPPORTED"
+    app.step(0)
+    assert ptz_results(client) == [] and accepted == []
+    hellos = [body for topic, body, *_ in client.published if topic.endswith(b"/hello")]
+    assert hellos and all("camera_ptz_v1" not in body["capabilities"] for body in hellos)
+
+
+def _frozen_230_validate_sequence_record(record):
+    """2.3.0-ed2 版 _validate_sequence_record 的规则原样抄下（不导入新代码）：kind 白名单只有四种。"""
+    body = json.loads(record["payload"].decode("utf-8"))
+    assert type(body) is dict
+    assert set(body) == {"schema", "kind", "epoch", "seq", "payload_sha256", "version"}
+    assert body["schema"] == "HH-CONTROL-SEQUENCE-v1"
+    assert body["kind"] in ("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ", "ADDRESS_CHANGE")
+    assert body["epoch"] == record["epoch"] and body["seq"] == record["seq"]
+    assert type(body["payload_sha256"]) is str and len(body["payload_sha256"]) == 64
+    assert all(char in "0123456789abcdef" for char in body["payload_sha256"])
+    if body["kind"] == "APP_RELEASE":
+        assert type(body["version"]) is str
+    else:
+        assert body["version"] is None
+    return body
+
+
+class _QuietUART:
+    def any(self):
+        return 0
+
+    def read(self, _size):
+        return None
+
+    def write(self, value):
+        return len(value)
+
+
+def _configuration(revision):
+    body = json.loads(valid_snapshot_payload())
+    return json.dumps({**body, "revision": revision}, sort_keys=True, separators=(",", ":")).encode()
+
+
+class _Download:
+    def fetch(self, path, grant=None):
+        return _configuration(int(path.split("/")[-2]))
+
+
+def _run_app(tmp_path, client, **private):
+    config = private_config(tmp_path)
+    vars(config).update(private)
+    return application.run(
+        runtime=Runtime(client), config=config, root=str(tmp_path), clock=Clock(), uart=_QuietUART(),
+        download_transport=_Download(), iterations=1,
+    )["application"]
+
+
+def test_camera_ptz_sequence_record_readable_by_old_slot(tmp_path):
+    client = Client()
+    app = _run_app(tmp_path, client)
+    camera = FakeCamera()
+    app.scheduler.camera = object()
+    app.scheduler.camera_ptz = camera
+    request = ptz_request()
+    raw = signed_ptz_message(request=request, node=NODE, epoch=1, nonce=app.boot_nonce, seq=12, key=KEY)
+    client.messages.append((DESIRED, raw))
+    app.step(0)
+    assert len(camera.requests) == 1 and ptz_results(client)[-1][1]["status"] == "OK"
+    record = ConfigStore(str(tmp_path / "state" / "control-sequence")).load()
+    body = _frozen_230_validate_sequence_record(record)
+    assert body["kind"] == "DIAGNOSTIC_READ" and body["seq"] == 12
+    assert body["payload_sha256"] == hashlib.sha256(request.payload()).hexdigest()
+    assert app.command_min_seq() == 13
+
+
+def test_existing_kinds_unchanged_after_camera_ptz(tmp_path):
+    client = Client()
+    app = _run_app(tmp_path, client)
+    camera = FakeCamera()
+    app.scheduler.camera = object()
+    app.scheduler.camera_ptz = camera
+    frame = {"raw_frame_hex": "05030803e80117006800331ce7", "error_code": None}
+    changed = ("APPLIED", bytes.fromhex("fa030200019c50"), bytes.fromhex("fa06006400039d9f"),
+               bytes.fromhex("fa030200031d91"), bytes.fromhex("030302011e0b2c"), True, None)
+
+    def deliver(raw):
+        app.scheduler.diagnostic_read = lambda *_: frame  # 配置下发后调度器会重建
+        app.scheduler.address_change = lambda *_: changed
+        client.messages.append((DESIRED, raw))
+        app.step(0)
+        return [body for topic, body, *_ in client.published if topic.endswith((b"/ack", b"/diagnostic"))][-1]
+
+    ptz = signed_ptz_message(request=ptz_request(), node=NODE, epoch=1, nonce=app.boot_nonce, seq=3, key=KEY)
+    assert deliver(ptz)["schema"] == "HH-CAMERA-PTZ-RESULT-v1"
+    manifest = build_config_manifest(
+        control_key=KEY, node=NODE, control_epoch=1, nonce=app.boot_nonce, seq=4, revision=1,
+        payload_sha256=hashlib.sha256(_configuration(1)).hexdigest())
+    ack = deliver(json.dumps({"manifest": json.loads(manifest.raw), "download_grant": "grant"}).encode())
+    assert ack["status"] == "APPLIED"
+    read = signed_message(request=ReadRequest(
+        request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
+        address=5, function=3, start=0, count=4, expires_at_ms=1800000030000),
+        node=NODE, epoch=1, nonce=app.boot_nonce, seq=5, key=KEY)
+    result = deliver(read)
+    assert result["schema"] == "HH-DIAGNOSTIC-RESULT-v1" and result["status"] == "OK"
+    address = signed_address_message(request=AddressChangeRequest(
+        request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
+        profile_id="LD758C_ID_0064_V1", old_address=1, new_address=3,
+        expires_at_ms=1800000030000, isolation_confirmed=True),
+        node=NODE, epoch=1, nonce=app.boot_nonce, seq=6, key=KEY)
+    result = deliver(address)
+    assert result["schema"] == "HH-ADDRESS-RESULT-v1" and result["status"] == "APPLIED"
+    assert len(camera.requests) == 1
+
+
+def _hellos(client):
+    return [body for topic, body, *_ in client.published if topic.endswith(b"/hello")]
+
+
+def test_hello_declares_camera_ptz_only_with_camera(tmp_path):
+    with_camera, client, _ = ptz_app(tmp_path / "on", FakeCamera())
+    with_camera.step(0)
+    with_camera._publish_hello(0)
+    hello = _hellos(client)[-1]
+    assert hello["capabilities"]["camera_ptz_v1"] is True
+    assert len(json.dumps(hello, sort_keys=True, separators=(",", ":"), ensure_ascii=True)) <= 4096
+    plain_client = Client()
+    plain, *_ = make_app(tmp_path / "off", client=plain_client)
+    plain.step(0)
+    plain._publish_hello(0)
+    assert "camera_ptz_v1" not in _hellos(plain_client)[-1]["capabilities"]
+
+
+class RawClient(Client):
+    def publish(self, topic, raw, *, retain, qos):
+        self.raw = getattr(self, "raw", [])
+        self.raw.append((topic, raw))
+        super().publish(topic, raw, retain=retain, qos=qos)
+
+
+def test_hello_wifi_ssid_hex_accepted_by_platform(tmp_path):
+    client = RawClient()
+    app = _run_app(tmp_path / "wifi", client, NETWORK_MODE="WIFI", WIFI_SSID="果园-2.4G")
+    app.scheduler.camera = object()
+    app.scheduler.camera_ptz = FakeCamera()
+    app._publish_hello(0)
+    raw = [value for topic, value in client.raw if topic.endswith(b"/hello")][-1]
+    assert len(raw) <= 4096
+    hello = GatewayHello.from_mapping(json.loads(raw.decode("ascii")), expected_node=NODE)
+    assert hello.capabilities["wifi_ssid_hex"] == "果园-2.4G".encode().hex()
+    assert hello.capabilities["camera_ptz_v1"] is True
+    for name, private in {
+        "long": {"NETWORK_MODE": "WIFI", "WIFI_SSID": "a" * 33},
+        "empty": {"NETWORK_MODE": "WIFI", "WIFI_SSID": ""},
+        "lte": {"NETWORK_MODE": "LTE", "WIFI_SSID": "果园-2.4G"},
+        "lte-none": {"NETWORK_MODE": "LTE", "WIFI_SSID": None},
+    }.items():
+        other = RawClient()
+        box = _run_app(tmp_path / name, other, **private)
+        box._publish_hello(0)
+        assert "wifi_ssid_hex" not in _hellos(other)[-1]["capabilities"]
+    exact = RawClient()
+    _run_app(tmp_path / "exact", exact, NETWORK_MODE="WIFI", WIFI_SSID="b" * 32)._publish_hello(0)
+    assert _hellos(exact)[-1]["capabilities"]["wifi_ssid_hex"] == "62" * 32

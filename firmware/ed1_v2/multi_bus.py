@@ -178,6 +178,12 @@ class SerialGroup:
             code = getattr(error, "reason_code", None)
             self.camera_error = code if type(code) is str else type(error).__name__
 
+    def camera_ptz(self, request, report):
+        """调球机指令转给相机模块；没装相机回 UNKNOWN_CAMERA。回 None 表示已排队。"""
+        if self.camera is None:
+            return "UNKNOWN_CAMERA"
+        return self.camera.ptz_submit(request, report)
+
     def diagnostic_read(self, bus_id, address, function, start, count):
         return self._scheduler(bus_id).diagnostic_read(bus_id, address, function, start, count)
 

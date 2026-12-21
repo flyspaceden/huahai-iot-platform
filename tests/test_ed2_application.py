@@ -394,3 +394,31 @@ def test_slot_switch_forgets_multi_port_modules(monkeypatch):
         assert not set(MULTI) & set(sys.modules)
     finally:
         sys.modules.update(saved)
+
+
+def test_ed2_board_camera_ptz_wiring(tmp_path, machine):
+    """板级 ED2：调度器有 camera_ptz；没装相机回 UNKNOWN_CAMERA，装了交给相机模块。"""
+    from huahai_iot.camera_ptz_control import PtzRequest, signed_message
+
+    client, clock = Client(), Clock()
+    result = start(tmp_path, clock=clock, runtime=Runtime(client, snapshot()))
+    app, group = result["application"], result["scheduler"]
+    assert callable(group.camera_ptz) and group.camera is None
+    topic = f"huahai/control/v1/devices/{NODE}/desired".encode()
+
+    def send(seq):
+        request = PtzRequest(request_id="7d4f2a1e-3b6c-4d8e-9f01-23456789abcd", camera_no=1, preset_no=3,
+                             action="GOTO", direction=None, step=None, expires_at_ms=1800000060000)
+        client.messages.append((topic, signed_message(request=request, node=NODE, epoch=1,
+                                                      nonce=app.boot_nonce, seq=seq, key=KEY)))
+        app.step(clock.tick)
+        return [body for sent, body in client.published if sent.endswith(b"/diagnostic")][-1]
+
+    assert (send(5)["status"], send(6)["error_code"]) == ("FAILED", "UNKNOWN_CAMERA")
+    submitted = []
+    group.camera = types.SimpleNamespace(
+        ptz_submit=lambda request, report: submitted.append(request) or "BUSY_ROUND", step=lambda _now: None)
+    assert send(7)["error_code"] == "BUSY_ROUND" and len(submitted) == 1
+    app._publish_hello(clock.tick)
+    assert [body for sent, body in client.published if sent.endswith(b"/hello")][-1]["capabilities"][
+        "camera_ptz_v1"] is True

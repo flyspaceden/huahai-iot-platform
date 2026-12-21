@@ -820,6 +820,8 @@ class Application:
             self.capabilities["last_address_status"] = self.last_address_status
         if self.last_address_error is not None:
             self.capabilities["last_address_error"] = self._safe_report_error(self.last_address_error)
+        if getattr(self.scheduler, "camera", None):  # 相机模块已建立（盒子上有 /camera_settings.json）
+            self.capabilities["camera_ptz_v1"] = True
         self.capabilities["local_health"] = (
             "HEALTHY"
             if self.app_slots is not None and self.app_slots.state().get("status") == "HEALTHY"
@@ -1235,6 +1237,9 @@ class Application:
             if "diagnostic" in desired:
                 self._handle_diagnostic(desired["diagnostic"], desired["payload"])
                 return
+            if "camera_ptz" in desired:
+                self._handle_camera_ptz(desired["camera_ptz"], desired["payload"])
+                return
             if "release" in desired:
                 self._handle_release_offer(desired["release"], desired["download_grant"])
                 return
@@ -1425,6 +1430,14 @@ class Application:
             "observed_at_ms": utc_ms(self.clock),
         }
         self._diagnostic_results.append(_json_bytes(result))
+
+    def _handle_camera_ptz(self, envelope, payload):
+        if getattr(self.scheduler, "camera_ptz", None) is None:
+            self.last_error = "CAMERA_PTZ_UNSUPPORTED"  # ED1：不声明能力，收到也只记 last_error
+            return
+        # 只打进 ED2；验证、序号记录（按试读记）和回报都在 camera_ptz.handle（主程序文件大小吃紧）
+        import camera_ptz
+        camera_ptz.handle(self, envelope, payload, verify_control_envelope, utc_ms, _json_bytes)
 
     def _flush_diagnostic_results(self):
         if self.client is None:
@@ -2102,6 +2115,13 @@ def run(
     if reboot_callback is None:
         reboot_callback = getattr(runtime, "reboot", None)
 
+    # hello 带 WiFi 名称：UTF-8 字节转小写 hex（平台按 ASCII 解析整条 hello，中文原样发会整条作废）；
+    # 不是 WiFi、名称为空或超过 32 字节不写
+    capabilities = {"max_devices": 16, "max_channels": 64}
+    ssid = getattr(config, "WIFI_SSID", None)
+    ssid = ssid.encode() if type(ssid) is str else b""  # LTE 盒子可能没有或填 None，不能让开机失败
+    if getattr(config, "NETWORK_MODE", "WIFI") == "WIFI" and 0 < len(ssid) < 33:
+        capabilities["wifi_ssid_hex"] = binascii.hexlify(ssid).decode()
     app = Application(
         node_id,
         clock,
@@ -2113,7 +2133,7 @@ def run(
         configure_snapshot,
         config_restore=restore_snapshot,
         download_transport=download_transport,
-        capabilities={"max_devices": 16, "max_channels": 64},
+        capabilities=capabilities,
         onboarding=({"session_id": config.ONBOARDING_SESSION_ID,
                      "install_nonce": config.ONBOARDING_INSTALL_NONCE}
                     if getattr(config, "ONBOARDING_SESSION_ID", None) else None),

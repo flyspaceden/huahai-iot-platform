@@ -17,7 +17,7 @@ import hashlib
 import json
 
 PROTOCOL_VERSION = "HHCTRL1"
-ALLOWED_KINDS = ("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ", "ADDRESS_CHANGE")
+ALLOWED_KINDS = ("CONFIG", "APP_RELEASE", "DIAGNOSTIC_READ", "ADDRESS_CHANGE", "CAMERA_PTZ")
 MAX_NODE_LENGTH = 64
 MAX_NONCE_LENGTH = 128
 MAX_COUNTER = (1 << 63) - 1
@@ -456,7 +456,7 @@ def parse_desired_message(raw, expected_node=None, expected_revision=None):
         _error("INVALID_DESIRED_MESSAGE")
     if set(value.keys()) == frozenset(("schema", "envelope", "payload")):
         kinds = {"HH-DIAGNOSTIC-DESIRED-v1": "DIAGNOSTIC_READ",
-                 "HH-ADDRESS-DESIRED-v1": "ADDRESS_CHANGE"}
+                 "HH-ADDRESS-DESIRED-v1": "ADDRESS_CHANGE", "HH-CAMERA-PTZ-DESIRED-v1": "CAMERA_PTZ"}
         kind = kinds.get(value["schema"])
         if kind is None or type(value["payload"]) is not str:
             _error("INVALID_DIAGNOSTIC_MESSAGE")
@@ -471,8 +471,9 @@ def parse_desired_message(raw, expected_node=None, expected_revision=None):
             expected_node is not None and envelope.node != expected_node
         ):
             _error("INVALID_DIAGNOSTIC_MESSAGE")
-        return {"address" if kind == "ADDRESS_CHANGE" else "diagnostic": envelope,
-                "payload": payload}
+        # 返回键：diagnostic / address / camera_ptz
+        key = {"ADDRESS_CHANGE": "address", "CAMERA_PTZ": "camera_ptz"}.get(kind, "diagnostic")
+        return {key: envelope, "payload": payload}
     if set(value.keys()) == frozenset(("manifest", "download_grant")):
         if type(value["manifest"]) is dict and value["manifest"].get("kind") == "APP_RELEASE":
             release = ControlReleaseOffer.from_mapping(value["manifest"], expected_node)
@@ -810,20 +811,4 @@ validate_snapshot_payload = strict_snapshot_validate
 verify_envelope = verify_control_envelope
 sign_envelope = sign_control_envelope
 
-
-__all__ = (
-    "ALLOWED_KINDS", "CONTROL_MANIFEST_SCHEMA", "RELEASE_OFFER_SCHEMA",
-    "ControlEnvelope", "ControlEnvelopeError", "ControlManifest",
-    "ControlReleaseOffer",
-    "ControlRuntimeError", "MAX_COUNTER", "MAX_CONTROL_KEY_LENGTH",
-    "MAX_ENVELOPE_BYTES", "MAX_GRANT_TOKEN_LENGTH", "MAX_MANIFEST_BYTES",
-    "MAX_NODE_LENGTH", "MAX_NONCE_LENGTH",
-    "MAX_PAYLOAD_LENGTH", "MAX_SIGNING_BYTES", "MIN_CONTROL_KEY_LENGTH",
-    "PROTOCOL_VERSION", "canonical_signing_bytes", "hmac_sha256",
-    "fixed_download_path", "fixed_release_manifest_path", "hmac_sha256",
-    "parse_control_manifest", "parse_desired_message", "parse_release_offer",
-    "sha256_payload", "sign_control_envelope", "sign_envelope",
-    "strict_snapshot_validate", "validate_snapshot", "validate_snapshot_payload",
-    "verify_control_envelope", "verify_control_manifest", "verify_envelope",
-    "verify_release_offer", "verify_snapshot_envelope",
-)
+# 不写 __all__：盒子上没人 import *，ED1 程序包只剩几百字节余量（128KB 上限），留给调球机指令
