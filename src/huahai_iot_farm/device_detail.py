@@ -72,6 +72,8 @@ def detail(tx, gateway_id) -> dict:
             "hardware": more["hardware"],
             "app": {key: app[key] for key in ("active_version", "status", "desired_version")}
             if app else None,
+            # 盒子最新一条 hello 报的 WiFi 名称（UTF-8 小写 hex，库里已校验）；没报过、没升级的为 null
+            "wifi_ssid_hex": more["wifi_ssid_hex"],
         },
         "technical": {
             "serial_no": box.serial_no,

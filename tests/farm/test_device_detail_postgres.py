@@ -643,3 +643,20 @@ def test_migration_135_least_privilege_reapply_and_rollback(hardware_scene):
         run_file(s, path)
         assert access(s) == expected
     assert s.conn.execute("SELECT farm._history_contract_ok()").fetchone() == healthy
+
+
+def test_box_detail_settings_has_wifi_ssid_hex(collection_scene):
+    """WiFi 名称取自盒子最新一条 hello（迁移 150）；没报过时为 null。"""
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway, c.s.ids["ua"])
+    assert detail(c, gateway)["settings"]["wifi_ssid_hex"] is None
+    with c.s.owner() as owner:
+        node = owner.execute("SELECT node_id FROM iot.gateways WHERE gateway_id=%s", (gateway,)).fetchone()[0]
+        owner.execute(
+            "INSERT INTO iot.sensor_control_hello_events(gateway_id,node_id,control_epoch,boot_nonce,boot_id,"
+            "capabilities) VALUES(%s,%s,1,'nonce-1','boot-1',%s)",
+            (gateway, node, Jsonb({"wifi_ssid_hex": "e69e9ce59bad"})))
+    settings = detail(c, gateway)["settings"]
+    assert settings["wifi_ssid_hex"] == "e69e9ce59bad"
+    assert set(settings) == {"hardware", "app", "wifi_ssid_hex"}

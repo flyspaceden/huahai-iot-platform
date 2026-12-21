@@ -5657,3 +5657,139 @@ curl -s -w ' %{http_code}\n' -X PUT "$D/camera-previews/$U/content"       # 401 
    ```
 
    回退脚本是单个事务、可重复执行，执行账号要能绕过行级安全（`huahai_owner` 可以，见第 25 章）；被拒绝时什么都没删。没有打印“回退执行完成”就停。
+
+## 32. 果园摄像头 4 处小改（迁移 150，本机完成，未上线）
+
+拍照钟点不再限每天 12 轮（0–23 点随便选）；盒子报了失败马上显示“没拍到”，有新照片就不算掉线；大屏“摄像头”按钮挪到第 2 个；盒子页“设置 › WiFi”显示盒子现在连的 WiFi 名称（只名称，平台不存密码）。含迁移，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+计划 `docs/plans/ORCHARD_CAMERA_SMALL_FIXES_PLAN_20261221.md`（无独立设计稿，用户 12-21 的四条决定写在计划开头）。
+
+**前提：149 已在生产执行。** 150 依赖 149 给 `iot.sensor_control_hello_events` 的三列读授权、只读策略 `farm_ptz_capability_read` 和索引 `sensor_control_hello_events_gateway_received_idx`；149 没执行时 150 会拒绝并写明。第 30 章（迁移 149）写这章时还没上线，先按第 30 章做完 30.1 再来。
+
+**顺序：取文件 → 备份 → 临时库演练 → 人工执行 150 → 后端（农事接口和收图服务）→ 网页。** 和第 30 章不同：
+
+- **不改 nginx**：没有新路径，盒子页、拍照计划、照片墙都走已有的路由；
+- **不换下发服务**（`huahai-config-dispatch`），不加开关，不改任何环境文件；
+- **不改盒子程序**。WiFi 名称要等盒子装上 **2.4.0-ed2** 才有（盒子程序另有计划和发布章节）；之前盒子页 WiFi 一行照旧只有“改”，不显示“未知”之类的字。
+
+**发布脚本不会执行迁移**：150 已在生产执行才能带 `--migrations-applied`，用户批准才能带 `--l2-approved`；没改 nginx，不带 `--nginx-done`。
+
+```bash
+F="--migrations-applied --l2-approved"
+python3 scripts/release/deploy.py check $F                              # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name camera-small-fixes $F   # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py web --name camera-small-fixes-web $F   # 同样先 dry-run，再加 --yes
+```
+
+`check` 报“deploy/ 下 nginx 配置有变化”时说明这次发布还夹带了别的改动（比如 149 的 nginx 还没核对），先停下查清，不要为了过检查加 `--nginx-done`。
+
+### 32.1 迁移 150（在代码之前）
+
+`sql/baseline/next/150_camera_small_fixes.sql`，单个事务，可重复执行。依赖 120、135、149（缺哪个会拒绝并写明）。
+
+- `farm.camera_schedules` 的约束 `camera_schedules_capture_hours_check` 从“每天 1–12 轮”放宽到 1–24 轮，钟点仍只能是 0–23；不改已有的行。拍照计划表很小，重建约束一瞬间；
+- 盒子页读数函数 `farm.device_box_records(uuid)` 照 135 原样重建，只多一个顶层键 `wifi_ssid_hex`：这台盒子**最新一条** hello 里的 WiFi 名称（UTF-8 字节的小写 hex），不符合 `^([0-9a-f]{2}){1,32}$` 或没有这个键就给 `null`，不往回找旧的。属主、`SECURITY DEFINER`、`search_path` 和授权（只给运行账号）与 135 相同；
+- 照写一遍 149 已给过的 hello 表三列读授权（重复执行无副作用），策略和索引沿用 149 的；
+- 不新建表，不存 WiFi 密码（盒子也不报）；不改历史契约登记的对象，执行前后 `farm._history_contract_ok()` / `_hash()` 不变。
+
+**第 1 步：取文件。** 本机仓库从发布提交取出迁移和回退两个文件，传到主机：
+
+```bash
+# 本机仓库
+git archive --format=tar <发布提交> sql/baseline/next/150_camera_small_fixes.sql \
+  sql/baseline/next/rollback/150_camera_small_fixes_down.sql > camera-small-fixes-<日期>.tar
+# 传到物联网主机后（root）
+S=/data/import/camera-small-fixes-<日期>; install -d -m 0700 "$S" && tar -xf camera-small-fixes-<日期>.tar -C "$S" \
+  && sha256sum "$S"/sql/baseline/next/150_camera_small_fixes.sql "$S"/sql/baseline/next/rollback/150_camera_small_fixes_down.sql
+```
+
+两个摘要和本机算的对一遍，不一样就停。本机（macOS 用 `shasum -a 256`，Linux 用 `sha256sum`）：
+
+```bash
+for f in sql/baseline/next/150_camera_small_fixes.sql sql/baseline/next/rollback/150_camera_small_fixes_down.sql; do
+  git show <发布提交>:"$f" | shasum -a 256; done
+```
+
+**第 2 步：确认 149 已执行，备份，记契约。**
+
+```bash
+pgdb huahai_iot -Atc "SELECT to_regclass('farm.camera_ptz_commands') IS NOT NULL"       # t；是 f 说明 149 没执行，停
+pgdb huahai_iot -Atc "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='camera_schedules_capture_hours_check'"
+                                                                                       # 应含 <= 12；已是 <= 24 说明 150 执行过，先查清
+B=/data/backups/huahai-camera-small-fixes-$(date +%Y%m%d-%H%M%S)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-150.dump" \
+  && pgtoc < "$B/huahai_iot-before-150.dump" > "$B/huahai_iot-before-150.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-150.toc") 行目录"
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 第一列必须是 t，记下第二列
+```
+
+把备份完整路径记进部署记录。
+
+**第 3 步：临时库演练**（照 26.2：恢复时**不加** `--no-owner --no-acl`，否则契约一定是 `f`）。先照 26.2 确认 `huahai_iot_restore_test` 不存在或没人连着，再：
+
+```bash
+droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }
+created=; docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test' && created=1
+[ -n "$created" ] && ( docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' \
+    < "$B/huahai_iot-before-150.dump" || exit 1
+  pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/150_camera_small_fixes.sql" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/150_camera_small_fixes.sql" || exit 1          # 可重复执行
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/rollback/150_camera_small_fixes_down.sql" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/150_camera_small_fixes.sql" || exit 1
+  pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+) && echo 演练全部通过
+[ -n "$created" ] && droptest      # 只删这次自己建的临时库（里面是整份线上数据）；建库失败说明库已存在，不碰它
+```
+
+没有打印“演练全部通过”就停，回报，不要往下执行生产。打印出的两次契约必须都是 `t`、指纹相同，并和第 2 步记下的一样。
+
+**第 4 步：用户同意后在生产执行**（单独粘贴这一段；`pgdb` 自带 `ON_ERROR_STOP=1` 和 `lock_timeout=5s`，150 文件里也设了 `lock_timeout 5s`、`statement_timeout 30s`）：
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/150_camera_small_fixes.sql" || exit 1 ) && echo 生产执行完成
+```
+
+没有打印“生产执行完成”就停。锁等不到会整体回滚，什么都没改，挑没人操作的时候再执行一次。
+
+执行后核对：
+
+```bash
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和第 2 步完全相同
+pgdb huahai_iot -Atc "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='camera_schedules_capture_hours_check'" | grep -c '<= 24'   # 1
+pgdb huahai_iot -Atc "SELECT pg_get_functiondef('farm.device_box_records(uuid)'::regprocedure)" | grep -c wifi_ssid_hex   # 不是 0
+```
+
+旧后端在 150 执行后照常工作（函数只多一个键，它不读）；旧后台仍限 12 轮，发完后端和网页才放开。**回退代码不会撤销 150**，要撤见 32.3。
+
+### 32.2 上线后核对
+
+1. 有相机的基地页打开摄像头，改“几点拍”：能选 12 个以上的钟点，存得上；刷新后还在。
+2. 照片墙里盒子报了失败的那一轮马上显示“没拍到”（部分到了的显示“部分 x/y”），不再显示“等待中”；最近有新照片的相机不显示“掉线”；刚登记、只有一轮的相机不显示“掉线”。
+3. 大屏的按钮里“摄像头”排第 2 个，在知识库前面（有相机的基地才有这个按钮）。
+4. 设备 › 盒子页 › 设置：WiFi 盒子的 WiFi 一行，盒子还没装 2.4.0-ed2 时只有“改”；装上并重新联网后显示 WiFi 名称（中文名正常显示，解不开的字节显示成 �）。4G 盒子照旧显示“网络 4G”。
+
+### 32.3 回退
+
+新开的 shell 先照第 17 章重新定义 `PGC`、`pgdb` / `pgdump` / `pgtoc`，再设 `S=/data/import/camera-small-fixes-<日期>`（32.1 第 1 步的目录）；目录已经不在了就照 32.1 第 1 步重新取文件、对摘要。
+
+1. `scripts/release/deploy.py rollback` 退网页和后端。150 留着对旧代码无害（约束只是更宽，函数只多一个键），多数时候停在这一步就行。
+2. 要撤数据库时，代码必须已经退回。**有哪台盒子的拍照计划超过 12 个钟点，回退脚本会拒绝**（报 `CAMERA_SCHEDULE_TOO_MANY_HOURS`，什么都不改）：不悄悄截断用户的计划，先和用户商量，在后台把那几台改到 12 个以内再退。先看能不能退、记契约、备份：
+
+   ```bash
+   pgdb huahai_iot -At <<'SQL'
+   SELECT count(*) FROM farm.camera_schedules WHERE cardinality(capture_hours) > 12;
+   SELECT farm._history_contract_ok(), farm._history_contract_hash();
+   SQL
+   ```
+
+   第一行是 0 才往下做；记下第二行。照 32.1 第 2 步再备份一次（文件名换成 `before-150-down`），然后：
+
+   ```bash
+   ( pgdb huahai_iot < "$S/sql/baseline/next/rollback/150_camera_small_fixes_down.sql" || exit 1 ) && echo 回退执行完成
+   pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和上面记下的完全相同
+   pgdb huahai_iot -Atc "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='camera_schedules_capture_hours_check'" | grep -c '<= 12'   # 1
+   ```
+
+   回退脚本是单个事务、可重复执行，执行账号要是超级用户或带 BYPASSRLS（`huahai_owner` 可以，拍照计划表强制行级安全）；被拒绝时什么都没改。没有打印“回退执行完成”就停。
+3. **要连 149 一起撤时，先撤 150，再撤 149**（30.6）：150 用着 149 给 hello 表的列授权、策略和索引，149 的回退会收回这些列授权，先撤 149 时盒子页读数函数会报没有权限，盒子页打不开。150 的回退不收这些，留给 149 的回退收。

@@ -293,6 +293,23 @@ it('WiFi 盒子：没有改 WiFi 权限的人不显示空的一行', async () =>
   expect(screen.getByText('WiFi')).toBeVisible()
 })
 
+it('wifi row shows the name with edit', async () => {
+  const one = twoBusDetail()
+  detail = { ...one, settings: { ...one.settings, wifi_ssid_hex: 'e69e9ce59bad2d322e3447' } }
+  await open()
+  const row = screen.getByText('WiFi').closest('.box-line') as HTMLElement
+  expect(row).toHaveTextContent('果园-2.4G')
+  expect(within(row).getByRole('button', { name: '改 WiFi' })).toBeVisible()
+})
+
+it('wifi row without name shows only edit', async () => {
+  detail = twoBusDetail()
+  await open()
+  const row = screen.getByText('WiFi').closest('.box-line') as HTMLElement
+  expect(row.querySelector('.box-line__value')).toBeEmptyDOMElement()
+  expect(within(row).getByRole('button', { name: '改 WiFi' })).toBeVisible()
+})
+
 it('有新程序才提示升级', async () => {
   await open()
   fireEvent.click(await screen.findByRole('button', { name: '升级到 2.2.0' }))
