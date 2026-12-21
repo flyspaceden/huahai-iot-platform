@@ -93,8 +93,11 @@ CREATE TABLE IF NOT EXISTS farm.camera_ai_judgments (
       CHECK (status IN ('SUCCEEDED', 'INVALID_RESULT', 'FAILED', 'NOT_RUN')),
     CONSTRAINT camera_ai_judgments_error_check CHECK (
       (status = 'SUCCEEDED') = (error_code IS NULL) AND error_code ~ '^CAMERA_AI_[A-Z0-9_]{1,60}$'),
+    -- 第 1 步没成就必须交复核：漏写了这张照片永远没人再看，结论又改不了
     CONSTRAINT camera_ai_judgments_next_check CHECK (
-      next_step IS NULL OR (pass_no = 1 AND status <> 'NOT_RUN' AND next_step IN ('REVIEW', 'SPOT'))),
+      CASE WHEN pass_no = 1 AND status IN ('FAILED', 'INVALID_RESULT') THEN next_step IS NOT DISTINCT FROM 'REVIEW'
+           ELSE next_step IS NULL OR (pass_no = 1 AND status = 'SUCCEEDED' AND next_step IN ('REVIEW', 'SPOT'))
+      END),
     -- 正好是 '-' 的值在摘要里和空值分不开
     CONSTRAINT camera_ai_judgments_model_check CHECK (model ~ '^[A-Za-z0-9_.:-]{1,128}$' AND model <> '-'),
     CONSTRAINT camera_ai_judgments_reported_check
@@ -112,7 +115,9 @@ CREATE TABLE IF NOT EXISTS farm.camera_ai_judgments (
     CONSTRAINT camera_ai_judgments_result_check CHECK (
       (status = 'SUCCEEDED') = (result IS NOT NULL) AND jsonb_typeof(result) = 'object'),
     CONSTRAINT camera_ai_judgments_usage_check
-      CHECK (input_tokens >= 0 AND image_tokens >= 0 AND output_tokens >= 0 AND cost_yuan >= 0)
+      -- numeric 里 NaN 比什么都大，混进一条，合计成本就全成了 NaN
+      CHECK (input_tokens >= 0 AND image_tokens >= 0 AND output_tokens >= 0 AND cost_yuan >= 0
+             AND cost_yuan <> 'NaN')
 );
 
 -- ── 每日摘要 ─────────────────────────────────────────────────────────────────────
@@ -175,6 +180,10 @@ CREATE OR REPLACE FUNCTION farm.camera_ai_claims_guard() RETURNS trigger
     AS $$
 BEGIN
   PERFORM farm._camera_ai_eligible(NEW.organization_id, NEW.photo_id, NEW.pass_no);
+  -- 另一个进程刚记了“未分析”时不许再占：会白调一次模型，结论还写不进去。用唯一冲突的码，和没抢到一样处理
+  IF EXISTS (SELECT 1 FROM farm.camera_ai_judgments j WHERE j.photo_id = NEW.photo_id AND j.pass_no = NEW.pass_no) THEN
+    RAISE EXCEPTION 'HUAI_REASON:CAMERA_AI_ALREADY_JUDGED' USING ERRCODE = '23505';
+  END IF;
   NEW.claimed_at := clock_timestamp();
   RETURN NEW;
 END

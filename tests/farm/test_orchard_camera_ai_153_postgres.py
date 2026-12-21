@@ -5,6 +5,7 @@
 """
 
 import hashlib
+import re
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -167,6 +168,28 @@ def test_one_claim_per_pass(s):
         _claim(s, photo, 2)
 
 
+def test_judged_step_cannot_be_claimed_again(s):
+    """另一个进程刚记了“未分析”：再占位会白花一次钱，结论也写不进去。"""
+    photo = _photo(s, _at(1, 11))
+    _judge(s, photo, claim=False, status="NOT_RUN", error_code="CAMERA_AI_QUOTA_EXHAUSTED", result=None)
+    with pytest.raises(psycopg.errors.UniqueViolation, match="CAMERA_AI_ALREADY_JUDGED"):
+        _claim(s, photo)
+
+
+def test_failed_screening_must_go_to_review(s):
+    """第 1 步没成又漏写下一步，这张照片就永远没人复核，而且结论改不了。"""
+    photo = _photo(s, _at(1, 11))
+    _claim(s, photo)
+    for step in (None, "SPOT"):
+        with pytest.raises(psycopg.errors.CheckViolation, match="next_check"):
+            _judge(s, photo, claim=False, status="FAILED", error_code="CAMERA_AI_INTERRUPTED", result=None,
+                   next_step=step)  # fmt: skip
+    with pytest.raises(psycopg.errors.CheckViolation, match="usage_check"):
+        _judge(s, photo, claim=False, cost_yuan="NaN")
+    _judge(s, photo, claim=False, status="FAILED", error_code="CAMERA_AI_INTERRUPTED", result=None,
+           next_step="REVIEW")  # fmt: skip
+
+
 def test_only_ai_round_day_photos(s):
     for photo in (_photo(s, _at(1, 9), ai=False), _photo(s, _at(1, 22), kind="INTRUSION")):
         with pytest.raises(psycopg.errors.CheckViolation, match="CAMERA_AI_NOT_ELIGIBLE"):
@@ -281,7 +304,8 @@ def test_digest_covers_every_column(s):
         ).fetchall()
         assert len(columns) > 10
         for column in columns:
-            assert f"{alias}.{column['column_name']}" in body, column
+            # 要整个词对上：不然漏了 model，也会被 model_reported 蒙混过去
+            assert re.search(rf"\b{alias}\.{column['column_name']}\b", body), column
 
 
 def test_late_photo_belongs_to_received_day(s):
