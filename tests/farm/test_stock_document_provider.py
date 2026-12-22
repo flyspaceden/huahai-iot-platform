@@ -118,10 +118,11 @@ def test_values_are_checked_and_unclear_rows_renumbered():
 @pytest.mark.parametrize("raw, read", [
     ("17,200.00", "17200.00"), ("1,234,567,890.5", "1234567890.50"), ("17，200", "17200.00"),
     ("¥104,520.00", "104520.00"), ("￥ 860", "860.00"),
-    ("12,80.00", None), ("1,2345", None), (",200", None), ("12,345,678,901", None), ("1,280元", None),
+    ("12,80.00", None), ("0,125", None), ("1,2345", None), (",200", None),
+    ("12,345,678,901", None), ("1,280元", None),
 ])
 def test_thousands_commas_are_read(raw, read):
-    """2026-12-21 试读仿真合同：模型照着单据把 17,200.00 抄回来，金额全被当成看不清。"""
+    """2026-12-22 试读仿真合同：模型照着单据把 17,200.00 抄回来，金额全被当成看不清。"""
     page = p.parse_page(_content(total_amount=raw, lines=[_line(unit_price=raw, amount=raw)]))
     line = page["lines"][0]
     assert (page["total_amount"], line["unit_price"], line["amount"]) == (read, read, read)

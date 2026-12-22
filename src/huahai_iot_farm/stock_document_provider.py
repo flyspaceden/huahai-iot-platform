@@ -39,8 +39,8 @@ TRUNCATED = "lines"  # unclear 里的这一项表示明细没读全
 _LINE_FIELDS = (*LINE_TEXT, *LINE_NUMBERS, "kind", "serials")
 _LINE_PATH = re.compile(r"lines\.([0-9]{1,3})\.(" + "|".join(_LINE_FIELDS) + ")")
 _NUMBER = re.compile(r"[0-9]{1,10}(\.[0-9]{1,2})?")  # 数据库 numeric(12,2)
-# 17,200.00：模型常照着单据把千位逗号抄回来
-_GROUPED = re.compile(r"[0-9]{1,3}([,，][0-9]{3})+(\.[0-9]{1,2})?")
+# 17,200.00：模型常照着单据把千位逗号抄回来。开头不能是 0，免得把写错的 0,125 当成 125
+_GROUPED = re.compile(r"[1-9][0-9]{0,2}([,，][0-9]{3})+(\.[0-9]{1,2})?")
 
 _PARTY = {
     "RECEIPT": "这是我们进货的单据。party_name、contact_name、phone 填卖给我们货的一方"
