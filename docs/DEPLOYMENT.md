@@ -6122,13 +6122,14 @@ python3 scripts/release/deploy.py web --name device-stock-web $F        # 同样
 
 ### 34.4 开拍单识别
 
-前提：真实合同试识别的结果用户已经认可。单元和环境文件示例：`deploy/farm/huahai-stock-recognition.service.example`、`deploy/farm/stock-recognition.env.example`。
+前提：真实合同试识别的结果用户已经认可；线上后端已带千位逗号修复（`device-stock-2` 没有，下面有一行检查），否则上千元的金额都读成空白。单元和环境文件示例：`deploy/farm/huahai-stock-recognition.service.example`、`deploy/farm/stock-recognition.env.example`。
 
 ```bash
 U=huahai-stock-recognition; O="-o $U -g $U"; C=/etc/huahai-stock-recognition
 R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)
 VPY=/opt/huahai-iot-platform/.venv/bin/python            # 和 huahai-iot-admin 单元 ExecStart 里不同时，换成那一个
 test -f "$R/src/huahai_iot_farm/stock_document_worker.py" || echo "线上 release 没有识别代码，停"
+grep -q _GROUPED "$R/src/huahai_iot_farm/stock_document_provider.py" || echo "线上 release 没有千位逗号修复，停"
 useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /sbin/nologin $U
 install -d $O -m 0700 "$C"
 install $O -m 0600 "$R/deploy/farm/stock-recognition.env.example" "$C/stock-recognition.env"
