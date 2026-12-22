@@ -6122,7 +6122,7 @@ python3 scripts/release/deploy.py web --name device-stock-web $F        # 同样
 
 ### 34.4 开拍单识别
 
-前提：真实合同试识别的结果用户已经认可。单元和环境文件示例：`deploy/farm/huahai-stock-recognition.service.example`、`deploy/farm/stock-recognition.env.example`。
+前提：真实合同试识别的结果用户已经认可；线上后端已带千位逗号修复（`grep -c _GROUPED "$R/src/huahai_iot_farm/stock_document_provider.py"` 不为 0，`device-stock-2` 没有），否则上千元的金额都读成空白。单元和环境文件示例：`deploy/farm/huahai-stock-recognition.service.example`、`deploy/farm/stock-recognition.env.example`。
 
 ```bash
 U=huahai-stock-recognition; O="-o $U -g $U"; C=/etc/huahai-stock-recognition
