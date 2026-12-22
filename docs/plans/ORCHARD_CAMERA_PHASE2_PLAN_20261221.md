@@ -1,6 +1,6 @@
 # 果园摄像头第 2 期“AI 看照片和存证” Implementation Plan
 
-> **状态：2026-12-21 用户批准，按下面的推荐做；本机开发和验收已完成（`ORCHARD_CAMERA_PHASE2_ACCEPTANCE_20261221.md`），没有推送、没有上线。**
+> **状态：2026-12-21 用户批准，按下面的推荐做；本机开发和验收已完成（`ORCHARD_CAMERA_PHASE2_ACCEPTANCE_20261221.md`），2026-12-23 已上线，AI 没打开。**
 >
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development。执行方式按仓库 `CLAUDE.md`“按计划执行多任务开发的固定方式”：写代码用 Opus medium，每个任务审查用 Opus high，最终审查用 Opus xhigh。Task 1、2、3 互不碰文件，同时做；然后 Task 4、5、6 同时做；最后 Task 7。步骤用 `- [ ]` 打勾。
 
