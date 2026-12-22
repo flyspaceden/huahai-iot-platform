@@ -95,7 +95,7 @@ def test_values_are_checked_and_unclear_rows_renumbered():
         contract_no="A\u0000B",
         lines=[
             {},  # 空行丢掉，后面的行号跟着前移
-            _line(quantity="2.50", unit_price="0", amount="1,280.00", extra="x"),
+            _line(quantity="2.50", unit_price="0", amount="12,80.00", extra="x"),
             _line(name=None, quantity=3, unit_price=None, amount=12.345, kind="盒子",
                   serials=[1001, None, "SN-2"]),
         ],
@@ -113,6 +113,19 @@ def test_values_are_checked_and_unclear_rows_renumbered():
     assert second["kind"] is None and second["serials"] == ["1001", "SN-2"]
     assert page["unclear"] == ["document_date", "total_amount", "lines.0.amount", "lines.1.name",
                                "lines.1.amount", "party_name", "lines.0.quantity"]
+
+
+@pytest.mark.parametrize("raw, read", [
+    ("17,200.00", "17200.00"), ("1,234,567,890.5", "1234567890.50"), ("17，200", "17200.00"),
+    ("¥104,520.00", "104520.00"), ("￥ 860", "860.00"),
+    ("12,80.00", None), ("1,2345", None), (",200", None), ("12,345,678,901", None), ("1,280元", None),
+])
+def test_thousands_commas_are_read(raw, read):
+    """2026-12-21 试读仿真合同：模型照着单据把 17,200.00 抄回来，金额全被当成看不清。"""
+    page = p.parse_page(_content(total_amount=raw, lines=[_line(unit_price=raw, amount=raw)]))
+    line = page["lines"][0]
+    assert (page["total_amount"], line["unit_price"], line["amount"]) == (read, read, read)
+    assert page["unclear"] == ([] if read else ["total_amount", "lines.0.unit_price", "lines.0.amount"])
 
 
 def test_truncated_lines_are_marked():
