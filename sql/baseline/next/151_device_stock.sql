@@ -15,6 +15,8 @@
 --     每个都先判平台超管（admin_rpc.role_settings_actor()，否则 ROLE_FORBIDDEN）。
 --     写函数：幂等（begin / finish_idempotent_write）→ 业务 → stock.change_log → write_success_audit。
 --     请求摘要里文件只放 sha256；改动记录里电话只留后四位，不放单据原件和识别内容。
+--     进货单的函数叫 stock_purchase*，不能叫 stock_receipt*：后台启动核对（phase4/phase5_contract_status）
+--     不许 admin_rpc 里有名字带 receipt、dispatch、oss 等字样的函数，有就拒绝启动。
 --   stock.recognition_claim / recognition_file / recognition_finish：识别进程用，只授角色 huahai_stock_recognition
 --     （NOLOGIN；能登录的账号由部署时建）。
 --
@@ -1055,7 +1057,7 @@ $$;
 -- ── 进货 ─────────────────────────────────────────────────────────────────────────
 -- 新的在前；after 是上一页最后一个单号
 -- p_contract：只要这个合同编号的，写法不同的空格、全半角、大小写算一样
-CREATE OR REPLACE FUNCTION admin_rpc.stock_receipts(p_after text, p_take integer, p_contract text) RETURNS jsonb
+CREATE OR REPLACE FUNCTION admin_rpc.stock_purchases(p_after text, p_take integer, p_contract text) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
@@ -1082,7 +1084,7 @@ BEGIN
 END
 $$;
 
-CREATE OR REPLACE FUNCTION admin_rpc.stock_receipt(p_receipt uuid) RETURNS jsonb
+CREATE OR REPLACE FUNCTION admin_rpc.stock_purchase(p_receipt uuid) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
@@ -1096,7 +1098,7 @@ BEGIN
 END
 $$;
 
-CREATE OR REPLACE FUNCTION admin_rpc.stock_receipt_create(p_body jsonb, command_value jsonb) RETURNS jsonb
+CREATE OR REPLACE FUNCTION admin_rpc.stock_purchase_create(p_body jsonb, command_value jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
@@ -1158,7 +1160,7 @@ BEGIN
 END
 $$;
 
-CREATE OR REPLACE FUNCTION admin_rpc.stock_receipt_update(
+CREATE OR REPLACE FUNCTION admin_rpc.stock_purchase_update(
     p_receipt uuid, p_patch jsonb, p_expected_version bigint, command_value jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
@@ -1192,7 +1194,7 @@ BEGIN
 END
 $$;
 
-CREATE OR REPLACE FUNCTION admin_rpc.stock_receipt_void(
+CREATE OR REPLACE FUNCTION admin_rpc.stock_purchase_void(
     p_receipt uuid, p_reason text, p_expected_version bigint, command_value jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'

@@ -6069,8 +6069,15 @@ curl -s -o /dev/null -w '%{http_code} 修改\n' -X PATCH "$E/$U"    # 同上
 - `billing.features` 加一行 `STOCK_DOCUMENT`（进出库拍单识别，平台承担），已有就不动；
 - 不改现有表和函数。建外键时会在 `iot.organizations` 上短暂加锁：挡写不挡读，5 秒等不到就整体回滚，什么都没改；
 - 不涉及历史契约登记的对象，执行前后 `farm._history_contract_ok()` / `_hash()` 应当不变。
+- 后台启动核对（`admin_rpc.*_contract_status()`）执行前后必须一字不差。2026-12-22 第一次上线就栽在这里：进货单函数原来叫 `stock_receipt*`，而 phase4/phase5 核对不许 `admin_rpc` 里有名字带 `receipt` 的函数，执行 151 后重启后台，新旧代码都起不来，停了约 3 分钟，撤掉 151 后恢复。现已改名 `stock_purchase*`，CI 有 `tests/admin/test_admin_rpc_reserved_names.py` 拦这类名字。
 
-照 30.1 的四步做（取文件并核对摘要 → 备份并记下契约 → 临时库演练“执行 → 再执行 → 回退 → 执行” → 用户同意后执行），把文件名换成 `151_device_stock.sql` 和 `151_device_stock_down.sql`，备份目录换成 `/data/backups/huahai-stock-<日期时间>`。第 2 步不用查 148、149，改查：
+照 30.1 的四步做（取文件并核对摘要 → 备份并记下契约 → 临时库演练“执行 → 再执行 → 回退 → 执行” → 用户同意后执行），把文件名换成 `151_device_stock.sql` 和 `151_device_stock_down.sql`，备份目录换成 `/data/backups/huahai-stock-<日期时间>`。演练和线上执行，都在 151 之前和之后各跑一次后台启动核对；之后那次不过就马上回退，**不要重启后台**。脚本从发布提交取出，和迁移文件一起传到 `$S`：
+
+```bash
+bash "$S/scripts/check_admin_startup.sh" huahai_iot_restore_test      # 演练；线上执行后换成 huahai_iot。应输出“启动核对通过”
+```
+
+第 2 步不用查 148、149，改查：
 
 ```bash
 pgdb huahai_iot -Atc "SELECT to_regnamespace('stock') IS NULL"      # t；是 f 说明 151 已经执行过，先查清
@@ -6159,4 +6166,5 @@ journalctl -u $U -n 20 --no-pager                         # 应有 “stock reco
 
 - **只停识别**：两处开关改回 `false` 并重启。没做完的单据照样能打开、手工填、丢弃。
 - **回退代码**：`deploy.py rollback backend` 和网页回滚。数据库和 nginx 不用动，旧代码不碰它们。
+- **后台起不来、日志是 `POSTGRES_ADMIN_…_CONTRACT_INVALID`**：是数据库没过启动核对，换代码没用。台账还空着就马上执行 151 的回退脚本，再重启 `huahai-iot-admin`。
 - **回退迁移**：只有一张进货单、出库单、配件盘点都没有时才退得了，脚本会自己检查；退之前先回代码，并停掉识别服务、删掉 `huahai_stock_recognition_login`。有了真实台账就只退代码，不退数据库。

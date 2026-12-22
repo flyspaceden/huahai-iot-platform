@@ -249,8 +249,8 @@ _READS = {
     "stock_models": (),
     "stock_devices": ("jsonb",),
     "stock_device": ("text",),
-    "stock_receipts": ("text", "int", "text"),
-    "stock_receipt": ("uuid",),
+    "stock_purchases": ("text", "int", "text"),
+    "stock_purchase": ("uuid",),
     "stock_shipments": ("text", "int", "text"),
     "stock_shipment": ("uuid",),
     "stock_customers": (),
@@ -264,9 +264,9 @@ _WRITES = {
     "stock_part_adjust": ("uuid", "numeric", "text", "jsonb"),
     "stock_device_update": ("text", "text", "bigint", "jsonb"),
     "stock_device_state": ("text", "text", "text", "bigint", "jsonb"),
-    "stock_receipt_create": ("jsonb", "jsonb"),
-    "stock_receipt_update": ("uuid", "jsonb", "bigint", "jsonb"),
-    "stock_receipt_void": ("uuid", "text", "bigint", "jsonb"),
+    "stock_purchase_create": ("jsonb", "jsonb"),
+    "stock_purchase_update": ("uuid", "jsonb", "bigint", "jsonb"),
+    "stock_purchase_void": ("uuid", "text", "bigint", "jsonb"),
     "stock_shipment_create": ("jsonb", "jsonb"),
     "stock_shipment_update": ("uuid", "jsonb", "bigint", "jsonb"),
     "stock_shipment_void": ("uuid", "text", "bigint", "jsonb"),
@@ -426,28 +426,28 @@ def install_stock_routes(
     @app.get(f"{PREFIX}/receipts")
     def stock_receipts(request: Request, after: After = None, limit: Limit = 50,
                        contract_no: ContractNo = "", _principal=reader):
-        return success(request, rpc("stock_receipts", after, limit, contract_no.strip() or None))
+        return success(request, rpc("stock_purchases", after, limit, contract_no.strip() or None))
 
     @app.get(f"{PREFIX}/receipts/{{receipt_id}}")
     def stock_receipt(request: Request, receipt_id: str, _principal=reader):
-        return success(request, rpc("stock_receipt",
+        return success(request, rpc("stock_purchase",
                                      matched(_UUID, receipt_id)))
 
     @app.post(f"{PREFIX}/receipts")
     def stock_receipt_create(request: Request, payload: ReceiptCreate, principal=writer):
-        return write(request, principal, "stock.receipt.create", "new", "stock_receipt_create",
+        return write(request, principal, "stock.receipt.create", "new", "stock_purchase_create",
                      _sent(payload), status_code=201)
 
     @app.patch(f"{PREFIX}/receipts/{{receipt_id}}")
     def stock_receipt_update(request: Request, receipt_id: str, payload: ReceiptUpdate,
                              principal=writer):
-        return write(request, principal, "stock.receipt.update", receipt_id, "stock_receipt_update",
+        return write(request, principal, "stock.receipt.update", receipt_id, "stock_purchase_update",
                      matched(_UUID, receipt_id), patch_of(payload), payload.expected_version)
 
     @app.post(f"{PREFIX}/receipts/{{receipt_id}}/void")
     def stock_receipt_void(request: Request, receipt_id: str, payload: ReasonRequest,
                            principal=writer):
-        return write(request, principal, "stock.receipt.void", receipt_id, "stock_receipt_void",
+        return write(request, principal, "stock.receipt.void", receipt_id, "stock_purchase_void",
                      matched(_UUID, receipt_id), payload.reason, payload.expected_version)
 
     # 出库单

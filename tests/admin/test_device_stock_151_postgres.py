@@ -62,7 +62,7 @@ class Stock:
         return next(m["in_stock"] for m in self.read("models")["items"] if m["model_id"] == model)
 
     def receive(self, *lines, **extra):
-        return self.call("receipt_create", receipt(*lines, **extra))
+        return self.call("purchase_create", receipt(*lines, **extra))
 
     def ship(self, recipient, *lines, **extra):
         return self.call("shipment_create", shipment(recipient, *lines, **extra))
@@ -111,9 +111,9 @@ def test_receive_replay_and_blank_price(s):
     body = receipt((box, "2", "300.00"), (probe, "3", None), (wire, "100", "0"))
     body["lines"][0]["serials"] = ["SN-1"]
     key = str(uuid4())
-    made = s.call("receipt_create", body, key=key)
-    assert s.call("receipt_create", body, key=key) == made
-    s.refused("IDEMPOTENCY_KEY_REUSED", "receipt_create", {**body, "note": "改了"}, key=key)
+    made = s.call("purchase_create", body, key=key)
+    assert s.call("purchase_create", body, key=key) == made
+    s.refused("IDEMPOTENCY_KEY_REUSED", "purchase_create", {**body, "note": "改了"}, key=key)
 
     assert made["receipt_no"] == "JH-20911214-01"
     codes = [line["device_codes"] for line in made["lines"]]
@@ -128,7 +128,7 @@ def test_receive_replay_and_blank_price(s):
 
     # 补单价；配件盘点
     line = made["lines"][1]["line_id"]
-    patched = s.call("receipt_update", made["receipt_id"], {"lines": [{"line_id": line, "unit_price": "10"}]}, 1)
+    patched = s.call("purchase_update", made["receipt_id"], {"lines": [{"line_id": line, "unit_price": "10"}]}, 1)
     assert (patched["lines_total"], patched["total_complete"], patched["version"]) == ("630.00", True, 2)
     assert s.call("part_adjust", wire, "-0.5", "盘点")["in_stock"] == "99.5"
     s.refused("STOCK_PART_SHORT", "part_adjust", wire, "-100", "盘点")
@@ -151,7 +151,7 @@ def test_ship_then_taken_and_parts(s, db):
     assert s.read("device", second)["state"] == "IN_STOCK"
     s.refused("STOCK_CONTRACT_REQUIRED", "shipment_create",
               shipment({"organization_id": b}, device(second), method="CONTRACT"))
-    s.refused("STOCK_RECEIPT_IN_USE", "receipt_void", made["receipt_id"], "录错", 1)
+    s.refused("STOCK_RECEIPT_IN_USE", "purchase_void", made["receipt_id"], "录错", 1)
 
     listed = s.read("devices", {"organization_id": a})["items"]
     assert [d["device_code"] for d in listed] == [first] and listed[0]["holder"]["organization_id"] == a
@@ -237,7 +237,7 @@ def test_void_replace_and_states(s, db):
     s.refused("STOCK_SHIPMENT_IN_USE", "shipment_void", first["shipment_id"], "开错", 1)
     blocked = s.read("shipment", first["shipment_id"])
     assert (blocked["can_void"], blocked["void_blockers"]) == (False, [old])
-    blocked = s.read("receipt", made["receipt_id"])
+    blocked = s.read("purchase", made["receipt_id"])
     assert (blocked["can_void"], blocked["void_blockers"]) == (False, [old, new])
 
     voided = s.call("shipment_void", replaced["shipment_id"], "开错", 1)
@@ -261,7 +261,7 @@ def test_void_replace_and_states(s, db):
     assert s.call("device_state", old, "UNDO_SCRAP", "标错", version + 1)["state"] == "SHIPPED"
 
     other = s.receive((box, "1", None))
-    gone = s.call("receipt_void", other["receipt_id"], "录错", 1)
+    gone = s.call("purchase_void", other["receipt_id"], "录错", 1)
     assert gone["status"] == "VOID" and s.read("device", gone["lines"][0]["device_codes"][0])["state"] == "VOID"
     assert s.receive((box, "1", None))["lines"][0]["device_codes"] == ["B9112-0005"]  # 作废的编号不再用
 
@@ -308,8 +308,8 @@ def test_devices_and_receipts_paging(s, db):
             break
     assert seen == codes
     s.receive((box, "1", None))
-    first = s.read("receipts", None, 1, None)
-    second = s.read("receipts", first["next"], 1, None)
+    first = s.read("purchases", None, 1, None)
+    second = s.read("purchases", first["next"], 1, None)
     assert [first["items"][0]["receipt_no"], second["items"][0]["receipt_no"]] == ["JH-20911214-02", "JH-20911214-01"]
 
 
@@ -325,7 +325,7 @@ def test_models_and_aliases(s):
     mine = [a for a in s.read("models")["aliases"] if a["text"].startswith("监测设备A")]
     assert mine == [{"text": text.replace(" ", ""), "bundle": bundle}]
     s.call("model_update", box, {"status": "DISABLED"}, 1)
-    s.refused("STOCK_MODEL_DISABLED", "receipt_create", receipt((box, "1", None)))
+    s.refused("STOCK_MODEL_DISABLED", "purchase_create", receipt((box, "1", None)))
 
 
 @pytest.mark.parametrize("change", [
@@ -340,7 +340,7 @@ def test_bad_receipt_input(s, change):
     code, line = change.pop("code", "VALIDATION_FAILED"), change.pop("line", {})
     body = receipt((s.model("BOX"), "1", None))
     body["lines"][0].update(line)
-    s.refused(code, "receipt_create", {**body, **change})
+    s.refused(code, "purchase_create", {**body, **change})
 
 
 def test_document_recognition_flow(s, db):
@@ -405,7 +405,7 @@ def test_document_recognition_flow(s, db):
     box = s.model("BOX")
     made = s.receive((box, "2", None), document_id=doc, contract_no=found["contract_no"])
     s.receive((box, "1", None), document_id=doc)
-    same = s.read("receipts", None, 50, f" {found['contract_no'].lower()} ")["items"]
+    same = s.read("purchases", None, 50, f" {found['contract_no'].lower()} ")["items"]
     assert [r["receipt_id"] for r in same] == [made["receipt_id"]]
     used = s.read("document", doc)
     assert used["state"] == "USED" and len(used["used_by"]) == 2
@@ -502,3 +502,32 @@ def test_roll_back_and_run_again(s, db):
     db.execute(up)
     db.execute(up)
     assert s.receive((s.model("BOX"), "1", None))["lines"][0]["device_codes"] == ["B9112-0001"]
+
+
+def test_startup_checks_are_unchanged(db):
+    """后台启动时查的 admin_rpc.*_contract_status()，执行 151 前后必须一字不差，否则新旧代码都起不来。"""
+    up, down = _strip(UP.read_text()), _strip(DOWN.read_text())
+
+    def statuses():
+        names = [r[0] for r in db.execute(
+            "SELECT proname FROM pg_proc WHERE pronamespace='admin_rpc'::regnamespace AND pronargs=0 "
+            "AND proname LIKE '%contract\\_status' ORDER BY 1").fetchall()]
+        return {n: db.execute(f"SELECT admin_rpc.{n}()").fetchone()[0] for n in names}
+
+    db.execute(down)
+    before = statuses()
+    assert {"phase4_contract_status", "phase5_contract_status"} <= set(before)
+    assert before["phase4_contract_status"]["receipt_rpc_present"] is False
+    db.execute(up)
+    assert statuses() == before
+
+
+def test_api_calls_match_the_database(db):
+    """接口里写死的函数名和参数类型，数据库里都要有，一个不多一个不少。"""
+    from huahai_iot_admin.stock_admin import _READS, _WRITES
+
+    calls = {**_READS, **_WRITES}
+    for name, kinds in calls.items():
+        assert db.execute("SELECT to_regprocedure(%s)", (f"admin_rpc.{name}({','.join(kinds)})",)).fetchone()[0], name
+    assert {r[0] for r in db.execute("SELECT proname FROM pg_proc WHERE pronamespace='admin_rpc'::regnamespace "
+                                     "AND proname LIKE 'stock\\_%'").fetchall()} == set(calls)
