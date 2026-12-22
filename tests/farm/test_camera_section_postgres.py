@@ -93,6 +93,7 @@ def test_section_shows_views_rounds_and_offline(s):
     got = data(s.manager.get(s.url("cameras")))
     assert got["unit"] == {"unit_id": s.field, "name": "龙眼园", "station_id": s.ids.east}
     assert got["can_edit"] is True and got["sample_trees"] == []
+    assert got["can_view_evidence"] is False  # 场长不是公司负责人
     (box,) = got["boxes"]
     assert (box["gateway_id"], box["name"], box["auth_status"]) == (s.box, "中间杆盒子", "ACTIVE")
     assert box["schedule"] is None
@@ -124,6 +125,7 @@ def test_history_pages_without_gaps_and_stays_with_its_field(s):
     while True:
         page = data(s.manager.get(s.url("camera-photos"), params=query))
         seen += [item["photo_id"] for item in page["items"]]
+        assert all(item["ai"] is None for item in page["items"])  # 闯入照片不交给 AI
         if not page["next_before"]:
             break
         query["before"] = page["next_before"]

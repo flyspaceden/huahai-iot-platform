@@ -18,8 +18,31 @@ export type CameraView = {
   ptz_adjust: PtzAdjust | null; ptz_occupied_by: string | null; adjusted_at: string | null
 }
 export type SampleTree = { tree_id: string; code: string; name: string; note: string | null; location_asset_id: string | null; status: 'ACTIVE' | 'INACTIVE'; version: number }
-export type CameraSection = { unit: { unit_id: string; name: string; station_id: string }; can_edit: boolean; boxes: CameraBox[]; views: CameraView[]; sample_trees: SampleTree[] }
-export type CameraPhoto = { photo_id: string; view_id: string; captured_at: string; kind: 'DAY_ROUND' | 'INTRUSION'; asset_id: string; thumb_asset_id: string | null }
+export type CameraSection = { unit: { unit_id: string; name: string; station_id: string }; can_edit: boolean; boxes: CameraBox[]; views: CameraView[]; sample_trees: SampleTree[]; /** 公司负责人才为真；旧后端没有这一项。 */ can_view_evidence?: boolean }
+export type CameraPhoto = { photo_id: string; view_id: string; captured_at: string; kind: 'DAY_ROUND' | 'INTRUSION'; asset_id: string; thumb_asset_id: string | null; /** 不在 AI 轮次里的照片为 null；旧后端没有这一项。 */ ai?: PhotoAi | null }
+
+export type Phenology = 'FLUSH' | 'PANICLE' | 'EARLY_BLOOM' | 'FULL_BLOOM' | 'PETAL_FALL' | 'FRUIT_SET' | 'YOUNG_FRUIT' | 'GREEN_FRUIT' | 'COLORING' | 'POST_HARVEST' | 'UNKNOWN'
+export type Amount = 'NONE' | 'FEW' | 'MEDIUM' | 'MANY'
+export type Finding = { level: 'NONE' | 'SUSPECTED' | 'OBVIOUS'; where: string }
+/** AI 看一张照片的结论；照片不能用时其余各项为 null。 */
+export type AiResult = {
+  usable: boolean; unusable_reason: 'BACKLIGHT' | 'FOG' | 'RAINDROP' | 'BLOCKED' | 'DARK' | null; phenology: Phenology | null; flower: Amount | null; fruit: Amount | null
+  leaf_drop: Finding | null; dieback: Finding | null; fruit_drop: Finding | null; wind_damage: Finding | null; diseases: { entry_id: string; name: string }[]; summary: string | null
+}
+/** SCREEN 初筛；REVIEW 复核；SPOT 抽查。 */
+export type AiRole = 'SCREEN' | 'REVIEW' | 'SPOT'
+export type AiPass = { role: AiRole; status: 'SUCCEEDED' | 'INVALID_RESULT' | 'FAILED' | 'NOT_RUN'; error_code: string | null; model: string | null; created_at: string; result: AiResult | null }
+/** final：取哪一步的结论。review：该复核还没做是 WAITING，超过 7 天不会再做是 MISSED。 */
+export type PhotoAi = { state: 'WAITING' | 'DONE' | 'NOT_RUN' | 'FAILED'; reason: string | null; final: AiRole | null; review: 'WAITING' | 'MISSED' | null; passes: AiPass[] }
+
+/** 当天说得最多的结论；并列时 values 有几个。total：当天有结论的树（或全景视角）数。 */
+export type SeasonVote<T> = { values: T[]; count: number; total: number }
+export type SeasonDay = { day: string; basis: 'TREE' | 'PANORAMA'; phenology: SeasonVote<Phenology> | null; flower: SeasonVote<Amount> | null; fruit: SeasonVote<Amount> | null }
+export type SeasonTree = { tree_id: string; code: string; name: string; days: { day: string; phenology: Phenology | null; flower: Amount | null; fruit: Amount | null; photo_id: string }[] }
+export type CameraSeason = { from: string; to: string; current: SeasonDay | null; field: SeasonDay[]; trees: SeasonTree[] }
+
+export type EvidenceDay = { day: string; photo_count: number; judgment_count: number; digest: string; sealed_at: string }
+export type EvidenceCheck = { day: string; state: 'MATCH' | 'CHANGED' | 'CHAIN_BROKEN' | 'NOT_SEALED'; digest: string | null; recomputed: string | null; broken_day: string | null; photo_count: number | null; judgment_count: number | null; sealed_at: string | null; bad_files: number }
 export type PtzPosition = { pan_deg: number | null; tilt_deg: number | null; zoom: number | null }
 /** 存预置位加出来的视角版本：谁、什么时候调的，调整前后的位置（调整前找不到时为 null）。
  *  view_ids：这次调整管到的版本（它自己加上之后改名、改用途加的版本）。 */
@@ -48,6 +71,14 @@ export function cameraApi(client: FarmClient, company: string, unitId: string) {
       if (before) query.set('before', before)
       return client.request<{ items: CameraPhoto[]; next_before: string | null; adjustments?: PhotoAdjustment[] }>(path('/camera-photos?' + query), 'GET', undefined, signal)
     },
+    season: (days: number, signal?: AbortSignal) => client.request<CameraSeason>(path(`/camera-season?days=${days}`), 'GET', undefined, signal),
+    /** 每天的存证摘要是全公司的，不按地块分；before 为空时从最新的一天读起。 */
+    evidence: (before: string | null, signal?: AbortSignal) => {
+      const query = new URLSearchParams({ limit: '30' })
+      if (before) query.set('before', before)
+      return client.request<{ items: EvidenceDay[]; next_before: string | null }>(client.organizationPath(company, '/camera-evidence?' + query), 'GET', undefined, signal)
+    },
+    evidenceCheck: (day: string) => client.request<EvidenceCheck>(client.organizationPath(company, `/camera-evidence/${encodeURIComponent(day)}`)),
     /** 给球机下一条指令；指令编号就是 client_command_id，网络失败时用同一个编号重发。 */
     ptz: (body: PtzBody, commandId: string) => client.request<PtzCommand>(path('/camera-ptz'), 'POST', { client_command_id: commandId, ...body }),
     ptzGet: (requestId: string, signal?: AbortSignal) => client.request<PtzCommand>(path(`/camera-ptz/${encodeURIComponent(requestId)}`), 'GET', undefined, signal),

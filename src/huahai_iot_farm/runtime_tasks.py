@@ -17,6 +17,7 @@ from . import (
     alert_delivery,
     alert_engine,
     alert_weather,
+    camera_ai_worker,
     camera_routine,
     insurer_notify,
     kb_recognition_worker,
@@ -42,7 +43,8 @@ TASKS = {
     "koi-routine": "锦鲤鱼池例行任务（开启默认预警、生成每日摘要、清除作废视频文件）",
     "kb-recognition": "病虫害拍照识别",
     "ai-reports": "AI 分析报告生成",
-    "camera-routine": "果园摄像头例行任务（生成拍照轮次）",
+    "camera-routine": "果园摄像头例行任务（生成拍照轮次、每日存证摘要）",
+    "camera-ai": "果园摄像头 AI 看照片",
 }
 
 
@@ -82,6 +84,7 @@ def check_task(service, task, **options):
     if task == "pond-map" and service.pond_map_provider is None:
         raise RuntimeError("塘图识别服务未配置，任务未启动")
     # kb-recognition 不在这里因未配置报错：识别开关关着时进程空转、不认领（见 kb_recognition_worker.run_once）
+    # camera-ai 同理
     if task == "weather":
         provider = service.weather_provider
         if not getattr(provider, "configured", False) or not callable(
@@ -362,9 +365,11 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         return notify_once(service, actor, company_id, now=now)
     if task == "koi-routine":
         return koi_routine_once(service, actor, company_id, now=now)
-    if task == "camera-routine":
-        result = camera_routine.camera_routine_once(service, actor, company_id, now=now)
-        # 补上公司轮转认的失败标记，有盒子出错时这一轮不会报成“已结束”
+    if task in {"camera-routine", "camera-ai"}:
+        result = (camera_routine.camera_routine_once(service, actor, company_id, now=now)
+                  if task == "camera-routine"
+                  else camera_ai_worker.camera_ai_once(service, actor, company_id))
+        # 补上公司轮转认的失败标记，有没做成的时这一轮不会报成“已结束”
         return {**result, "status": "FAILED"} if result.get("state") == "failed" else result
     return refresh_weather_once(
         service, actor, company_id, station_id, interval_seconds=interval_seconds, now=now

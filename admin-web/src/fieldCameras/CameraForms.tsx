@@ -1,7 +1,8 @@
-// 摄像头的登记和设置：相机、视角、样本树、拍照计划。
+// 摄像头的登记和设置：相机、视角、样本树、拍照计划；公司负责人另有存证。
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Dialog, NumberField, Pill, Segmented, Select, Switch, Tabs, tabPanelProps, TextField } from '../design'
 import { activeCameras, cameraError, isRejected, KIND_LABEL, minuteText, uploadTreePhoto, useMedia, type Camera, type CameraApi, type CameraBox, type CameraKind, type CameraSection, type CameraView, type CameraWrite, type PickedPhoto, type SampleTree, type Schedule } from './api'
+import { EvidenceTab } from './EvidenceTab'
 
 type Shared = { api: CameraApi; section: CameraSection; onSaved: () => void }
 const SLOTS = [1, 2, 3, 4]
@@ -177,8 +178,11 @@ function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; o
 type Editing = { type: 'camera'; camera?: Camera } | { type: 'remove'; camera: Camera } | { type: 'view'; view?: CameraView } | { type: 'tree'; tree?: SampleTree } | null
 const TABS = [{ key: 'camera', label: '相机' }, { key: 'view', label: '视角' }, { key: 'tree', label: '样本树' }, { key: 'schedule', label: '拍照计划' }]
 
-export function CameraSettings({ api, section, onSaved }: Shared) {
-  const [tab, setTab] = useState('camera'), [editing, setEditing] = useState<Editing>(null), [notice, setNotice] = useState('')
+/** 编辑和看存证是两种权限：负责人不能编辑时只剩“存证”一个页签。 */
+export function CameraSettings({ api, section, canEdit, onSaved }: Shared & { canEdit: boolean }) {
+  const tabs = [...(canEdit ? TABS : []), ...(section.can_view_evidence ? [{ key: 'evidence', label: '存证' }] : [])]
+  const [picked, setTab] = useState(''), tab = tabs.some(item => item.key === picked) ? picked : tabs[0]?.key
+  const [editing, setEditing] = useState<Editing>(null), [notice, setNotice] = useState('')
   const boxes = section.boxes.filter(box => activeCameras(box).length)
   const cameras = boxes.flatMap(box => activeCameras(box).map(camera => ({ box, camera })))
   const open = (next: Editing) => { setNotice(''); setEditing(next) }
@@ -186,7 +190,7 @@ export function CameraSettings({ api, section, onSaved }: Shared) {
   const saved = () => { setNotice('已保存。'); onSaved() }
   const shared = { api, section, onSaved: saved, onClose: close }
   return <section className="field-cameras-settings" aria-label="摄像头设置">
-    <Tabs label="摄像头设置" idPrefix="field-cameras" items={TABS} value={tab} onChange={key => { setTab(key); setNotice('') }} />
+    <Tabs label="摄像头设置" idPrefix="field-cameras" items={tabs} value={tab} onChange={key => { setTab(key); setNotice('') }} />
     <div {...tabPanelProps('field-cameras', tab)}>
       {notice && <p role="status" className="farm-notice">{notice}</p>}
       {tab === 'camera' && <>
@@ -202,6 +206,7 @@ export function CameraSettings({ api, section, onSaved }: Shared) {
         <Button variant="primary" onClick={() => open({ type: 'tree' })}>添加样本树</Button>
       </>}
       {tab === 'schedule' && (boxes.length ? boxes.map(box => <ScheduleForm key={`${box.gateway_id}:${box.schedule?.version ?? 0}`} api={api} box={box} onSaved={saved} />) : <p>请先登记相机。</p>)}
+      {tab === 'evidence' && <EvidenceTab api={api} />}
     </div>
     {editing?.type === 'camera' && <CameraForm {...shared} camera={editing.camera} />}
     {editing?.type === 'remove' && <RemoveCamera api={api} camera={editing.camera} onClose={close} onSaved={saved} />}

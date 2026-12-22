@@ -126,25 +126,41 @@ def _price_value(value) -> Decimal:
     return amount
 
 
-def _parse_prices(raw: str) -> dict[str, Price]:
+def _parse_prices(raw: str, name: str = "HUAI_KB_RECOGNITION_PRICES") -> dict[str, Price]:
     if not raw.strip():
         return {}
     try:
         value = json.loads(raw, object_pairs_hook=_unique_object, parse_float=Decimal,
                            parse_constant=_reject_constant)
     except (ValueError, InvalidOperation):
-        raise ValueError("HUAI_KB_RECOGNITION_PRICES 不是合法 JSON") from None
+        raise ValueError(f"{name} 不是合法 JSON") from None
     if type(value) is not dict:
-        raise ValueError("HUAI_KB_RECOGNITION_PRICES 必须是对象")
+        raise ValueError(f"{name} 必须是对象")
     prices = {}
     for model, price in value.items():
         if model not in MODELS or type(price) is not dict or set(price) != {"input", "output"}:
-            raise ValueError("HUAI_KB_RECOGNITION_PRICES 含不支持的模型或格式")
+            raise ValueError(f"{name} 含不支持的模型或格式")
         try:
             prices[model] = Price(_price_value(price["input"]), _price_value(price["output"]))
         except (ValueError, InvalidOperation):
-            raise ValueError("HUAI_KB_RECOGNITION_PRICES 单价须在 0～1000") from None
+            raise ValueError(f"{name} 单价须在 0～1000") from None
     return prices
+
+
+def bailian_connection(env: Mapping[str, str]) -> tuple[str, str, Path]:
+    """读百炼地址、允许的来源和密钥路径，不合格即 ValueError；不读密钥。"""
+    if env.get("HUAI_SENSOR_VISION_API", "").strip().casefold() != "bailian":
+        raise ValueError("AI 识别要求 HUAI_SENSOR_VISION_API=bailian")
+    endpoint = env.get("HUAI_SENSOR_VISION_ENDPOINT", "").strip()
+    allowed_origin = env.get("HUAI_SENSOR_VISION_ALLOWED_ORIGIN", "").strip()
+    key_file = env.get("HUAI_SENSOR_VISION_KEY_FILE", "").strip()
+    if not (endpoint and allowed_origin and key_file):
+        raise ValueError("AI 识别要求配置百炼 endpoint、allowed origin 与密钥文件路径")
+    if not _valid_endpoint(endpoint, allowed_origin):
+        raise ValueError("AI 识别只支持北京百炼 endpoint")
+    if not Path(key_file).is_absolute():
+        raise ValueError("HUAI_SENSOR_VISION_KEY_FILE 必须是绝对路径")
+    return endpoint, allowed_origin, Path(key_file)
 
 
 def settings_from_env(
@@ -160,17 +176,7 @@ def settings_from_env(
         and _flag(env, "HUAI_KB_RECOGNITION_EXTERNAL_PROCESSING_APPROVED")
     ):
         return None
-    if env.get("HUAI_SENSOR_VISION_API", "").strip().casefold() != "bailian":
-        raise ValueError("AI 识别要求 HUAI_SENSOR_VISION_API=bailian")
-    endpoint = env.get("HUAI_SENSOR_VISION_ENDPOINT", "").strip()
-    allowed_origin = env.get("HUAI_SENSOR_VISION_ALLOWED_ORIGIN", "").strip()
-    key_file = env.get("HUAI_SENSOR_VISION_KEY_FILE", "").strip()
-    if not (endpoint and allowed_origin and key_file):
-        raise ValueError("AI 识别要求配置百炼 endpoint、allowed origin 与密钥文件路径")
-    if not _valid_endpoint(endpoint, allowed_origin):
-        raise ValueError("AI 识别只支持北京百炼 endpoint")
-    if not Path(key_file).is_absolute():
-        raise ValueError("HUAI_SENSOR_VISION_KEY_FILE 必须是绝对路径")
+    endpoint, allowed_origin, key_file = bailian_connection(env)
     model = env.get("HUAI_KB_RECOGNITION_MODEL", "").strip() or DEFAULT_MODEL
     if model not in MODELS:
         raise ValueError("HUAI_KB_RECOGNITION_MODEL 不在识别白名单内")
@@ -191,7 +197,7 @@ def settings_from_env(
     return KbRecognitionSettings(
         endpoint=endpoint,
         allowed_origin=allowed_origin,
-        key_file=Path(key_file),
+        key_file=key_file,
         model=model,
         fallback_model=fallback,
         prices=prices,
@@ -259,6 +265,7 @@ class KbProviderError(Exception):
 class ProviderReply:
     content: str
     usage: Usage | None
+    model: str | None = None  # 供应商回报的模型名，没报就是 None
 
 
 def _decode(raw) -> dict:
@@ -269,9 +276,11 @@ def _decode(raw) -> dict:
             raise ValueError("invalid response size")
         value = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     else:
-        from .pond_map_stream import decode_bailian_sse
+        from .pond_map_stream import decode_bailian_sse_with_model
 
-        value = decode_bailian_sse(raw)
+        value, model = decode_bailian_sse_with_model(raw)
+        if model is not None:
+            value["model"] = model
     if type(value) is not dict:
         raise ValueError("invalid provider response")
     return value
@@ -363,4 +372,5 @@ class KbRecognitionProvider:
             or type(message.get("content")) is not str
         ):
             raise KbProviderError("KB_RECOGNITION_PROVIDER_RESULT_UNKNOWN", True, "UNKNOWN", usage=usage)
-        return ProviderReply(message["content"], usage)
+        reported = response.get("model")
+        return ProviderReply(message["content"], usage, reported if type(reported) is str else None)

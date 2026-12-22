@@ -5761,7 +5761,7 @@ ED2 盒子认平台的调球机指令（`CAMERA_PTZ`）：转到预置位、挪�
    2. 经平台把盒子装回 2.3.0-ed2：盒子页“升级程序”里点“退回到 2.3.0-ed2”。**平台只能退一级**（退到这台盒子的上一版）：如果第 6 步已经为改方向发过更高的版本（比如 2.4.1-ed2），点“退回”只会到 2.4.0-ed2，再点一次又回到 2.4.1-ed2，到不了 2.3.0-ed2。这时要回旧程序，只能用 2.3.0-ed2 的代码重新打包（版本号比已登记的都大，例如 2.4.2-ed2），照第 1–4 步登记并升级。旧程序能读新程序写的指令序号记录（调球机指令写序号时 kind 记成 `DIAGNOSTIC_READ`，计划“我替你定的”第 1 条），退回后开机不会报 `CONTROL_SEQUENCE_STATE_INVALID`。退回后 hello 不再有 `camera_ptz_v1`，“调整”变灰；盒子又变回每 6 小时取一次拍照计划，盒子页的 WiFi 名称也没了。
    3. 已登记的 2.4.0-ed2 不删（登记记录退不回去，见 22.5），**它仍是 ED2 的“最新版”**：后台“升级程序”对每台 ED2 盒子还会显示 `→ 2.4.0-ed2`，新装的 ED2 也会装它。登记脚本没有取消“最新”的办法（“最新”就是最后登记的那一版），所以修好前告诉操作的人**不要点“开始升级”**、先不装新 ED2；修好后发更高的版本号，它就成了新的“最新版”。
 
-## 32. 果园摄像头 4 处小改（迁移 150，本机完成，未上线）
+## 32. 果园摄像头 4 处小改（迁移 150，2026-12-21 已上线）
 
 拍照钟点不再限每天 12 轮（0–23 点随便选）；盒子报了失败马上显示“没拍到”，有新照片就不算掉线；大屏“摄像头”按钮挪到第 2 个；盒子页“设置 › WiFi”显示盒子现在连的 WiFi 名称（只名称，平台不存密码）。含迁移，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
 计划 `docs/plans/ORCHARD_CAMERA_SMALL_FIXES_PLAN_20261221.md`（无独立设计稿，用户 12-21 的四条决定写在计划开头）。
@@ -6171,3 +6171,206 @@ journalctl -u $U -n 20 --no-pager                         # 应有 “stock reco
 - **回退代码**：`deploy.py rollback backend` 和网页回滚。数据库和 nginx 不用动，旧代码不碰它们。
 - **后台起不来、日志是 `POSTGRES_ADMIN_…_CONTRACT_INVALID`**：是数据库没过启动核对，换代码没用。台账还空着就马上执行 151 的回退脚本，再重启 `huahai-iot-admin`。
 - **回退迁移**：只有一张进货单、出库单、配件盘点都没有时才退得了，脚本会自己检查；退之前先回代码，并停掉识别服务、删掉 `huahai_stock_recognition_login`。有了真实台账就只退代码，不退数据库。
+
+## 35. 果园摄像头第 2 期：AI 看照片和存证（迁移 153，本机完成，未上线）
+
+AI 看每天 11 点和 15 点两轮照片，便宜的模型先看，看着不对的再交给好模型复核；后台基地页显示结论和整季变化，每天给照片和结论算一个摘要，公司负责人可以随时核对有没有被改过、换过（有数据库最高权限的人把那天到最新一天的摘要全部重算，核对查不出，见 35.5）。含迁移、会花钱，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+设计 `docs/plans/ORCHARD_CAMERA_DESIGN_20261210.md` §5.5、§5.6、§5.8，计划 `docs/plans/ORCHARD_CAMERA_PHASE2_PLAN_20261221.md`，本机验收 `docs/plans/ORCHARD_CAMERA_PHASE2_ACCEPTANCE_20261221.md`。
+
+**顺序：核对 151、152 → 取文件 → 备份 → 临时库演练 → 人工执行 153 → nginx 两层 → 后端 → 网页 → 装新任务（开关关着）→ 填价格 → 加拍照轮次 → 打开开关。** 第一次花钱在最后一步，每张最多约 0.08 元，张数按 35.4 第 3 步数。
+
+- **先核对 151 和 152。** main 的后端代码两样都用到，从 main 发布会把“设备进出库”（第 34 章）和“直接填写土壤化验值”（第 33 章）一起带上。`pgdb huahai_iot -Atc "SELECT to_regnamespace('stock') IS NOT NULL, to_regclass('farm.soil_nutrient_entries') IS NOT NULL"` 要是 `t|t`；哪个是 f 就先做完那一章。153 本身不依赖它们。
+- **153 必须先于后端。** 新后端启动时会核对 153 的表和函数，没有就**起不来**：农事接口和所有农事任务都会停。
+- **后端和网页要连着发。** 发完到打开开关之前，AI 轮次的照片下面会写“等待分析”，不是故障。例行任务一换新代码，几分钟内就会补算摘要；从那以后 153 就退不掉了（35.6）。
+- **不改盒子程序。**
+
+**发布脚本不会执行迁移、不改 nginx、不装新单元**：做完、核对过，才能带对应的参数。
+
+```bash
+F="--migrations-applied --nginx-done --deploy-reviewed --l2-approved"
+python3 scripts/release/deploy.py check $F                          # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name camera-ai $F        # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py web --name camera-ai-web $F        # 同样先 dry-run，再加 --yes
+```
+
+### 35.1 迁移 153（在代码之前）
+
+`sql/baseline/next/153_orchard_camera_ai.sql`，单个事务，可重复执行。依赖 120、121、122：
+
+- 新建三张表：发给模型前的占位、AI 结论、每日摘要；都强制行级安全、按公司隔离。运行账号对前两张只能读和新增，对摘要只能读；
+- 新建物候日记视图、算摘要和核对摘要的函数；
+- `farm.camera_photos` 加一个索引，两张新表有指向它的外键。执行时会短暂挡住收图写入，盒子会自己重传；
+- 重建 `farm.runtime_task_scopes`：照 122 原文，加上新任务一支，并让相机都拆了的公司也能补算摘要；
+- 不改历史契约登记的对象，执行前后 `farm._history_contract_ok()` / `_hash()` 不变。
+
+**第 1 步：取文件**（照 32.1 第 1 步，目录 `/data/import/camera-ai-<日期>`），两个摘要和本机算的一致才继续：
+
+```bash
+git archive --format=tar <发布提交> sql/baseline/next/153_orchard_camera_ai.sql \
+  sql/baseline/next/rollback/153_orchard_camera_ai_down.sql > camera-ai-<日期>.tar
+```
+
+**第 2 步：核对线上现状，备份，记契约。**
+
+```bash
+S=/data/import/camera-ai-<日期>
+pgdb huahai_iot -Atc "SELECT to_regclass('farm.camera_ai_judgments') IS NULL"          # t；是 f 说明 153 执行过，先查清
+pgdb huahai_iot -Atc "SELECT md5(prosrc) FROM pg_proc WHERE oid='farm.runtime_task_scopes(text,uuid,uuid,integer)'::regprocedure"
+#  必须是 7e9f389cffb140f278cef38d1f266865（122 的原文）。不是就停：线上这个函数被别的改动动过，153 会把那次改动冲掉
+B=/data/backups/huahai-camera-ai-$(date +%Y%m%d-%H%M%S)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-153.dump" \
+  && pgtoc < "$B/huahai_iot-before-153.dump" > "$B/huahai_iot-before-153.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-153.toc") 行目录"
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 第一列必须是 t，记下第二列
+```
+
+把备份完整路径记进部署记录。
+
+**第 3 步：临时库演练。** 先照 26.2 确认 `huahai_iot_restore_test` 不存在或没人连着；恢复时**不加** `--no-owner --no-acl`：
+
+```bash
+droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }
+created=; docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test' && created=1
+[ -n "$created" ] && ( docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' \
+    < "$B/huahai_iot-before-153.dump" || exit 1
+  pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/153_orchard_camera_ai.sql" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/153_orchard_camera_ai.sql" || exit 1          # 可重复执行
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/rollback/153_orchard_camera_ai_down.sql" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/153_orchard_camera_ai.sql" || exit 1
+  pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+) && echo 演练全部通过
+[ -n "$created" ] && droptest      # 只删这次自己建的临时库；建库失败说明库已存在，不碰它
+```
+
+没有打印“演练全部通过”就停，回报。两次契约必须都是 `t`、指纹相同，并和第 2 步记下的一样。
+
+**第 4 步：用户同意后在生产执行**（单独粘贴这一段；避开整点后 5 分钟，那时盒子正在传照片）：
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/153_orchard_camera_ai.sql" || exit 1 ) && echo 生产执行完成
+```
+
+没有打印“生产执行完成”就停；锁等不到会整体回滚，什么都没改。执行后核对：
+
+```bash
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和第 2 步完全相同
+pgdb huahai_iot -Atc "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid IN
+  ('farm.camera_ai_claims'::regclass,'farm.camera_ai_judgments'::regclass,'farm.camera_evidence_days'::regclass)"   # 三行都是 t|t
+pgdb huahai_iot -Atc "SELECT has_table_privilege('huahai_farm_runtime','farm.camera_ai_judgments','SELECT'),
+  has_table_privilege('huahai_farm_runtime','farm.camera_ai_judgments','UPDATE'),
+  has_table_privilege('huahai_farm_runtime','farm.camera_ai_judgments','DELETE'),
+  has_table_privilege('huahai_farm_runtime','farm.camera_evidence_days','INSERT')"                                  # t|f|f|f
+```
+
+旧后端不读新表，153 执行后照常工作。
+
+### 35.2 nginx 两层
+
+**只加下面 3 条，不要拿示例整份覆盖线上文件。** 加进**边缘和中继两层** `nginx-farm-route-map` 的第一个 map `$huahai_farm_route_allowed`，照抄示例 `deploy/farm/nginx-farm-route-map.conf.example` 里“果园摄像头第 2 期”下面三行（`<UUID>` 照示例写全）。每层改前备份，`nginx -t` 通过再 reload；先中继、后边缘。
+
+```nginx
+    "~^GET:/api/iot/farm/v1/organizations/<UUID>/units/<UUID>/camera-season$" 1;
+    "~^GET:/api/iot/farm/v1/organizations/<UUID>/camera-evidence$" 1;
+    "~^GET:/api/iot/farm/v1/organizations/<UUID>/camera-evidence/[0-9]{4}-[0-9]{2}-[0-9]{2}$" 1;
+```
+
+发完后端再核对，**404 说明漏了一层或放错了地方**：
+
+```bash
+U=00000000-0000-4000-8000-000000000000; O="https://<后台域名>/api/iot/farm/v1/organizations/$U"
+for p in "units/$U/camera-season" camera-evidence camera-evidence/2026-12-21; do curl -s -o /dev/null -w "%{http_code} $p\n" "$O/$p"; done   # 都是 401
+```
+
+### 35.3 装新任务，两个开关先关着
+
+后端发完再装。照 25.6：单元文件、**第一份 drop-in**、环境文件都要人工放。漏了 drop-in，它会一直跑旧目录的代码，发布脚本以后也不管它。
+
+```bash
+R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"   # 应是这次发布的提交
+test -f "$R/src/huahai_iot_farm/camera_ai_worker.py" || echo "线上 release 没有这个任务，停"
+last=$(ls -1 /etc/systemd/system/huahai-iot-admin.service.d | grep '\.conf$' | LC_ALL=C sort | tail -n1); u=huahai-farm-camera-ai
+cat "/etc/systemd/system/huahai-iot-admin.service.d/$last"   # 只有 [Service]、WorkingDirectory=、EnvironmentFile= 三行
+install -m 0644 "$R/deploy/farm/$u.service.example" "/etc/systemd/system/$u.service"
+install -d -m 0755 "/etc/systemd/system/$u.service.d"
+install -m 0644 "/etc/systemd/system/huahai-iot-admin.service.d/$last" "/etc/systemd/system/$u.service.d/$last"
+install -m 0600 -o huahai-iot-admin -g huahai-iot-admin "$R/deploy/farm/farm-camera-ai.env.example" /etc/huahai-iot-admin/farm-camera-ai.env
+```
+
+在 `/etc/huahai-iot-admin/farm-camera-ai.env` 填三项，**两个开关保持 `false`**：
+
+- `HUAI_FARM_TASK_INTERVAL_SECONDS=60`；
+- `HUAI_FARM_CAMERA_STORAGE_ROOT=` 和 `farm-api.env` 里同一个值；
+- `HUAI_CAMERA_AI_PRICES=` 两个模型的单价，照示例的写法，填当天百炼官网的价。少一个价，打开开关后启动会失败。
+
+单元 `ExecStart` 的路径若和线上平台环境不同，先换掉，再启动：
+
+```bash
+systemctl daemon-reload && systemctl enable --now huahai-farm-camera-ai && sleep 90
+systemctl is-active huahai-farm-camera-ai                                  # active
+journalctl -u huahai-farm-camera-ai -n 30 --no-pager                       # 没有 Traceback
+pgdb huahai_iot -Atc "SELECT count(*) FROM farm.camera_ai_claims"          # 0：开关关着什么都不做
+```
+
+**照片目录要放在挂载点的子目录里**（现在是 `/data/huahai-camera/photos`，符合）。目录本身就是挂载点时，数据盘没挂上会看到一个空目录，核对会误报成照片全部不见了。
+
+### 35.4 打开（第一次花钱，单独征求同意）
+
+1. 平台后台“AI 用量”里给 `qwen3.8-max-0902` 填价格，和上面的单价一致。
+2. 基地页“摄像头 → 拍照计划”：“几点拍”加上 15 点，“交给 AI 的轮次”选 11 点和 15 点。只对以后的轮次有效。
+3. **先数清打开后会看多少张**：任务会把 7 天内收到、当时就标成交给 AI 的照片一起看掉（没存过拍照计划的盒子，默认就是 11 点和 15 点）。同时看地块登记的作物：不是龙眼或荔枝会记成“未分析”，以后补登记也不再看这几张。
+
+   ```bash
+   pgdb huahai_iot -c "SELECT u.name, f.crop_code, count(*) FROM farm.camera_photos p
+     JOIN farm.camera_rounds r USING (round_id) JOIN farm.production_units u ON u.unit_id=p.unit_id
+     LEFT JOIN farm.field_profiles f ON f.unit_id=p.unit_id
+     WHERE r.ai_round AND p.kind='DAY_ROUND' AND p.received_at > now()-interval '7 days' GROUP BY 1,2"
+   ```
+
+   每张最多约 0.08 元。张数比想的多就先停，问用户。
+4. 把环境文件里两个开关改成 `true`，`systemctl restart huahai-farm-camera-ai`，`is-active` 仍是 active；起不来先看日志，多半是缺价格或密钥文件读不到。
+5. 等下一个 AI 轮次拍完，5 分钟内应看完。核对：
+
+   ```bash
+   pgdb huahai_iot -c "SELECT pass_no, role, status, error_code, count(*), sum(cost_yuan) FROM farm.camera_ai_judgments GROUP BY 1,2,3,4 ORDER BY 1,2,3"
+   ```
+
+   一轮 5 张，初筛 5 行；复核几行看照片，不固定。打开后先看的是 7 天内的积压，表里也算在一起：总花费按 35.4 第 3 步数出的张数乘 0.08 元估，超了就先关开关；积压看完后，一轮应在 2 角以内。`INVALID_RESULT` 的比例高（比如超过一成）说明模型常答非所问，会多花复核的钱，先告诉用户。
+6. 平台后台“功能”页的“没登记”里会出现 `ORCHARD_CAMERA`，登记成“摄像头 AI 看图”、公司付费、倍率 1。
+
+### 35.5 上线后核对
+
+1. 基地页打开摄像头，点开 11 点或 15 点的照片：下面有“AI 分析”，写明“已复核”或“只经初筛”，每段标着模型名；其他钟点的照片没有这一块。
+2. “整季变化”从第一天有结论起开始画；没拍照的日子留空，不连线。没有特写时写“按全景照片”。
+3. 公司负责人在摄像头设置里有“存证”页签，过去每天一行；点“核对”显示“对得上”。别的成员没有这个页签。
+4. **第二天早上再核对一次前一天的摘要**，这时里面才有第一批结论。
+5. 大屏、小程序、保险公司页面这一期都看不到结论和摘要。
+6. **一家公司一天最多调 300 次模型**（程序里写死，防盒子出错反复传照片时一直花钱），到了会写错误日志“今天已调满”，剩下的第二天再看。
+7. 点“核对”会从那天一直验到最新一天。查不出的只有一种：有数据库最高权限的人把那天到最新一天的摘要全部重算（或删掉让系统重新补）；另外当天的记录要到第二天凌晨 2 点后才算进摘要，在那之前改的也查不出。要有外部对照，就隔一段时间把摘要导出来存到平台外：
+
+   ```bash
+   pgdb huahai_iot -Atc "SELECT organization_id, day, digest FROM farm.camera_evidence_days ORDER BY 1,2" > camera-evidence-$(date +%Y%m%d).txt
+   ```
+
+8. 以后日志里出现“摄像头存证对不上”或“照片文件被换过或不见了”，要当天查清：不会推送消息，只写错误日志、页面标红。
+
+### 35.6 停用和回退
+
+1. **只想停 AI：** 两个开关改回 `false`，重启 `huahai-farm-camera-ai`；或直接 `systemctl disable --now huahai-farm-camera-ai`。照片照拍照存，已有结论和每日摘要都还在。停用后 7 天内的 AI 轮次照片会写“等待分析”。
+2. **退代码。先执行 `systemctl disable --now huahai-farm-camera-ai`**：它的第一份 drop-in 是人工放的，回滚脚本只会停它、不会禁用，主机一重启它会用新代码自己跑起来继续花钱。然后（先 dry-run，再加 `--yes`；`--date` 写发布那天）：
+
+   ```bash
+   python3 scripts/release/deploy.py rollback web --name camera-ai-web --date <发布日期>
+   python3 scripts/release/deploy.py rollback backend --name camera-ai --date <发布日期>
+   ```
+
+   153 留着对旧代码无害。nginx 三条也可以留着。
+3. **153 上线后基本退不掉。** 三张表里有任何数据，回退脚本都会拒绝，什么都不改；例行任务换成新代码后几分钟就会写入摘要。只有刚执行完迁移、后端还没发时能退：
+
+   ```bash
+   ( pgdb huahai_iot < "$S/sql/baseline/next/rollback/153_orchard_camera_ai_down.sql" || exit 1 ) && echo 回退执行完成
+   pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和执行前完全相同
+   ```
+
+   结论和摘要是存证，不要为了回退去清空。真要撤，先和用户商量、另写迁移。

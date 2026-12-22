@@ -10,7 +10,7 @@ PAGE_SIZE = 32
 WORKERS = 2
 TASKS = frozenset({
     "quality-reports", "lab-documents", "evaluate", "notifications", "weather", "koi-routine", "ai-reports",
-    "camera-routine",
+    "camera-routine", "camera-ai",
 })
 current_scope = ContextVar("farm_runtime_task_scope", default=None)
 _clock = time.monotonic  # 一遍用时的计时（测试可替换）

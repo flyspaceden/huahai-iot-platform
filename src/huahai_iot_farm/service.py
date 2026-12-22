@@ -63,6 +63,7 @@ class FarmService:
         kb_recognition_settings=None,
         kb_recognition_provider=None,
         camera_storage_root: Path | None = None,
+        camera_ai_provider=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -95,6 +96,8 @@ class FarmService:
         # AI 拍照识别：配置为 None 即开关没开（接口 503，记录仍可看）；provider 只在识别后台进程里装配
         self.kb_recognition_settings = kb_recognition_settings
         self.kb_recognition_provider = kb_recognition_provider
+        # 果园摄像头 AI 看照片的模型客户端（只在 camera-ai 任务里装配；None 即开关没开，任务空转）
+        self.camera_ai_provider = camera_ai_provider
         # AI 会员预查：默认不接收费服务（放行）；后台装配时换成带客户端的 AiGate
         self.ai_gate = AiGate(None)
         # AI 分析报告的模型客户端（只在 ai-reports 任务里装配；没有时 AI 小结记“未开启”）

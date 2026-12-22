@@ -211,6 +211,8 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
     return {
         "unit": {"unit_id": unit["unit_id"], "name": unit["name"], "station_id": station},
         "can_edit": can_edit,
+        # 摘要是全公司的，只给公司负责人；页面据此显示“存证”页签
+        "can_view_evidence": tx.is_company_permission_owner(),
         "boxes": boxes,
         # 只有能调的人才算（要查盒子状态）；只读成员的 ptz_adjust 一律 null
         "views": _views(
@@ -243,9 +245,15 @@ def photos(
     adjustments：这块地、这个视角存过预置位的版本（新的在前）。
     view_ids 是这次调整管到的版本：存预置位加的版本，加上之后改名、改用途加的版本
     （直到下一次存预置位）；照片墙按它插“方向调整”分隔线。
-    只加在这里，不加在 photo_page：大屏、保险只读投影不给调整记录。"""
+    ai：这张照片的 AI 结论（见 camera_ai_reads.photo_ai）。
+    两样都只加在这里，不加在 photo_page：大屏、保险只读投影不给调整记录和 AI 结论。"""
+    from . import camera_ai_reads
+
     _field(tx, unit_id)
     page = photo_page(tx, unit_id, camera_id, preset_no, before=before, limit=limit)
+    found = camera_ai_reads.photo_ai(tx, [item["photo_id"] for item in page["items"]], now=current_time())
+    for item in page["items"]:
+        item["ai"] = found[str(item["photo_id"])]
     rows = tx.all(
         """SELECT v.view_id,v.unit_id,c.created_at AS adjusted_at,u.display_name AS adjusted_by,
             v.ptz_pan_deg,v.ptz_tilt_deg,v.ptz_zoom,v.ptz_before

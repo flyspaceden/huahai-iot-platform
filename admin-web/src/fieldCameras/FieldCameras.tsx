@@ -1,11 +1,13 @@
-// 基地页“摄像头”里一块地的内容：相机状态、今天各轮次、照片墙；有编辑权限时下方显示登记和设置。
+// 基地页“摄像头”里一块地的内容：相机状态、今天各轮次、整季变化、照片墙；下方是登记和设置（有编辑权限）、存证（公司负责人）。
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { releaseFarmMediaUrl, type FarmClient } from '../api/farm'
 import { QueuedPhoto } from '../api/queuedMedia'
 import { Button, Dialog, EmptyState, ErrorState, Loading, Pill, Table, type TableColumn } from '../design'
 import { activeCameras, cameraApi, cameraError, cameraMediaQueue, KIND_LABEL, minuteText, useCameraMediaLoad, type Camera, type CameraApi, type CameraBox, type CameraPhoto, type CameraSection, type CameraView, type PhotoAdjustment, type PtzPosition, type Round, type RoundState } from './api'
+import { AiConclusion } from './AiConclusion'
 import { CameraSettings } from './CameraForms'
 import { PtzPanel, ptzBlockedText } from './PtzPanel'
+import { SeasonLine } from './SeasonLine'
 import './fieldCameras.css'
 
 const ROUND_LABEL: Record<RoundState, string> = { COMPLETE: '收齐', PARTIAL: '部分', NOT_RECEIVED: '没收到', WAITING: '等待中' }
@@ -74,8 +76,11 @@ function ViewHistory({ api, view }: { api: CameraApi; view: CameraView }) {
     }, reason => { if (!abort.signal.aborted) { setError(cameraError(reason)); setLoading(false) } })
     return () => abort.abort()
   }, [api, view, before, attempt])
+  // 刚打开时的大图来自视角的 latest，不带结论：到照片列表里找同一张
+  const ai = photos.find(photo => photo.asset_id === current?.asset_id)?.ai
   return <div className="field-cameras-history">
     {current && <figure><div className="field-cameras-full"><Photo first key={current.asset_id} api={api} assetId={current.asset_id} alt={`${view.name} ${minuteText(current.captured_at)}`} /></div><figcaption>{minuteText(current.captured_at)}</figcaption></figure>}
+    {ai && <AiConclusion ai={ai} />}
     <div className="field-cameras-strip">
       {/* 调整后还没拍到照片：分隔线放在最前 */}
       {!loading && !error && adjustedAt(adjustments, view.view_id) && adjustedAt(adjustments, view.view_id) !== adjustedAt(adjustments, photos[0]?.view_id) && <AdjustMark adjustment={adjustedAt(adjustments, view.view_id)!} />}
@@ -153,8 +158,9 @@ export function FieldCameras({ client, company, unitId, canEdit, picker }: Field
           <Table label={`${box.name}的相机`} columns={cameraColumns} rows={activeCameras(box)} rowKey="camera_id" />
           <Rounds box={box} />
         </div>)}
+        {(boxes.length > 0 || views.length > 0) && <SeasonLine api={api} refresh={round} />}
         <PhotoWall api={api} section={section} views={views} canAdjust={canEdit && section.can_edit} onSaved={refresh} />
-        {canEdit && section.can_edit && <CameraSettings api={api} section={section} onSaved={refresh} />}
+        {(canEdit && section.can_edit || section.can_view_evidence) && <CameraSettings api={api} section={section} canEdit={canEdit && section.can_edit} onSaved={refresh} />}
       </>}
     </div>
   </section>

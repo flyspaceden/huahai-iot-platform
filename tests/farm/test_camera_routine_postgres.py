@@ -76,8 +76,8 @@ def test_creates_due_rounds_once(scene):
             lambda actor, company, station: camera_routine_once(
                 scene.service, {"user_id": actor, "_independent_runtime_task": True}, company, now=now))
 
-    assert run() == {"rounds_created": 8}
-    assert run() == {"rounds_created": 0}
+    assert run() == {"rounds_created": 8, "days_sealed": 0}
+    assert run() == {"rounds_created": 0, "days_sealed": 0}
     with _owner() as c:
         rounds = c.execute("SELECT scheduled_at,ai_round,expected_views FROM farm.camera_rounds "
                            "WHERE organization_id=%s ORDER BY scheduled_at", (org,)).fetchall()
@@ -93,8 +93,8 @@ def test_creates_due_rounds_once(scene):
     with _owner() as c:
         _insert(c, "farm.camera_schedules", gateway_id=scene.farm.gateway, organization_id=org,
                 capture_hours=[7, 8, 9, 11, 13, 15, 17], updated_by=scene.farm.user, updated_at=now)
-    assert run() == {"rounds_created": 0}
-    assert run(now + timedelta(hours=1)) == {"rounds_created": 1}
+    assert run()["rounds_created"] == 0
+    assert run(now + timedelta(hours=1))["rounds_created"] == 1
 
 
 def test_scope_only_companies_with_cameras(scene):

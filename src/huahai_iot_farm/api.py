@@ -55,6 +55,7 @@ from . import (
     company_owners,
     device_board,
     device_detail,
+    camera_ai_reads,
     camera_ptz,
     camera_registry,
     camera_section,
@@ -196,7 +197,10 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             },
         )
 
-    def run(request, org, callback, write=False, status=200, platform=False, queue=None, actor=None):
+    def run(request, org, callback, write=False, status=200, platform=False, queue=None, actor=None,
+            read_only=False, then=None):
+        # then：事务结束后再做的慢活（例如读照片文件），拿到事务的返回，给出接口的返回
+        # read_only：普通只读事务。默认的可串行化事务读得多、开得久时，会让同时在写的事务冲突重试
         # actor：调用方已认过人时直接给（保险 /insurer/me、/insurer/units 先要分出大屏幕账号），不再认第二次
         if actor is None:
             actor = service.context(request, org, write)
@@ -218,13 +222,15 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             )
             return formulas.filter_response(tx, callback(tx))
 
-        if queue is None:
+        if read_only:
+            data = service.run(actor, org, operation, read_only=True)
+        elif queue is None:
             data = service.run(actor, org, operation)
         else:
             # 已认证之后、事务开始之前排队（见 alert_cases.case_lock）
             with queue():
                 data = service.run(actor, org, operation)
-        return result(request, data, status)
+        return result(request, then(data) if then else data, status)
 
     def alert_queue(organization_id, alert_id=None):
         connect_factory = getattr(service.repository, "connect_factory", None)
@@ -836,7 +842,29 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
         limit: int = Query(default=30, ge=1, le=60),
     ):
         return run(request, organization_id, lambda tx: camera_section.photos(
-            tx, unit_id, camera_id, preset_no, before=before, limit=limit))
+            tx, unit_id, camera_id, preset_no, before=before, limit=limit), read_only=True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/camera-season")
+    def unit_camera_season(
+        request: Request, organization_id: UUID, unit_id: UUID, days: int = Query(default=365, ge=30, le=400)
+    ):
+        now = camera_section.current_time()
+        return run(request, organization_id, lambda tx: camera_ai_reads.season(
+            tx, unit_id, days=days, now=now), read_only=True)
+
+    @router.get(ORG_PATH + "/camera-evidence")
+    def camera_evidence_days(
+        request: Request, organization_id: UUID, before: date | None = None,
+        limit: int = Query(default=30, ge=1, le=60),
+    ):
+        return run(request, organization_id, lambda tx: camera_ai_reads.evidence_days(
+            tx, before=before, limit=limit), read_only=True)
+
+    @router.get(ORG_PATH + "/camera-evidence/{day}")
+    def camera_evidence_check(request: Request, organization_id: UUID, day: date):
+        return run(request, organization_id, lambda tx: camera_ai_reads.evidence_check(tx, day), read_only=True,
+                   then=lambda checked: camera_ai_reads.evidence_files(
+                       checked, organization_id=organization_id, day=day, root=service.camera_storage_root))
 
     @router.post(ORG_PATH + "/units/{unit_id}/camera-ptz")
     def unit_camera_ptz_create(
