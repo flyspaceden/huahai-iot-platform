@@ -28,6 +28,8 @@
 
 ## 当前线上（2026-12-09 08:06 CST）
 
+> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-22 09:30 CST 线上是：后端 main `e6f322d1`、release `farm-20261221-device-stock-2`，网页入口 `index-CUslMFPK.js`。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
+
 | 部分 | 当前版本 |
 |---|---|
 | 后端（API + 10 个 farm 单元 + 4 个可选单元） | 提交 `5a0584b`，release `farm-20261208-ai-billing`（`/opt/huahai-iot-releases/farm-20261208-ai-billing/platform`）；`huahai-farm-koi-routine` 每月 1 日 06:00 后出上个月的锦鲤月度养殖报告 |
@@ -115,6 +117,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 2026-12-22 | 设备进出库第一步（进货、库存、出库；拍单识别没开）。07:17 第一次上线因函数重名后台停约 3 分钟、已撤回，改名后 09:26–09:30 重新上线 | `e6f322d1` / `farm-20261221-device-stock-2` | 151 | 中继、边缘各加 `/stock/` 29 行和一段传文件的 location | `index-rd1piaOO.js` → `index-CUslMFPK.js` | 不涉及 | `deploy.py rollback web --name device-stock-web`、`rollback backend --name device-stock-2`（都加 `--date 20261221 --yes`）；nginx 留着；151 只有台账全空才退得了，见 `DEPLOYMENT.md` 34.5 |
 | 12-08（服务器 12-09 06:50–08:06） | AI 用量计量（收费系统第一期）：新收费服务 `huahai-billing`，各模型调用记用量和成本，平台后台“AI 用量与成本”页；只记账不收费 | `5a0584b` / farm-20261208-ai-billing | 110 → 112 → 111 | 是，两层 admin 各 +6 | index-C7vZn0Sm.js | 不变 | 见“当前线上” |
 | 12-08（服务器 12-09 00:04–00:30） | 锦鲤月度养殖报告（每月 1 日自动出上个月 PDF，小程序锦鲤首页「月度报告」） | `92aaf8d` / farm-20261208-koi-monthly | 102 | 是，两层 farm 各 +1 | 不变 | 0.6.16-rc.20261208 | 见“当前线上” |
 | 12-08（服务器 10:49–11:10） | 承保基地第 4 期（地块土壤预警、基地天气预警、种植记录）+ 第 5 期（公司大屏地块画面） | `de968d3` / farm-20261207-phase45 | 100 → 101 | 是，两层 farm 各 +3 | index-B8iEPUoe.js | 0.6.15-rc.20261208 | 见“当前线上” |

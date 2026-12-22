@@ -6049,7 +6049,9 @@ curl -s -o /dev/null -w '%{http_code} 修改\n' -X PATCH "$E/$U"    # 同上
 
    要连 150 一起撤时，先撤 152，再撤 150。
 
-## 34. 设备进出库 第一步（迁移 151，本机完成，未上线）
+## 34. 设备进出库 第一步（迁移 151，2026-12-22 已上线，拍单识别没开）
+
+**2026-12-22 已按 34.1–34.3 上线**（PR #47 + #49，main `e6f322d1`）：迁移 151、两层 nginx、后端 `device-stock-2`、网页 `device-stock-web`。第一次上线因函数重名后台停了约 3 分钟，已撤回，改名后重新上线（经过见 34.1）。34.4 的拍单识别**没开**：要先用真实合同试过、用户认可，再另外征得同意。登录后的页面由用户核对。
 
 平台超管在“基地与设备 › 进出库”里拍单进货、看库存、出库到公司，每台设备一个编号。含迁移、两层 nginx、新的系统账号和对外发送合同照片，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
 设计 `docs/plans/DEVICE_STOCK_SHIPPING_DESIGN_20261214.md`，计划 `docs/plans/DEVICE_STOCK_STEP1_PLAN_20261221.md`，本机验收 `docs/plans/DEVICE_STOCK_STEP1_ACCEPTANCE_20261221.md`。
@@ -6112,7 +6114,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/admin/v
 ```bash
 F="--migrations-applied --nginx-done --deploy-reviewed --l2-approved"
 python3 scripts/release/deploy.py check $F                              # zsh 里写 ${=F}
-python3 scripts/release/deploy.py backend --name device-stock $F        # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py backend --name device-stock-2 $F      # 名字 device-stock 是失败那次用掉的；dry-run，看清改动；加 --yes 才执行
 python3 scripts/release/deploy.py web --name device-stock-web $F        # 同样先 dry-run，再加 --yes
 ```
 
