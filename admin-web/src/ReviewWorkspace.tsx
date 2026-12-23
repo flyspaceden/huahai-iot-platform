@@ -3,8 +3,9 @@ import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
-import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar } from './design'
+import { Button, Drawer, Checkbox, ListFrame, PageHeader, Pill, Select, Table, Textarea, timeValue, useListView } from './design'
 import { statusTone } from './statusTone'
+import { TimeText } from './timeText'
 import './governance.css'
 
 // 投喂计划（feeding）随“旧版功能”下线，只保留建议审核与遥测更正
@@ -18,24 +19,30 @@ const hash = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64
 
 export function ReviewWorkspace({ kind, data, roles, onRefresh }: { kind: Kind; data: AdminSnapshot; roles: string[]; onRefresh: () => void }) {
   const [selected, setSelected] = useState<string | null>(null)
-  const [query, setQuery] = useState(''), [page, setPage] = useState(0)
   const [notice, setNotice] = useState('')
-  useEffect(() => { setSelected(null); setQuery(''); setPage(0); setNotice('') }, [kind])
-  const rows = kind === 'advice' ? data.advice.map(a => ({ id: a.id, name: a.title, status: a.rawStatus ?? '', source: a.source })) : data.telemetryCorrections.map(c => ({ id: c.id, name: `${c.originalValue} → ${c.proposedValue}`, status: c.rawStatus ?? '', source: c.source }))
-  const filtered = rows.filter(r => `${r.name} ${r.id} ${statusLabel[r.status] ?? ''}`.toLowerCase().includes(query.toLowerCase()))
-  const pages = Math.max(1, Math.ceil(filtered.length / 20)), current = Math.min(page, pages - 1)
+  useEffect(() => { setSelected(null); setNotice('') }, [kind])
+  const rows = kind === 'advice' ? data.advice.map(a => ({ id: a.id, name: a.title, status: a.rawStatus ?? '', source: a.source, until: a.validUntil })) : data.telemetryCorrections.map(c => ({ id: c.id, name: `${c.originalValue} → ${c.proposedValue}`, status: c.rawStatus ?? '', source: c.source, until: '' }))
+  const statusOf = (r: { status: string }) => statusLabel[r.status] ?? '状态待核验'
+  const waiting = (r: { status: string }) => r.status === 'PENDING_REVIEW' ? 0 : 1
+  const list = useListView([...rows].sort((a, b) => waiting(a) - waiting(b)), {
+    id: `review.${kind}`,
+    text: r => [r.name, r.id],
+    filters: { status: { all: '全部状态', of: statusOf } },
+    sorts: kind === 'advice' ? { until: { label: '有效期', of: r => timeValue(r.until) } } : {},
+    natural: '待审核的在前',
+  })
   useEffect(() => { if (selected && !rows.some(r => r.id === selected)) setSelected(null) }, [rows, selected])
-  const pageRows = filtered.slice(current * 20, current * 20 + 20)
   return <section className="page-section asset-workspace"><PageHeader title={config[kind].title} description="先读取最新内容与证据，再进行有权限的操作。原始观测不覆盖，设备指令不下发。" />
-    <Toolbar><TextField label="搜索记录" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} /></Toolbar>{notice && <p role="status">{notice}</p>}
-    <Table caption={`${config[kind].title}列表`} rows={pageRows} rowKey="id" state={pageRows.length ? 'ready' : 'empty'} emptyText="当前范围暂无记录。" columns={[
-      { key: 'name', title: '记录', minWidth: 260, render: r => <>{r.name}<small className="asset-code"><Identifier value={String(r.id ?? '—')} /></small></> },
-      { key: 'status', title: '状态', minWidth: 120, render: r => { const label = statusLabel[r.status] ?? '状态待核验'; return <Pill tone={statusTone(label)}>{label}</Pill> } },
-      { key: 'source', title: '来源', minWidth: 140, render: r => sourceLabel[r.source] ?? '来源待核验' },
-      { key: 'op', title: '操作', width: 140, render: r => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(r.id)}>查看与处理</Button> },
-    ]} />
-    {pages > 1 && <div className="gov-pager"><Button size="sm" disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</Button><span>{current + 1}/{pages}</span><Button size="sm" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>下一页</Button></div>}
-    
+    {notice && <p role="status">{notice}</p>}
+    <ListFrame list={list} label={config[kind].title} search="名称、编号" empty="当前范围暂无记录。">
+      <Table caption={`${config[kind].title}列表`} rows={list.rows} rowKey="id" list={list} columns={[
+        { key: 'name', title: '记录', minWidth: 260, render: r => <>{r.name}<small className="asset-code"><Identifier value={String(r.id ?? '—')} /></small></> },
+        { key: 'status', title: '状态', minWidth: 120, render: r => <Pill tone={statusTone(statusOf(r))}>{statusOf(r)}</Pill> },
+        ...(kind === 'advice' ? [{ key: 'until', title: '有效期', width: 170, render: (r: typeof rows[number]) => <TimeText className="gov-time" value={r.until} /> }] : []),
+        { key: 'source', title: '来源', minWidth: 140, render: r => sourceLabel[r.source] ?? '来源待核验' },
+        { key: 'op', title: '操作', width: 140, render: r => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(r.id)}>查看与处理</Button> },
+      ]} />
+    </ListFrame>
     {kind === 'corrections' && <p className="boundary-note">新更正或撤销需可追溯证据。证据归档关联尚未完成，不能以手填哈希替代。仅TDengine记录不可发起更正；已有申请仍可按规则审核。</p>}
     {selected && rows.some(r => r.id === selected) && <ReviewDetail key={`${kind}:${selected}`} id={selected} kind={kind} roles={roles} onClose={() => setSelected(null)} onSaved={message => { setSelected(null); setNotice(message); onRefresh() }} />}
   </section>

@@ -3,10 +3,11 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import Identifier from './Identifier'
 import { isOpaqueIdentifier } from './identifierText'
 import { adminApi } from './api'
-import type { AdminSnapshot } from './types'
-import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Toolbar } from './design'
+import { baseLabel } from './baseLabels'
+import type { AdminSnapshot, Approval } from './types'
+import { Button, Drawer, Checkbox, ListFrame, PageHeader, Pill, Segmented, Select, Table, timeValue, useListView } from './design'
 import { statusTone } from './statusTone'
-import { shortDateTime } from './timeText'
+import { TimeText, shortDateTime } from './timeText'
 import './governance.css'
 
 interface RequestDetail {
@@ -40,7 +41,6 @@ const errors: Record<string, string> = {
 const dateText = (value: string) => Number.isFinite(Date.parse(value)) ? shortDateTime(value) : '时间未获取'
 
 export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: AdminSnapshot; roles: string[]; onRefresh: () => void }) {
-  const [search, setSearch] = useState(''), [page, setPage] = useState(0)
   // 默认只看待审批的申请；可切换查看全部（草稿、已批准、已驳回、已应用等）
   const [scope, setScope] = useState<'pending' | 'all'>('pending')
   const rawRequestId = new URLSearchParams(window.location.search).get('request_id') ?? ''
@@ -135,21 +135,37 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       if (mounted.current && ticket === sequence.current) { setBusy(false); if (succeeded) void load(current.request_id) }
     }
   }
-  const filtered = data.approvals.filter(item => scope === 'all' || item.rawStatus === 'PENDING_REVIEW').filter(item => `${item.id} ${actions[item.action ?? item.type] ?? item.type} ${nameFor(item.objectId ?? item.target)} ${nameFor(item.applicant)} ${statuses[item.rawStatus ?? ''] ?? item.status}`.toLowerCase().includes(search.toLowerCase()))
-  const pages = Math.max(1, Math.ceil(filtered.length / 20)), activePage = Math.min(page, pages - 1)
-  const pageRows = filtered.slice(activePage * 20, (activePage + 1) * 20)
+  const typeOf = (item: Approval) => actions[item.action ?? item.type] ?? '其他变更申请'
+  const statusOf = (item: Approval) => statuses[item.rawStatus ?? ''] ?? '状态待核验'
+  const pending = data.approvals.filter(item => item.rawStatus === 'PENDING_REVIEW')
+  const list = useListView(scope === 'pending' ? pending : data.approvals, {
+    id: 'approvals', scope,
+    text: item => [item.id, typeOf(item), nameFor(item.objectId ?? item.target), nameFor(item.applicant)],
+    filters: {
+      ...(data.stations.length > 1 ? { station: { all: '全部基地', of: (item: Approval) => item.stationCode, text: (code: string) => { const station = data.stations.find(row => row.code === code); return station ? baseLabel(station, data.stations) : '基地未命名' } } } : {}),
+      type: { all: '全部类型', of: typeOf },
+      ...(scope === 'all' ? { status: { all: '全部状态', of: statusOf } } : {}),
+    },
+    sorts: { submittedAt: { label: '提交时间', of: item => timeValue(item.submittedAt) } },
+    // 待审批：等得最久的先处理；看全部时多半是查最近的
+    sort: { key: 'submittedAt', dir: scope === 'pending' ? 'asc' : 'desc' },
+  })
   return <section className="workspace-block"><PageHeader title="待审批" />
     {notice && <p role="status">{notice}</p>}
-    <Toolbar><Select label="申请状态" value={scope} onChange={event => { setScope(event.target.value === 'all' ? 'all' : 'pending'); setPage(0) }} options={[{ value: 'pending', label: '待审批' }, { value: 'all', label: '全部' }]} /><TextField label="搜索申请" type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder="申请类型、对象或申请人" /></Toolbar>
-    <Table caption="审批列表" rows={pageRows} rowKey="id" state={pageRows.length ? 'ready' : 'empty'} emptyText={scope === 'pending' && !search ? '当前没有待审批的申请。切换到“全部”可查看其他状态的申请。' : '当前筛选范围没有申请。'} columns={[
-      { key: 'type', title: '申请', minWidth: 160, render: item => actions[item.action ?? item.type] ?? '其他变更申请' },
-      { key: 'object', title: '对象', minWidth: 200, render: item => displayName(item.objectId ?? item.target) },
-      { key: 'applicant', title: '申请人', minWidth: 160, render: item => displayName(item.applicant) },
-      { key: 'status', title: '状态', minWidth: 120, render: item => { const label = statuses[item.rawStatus ?? ''] ?? '状态待核验'; return <Pill tone={statusTone(label)}>{label}</Pill> } },
-      { key: 'op', title: '操作', width: 120, render: item => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</Button> },
-    ]} />
+    <div className="gov-stack">
+      <div><Segmented label="申请范围" value={scope} onChange={value => setScope(value === 'all' ? 'all' : 'pending')} options={[{ value: 'pending', label: '待审批', count: pending.length }, { value: 'all', label: '全部', count: data.approvals.length }]} /></div>
+      <ListFrame list={list} label="申请" search="申请类型、对象、申请人" empty={scope === 'pending' ? '当前没有待审批的申请。切换到“全部”可查看其他状态的申请。' : '还没有申请。'}>
+        <Table caption="审批列表" rows={list.rows} rowKey="id" list={list} columns={[
+          { key: 'type', title: '申请', minWidth: 160, render: typeOf },
+          { key: 'object', title: '对象', minWidth: 200, render: item => displayName(item.objectId ?? item.target) },
+          { key: 'applicant', title: '申请人', minWidth: 160, render: item => displayName(item.applicant) },
+          { key: 'submittedAt', title: '提交时间', width: 170, render: item => <TimeText className="gov-time" value={item.submittedAt} /> },
+          { key: 'status', title: '状态', minWidth: 120, render: item => <Pill tone={statusTone(statusOf(item))}>{statusOf(item)}</Pill> },
+          { key: 'op', title: '操作', width: 120, render: item => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => { setNotice(''); void load(item.id) }}>查看申请</Button> },
+        ]} />
+      </ListFrame>
+    </div>
     {adminApi.mode !== 'api' && <p>离线演示仅展示申请列表，不能执行审批。</p>}
-    {pages > 1 && <nav className="gov-pager" aria-label="审批列表分页"><Button size="sm" disabled={activePage === 0} onClick={() => setPage(activePage - 1)}>上一页</Button><span>第{activePage + 1}/{pages}页，共{filtered.length}条</span><Button size="sm" disabled={activePage + 1 === pages} onClick={() => setPage(activePage + 1)}>下一页</Button></nav>}
     {selected && <Drawer open size="lg" title="申请详情与处理" closeLabel="关闭编辑" closeDisabled={busy} onClose={() => { if (!lock.current) { sequence.current += 1; setSelected(null); setDetail(null) } }}>
       {loading && <p role="status">正在读取申请详情…</p>}{error && <p role="alert" className="gov-note gov-note--error">{error}</p>}
       {needsReload && <p role="status">上次操作结果尚未确认。审核决定已锁定，请先重新读取详情核验状态，再决定下一步。</p>}

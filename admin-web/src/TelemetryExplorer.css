@@ -3,6 +3,7 @@
 .telemetry-explorer .telemetry-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: var(--sp-16); align-items: end; min-width: 0; }
 .telemetry-explorer .telemetry-filters > * { min-width: 0; }
 .telemetry-explorer .telemetry-submit { display: flex; align-items: end; }
+.telemetry-explorer .telemetry-recent { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-8); }
 .telemetry-explorer .help { margin: var(--sp-12) 0; color: var(--muted); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
 .telemetry-explorer [role=alert] { color: var(--crit-ink); overflow-wrap: anywhere; }
 .telemetry-explorer details { margin-top: var(--sp-4); font-size: var(--fs-13); }

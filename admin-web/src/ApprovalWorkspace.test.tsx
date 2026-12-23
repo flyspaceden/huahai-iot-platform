@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ApprovalWorkspace from './ApprovalWorkspace'
+import { forgetLists } from './design/useListView'
 import type { AdminSnapshot } from './types'
 const { adminApi } = vi.hoisted(() => ({ adminApi: { mode: 'api', read: vi.fn(), mutate: vi.fn() } }))
 vi.mock('./api', () => ({ adminApi }))
@@ -9,7 +10,7 @@ const detail = { request_id: 'request-1', action: 'gateway.activate', object_id:
 const renderPage = (roles = ['REVIEWER'], snapshot = data, onRefresh = vi.fn()) => render(<ApprovalWorkspace data={snapshot} roles={roles} onRefresh={onRefresh} />)
 const open = async () => { fireEvent.click(screen.getAllByRole('button', { name: '查看申请' })[0]); return screen.findByText('冻结申请内容') }
 describe('审批工作区', () => {
-  beforeEach(() => { adminApi.read.mockReset(); adminApi.read.mockResolvedValue(detail); adminApi.mutate.mockReset(); adminApi.mutate.mockResolvedValue({}); adminApi.mode = 'api' })
+  beforeEach(() => { forgetLists(); adminApi.read.mockReset(); adminApi.read.mockResolvedValue(detail); adminApi.mutate.mockReset(); adminApi.mutate.mockResolvedValue({}); adminApi.mode = 'api' })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
   it('读取详情后自动绑定冻结hash，只有一个抽屉且不暴露技术校验码输入', async () => {
     const refresh = vi.fn(); renderPage(['REVIEWER'], data, refresh); await open()
@@ -39,7 +40,7 @@ describe('审批工作区', () => {
   it('农事批次不能通过旧已批准的取消申请改变状态', async () => {
     adminApi.read.mockResolvedValue({ ...detail, action: 'batch.cancel', object_id: 'farm-batch', status: 'APPROVED' })
     renderPage(['PLATFORM_SUPER_ADMIN'], { ...data, batches: [{ id: 'farm-batch', name: '农事草鱼批次', farmManaged: true }], approvals: [{ ...data.approvals[0], action: 'batch.cancel', objectId: 'farm-batch', rawStatus: 'APPROVED' }] } as unknown as AdminSnapshot)
-    fireEvent.change(screen.getByLabelText('申请状态'), { target: { value: 'all' } })
+    fireEvent.click(screen.getByRole('radio', { name: /^全部/ }))
     await open()
     expect(screen.queryByRole('button', { name: '应用已批准申请' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '打开批次与作业' })).toHaveAttribute('href', '/?workspace=farm&farm-section=production')
@@ -74,20 +75,30 @@ describe('审批工作区', () => {
     await act(async () => resolve({ ...detail, request_id: 'request-0' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '下一页' }))
-    expect(screen.getByText('第2/3页，共45条')).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: '申请翻页' })).toHaveTextContent('21–40 / 45 条')
     fireEvent.change(screen.getByLabelText('搜索申请'), { target: { value: '不存在' } })
-    expect(screen.getByText('当前筛选范围没有申请。')).toBeInTheDocument()
+    expect(screen.getByText('没有符合条件的申请')).toBeInTheDocument()
   })
   it('默认只显示待审批的申请，可切换查看全部', () => {
     const rows = ['PENDING_REVIEW', 'DRAFT', 'APPROVED', 'REJECTED'].map((rawStatus, index) => ({ ...data.approvals[0], id: `request-${index}`, rawStatus }))
     renderPage(['REVIEWER'], { ...data, approvals: rows } as AdminSnapshot)
-    expect(screen.getByLabelText('申请状态')).toHaveValue('pending')
+    expect(screen.getByRole('radio', { name: /^待审批/ })).toBeChecked()
     expect(screen.getAllByRole('button', { name: '查看申请' })).toHaveLength(1)
-    fireEvent.change(screen.getByLabelText('申请状态'), { target: { value: 'all' } })
+    fireEvent.click(screen.getByRole('radio', { name: /^全部/ }))
     expect(screen.getAllByRole('button', { name: '查看申请' })).toHaveLength(4)
     cleanup()
     renderPage(['REVIEWER'], { ...data, approvals: rows.slice(1) } as AdminSnapshot)
     expect(screen.getByText('当前没有待审批的申请。切换到“全部”可查看其他状态的申请。')).toBeInTheDocument()
+  })
+  it('先交的在前，可换最近的在前；多个基地时能按基地筛', () => {
+    const rows = Array.from({ length: 8 }, (_, index) => ({ ...data.approvals[0], id: `request-${index}`, stationCode: index % 2 ? 'A' : 'B', submittedAt: `2026-12-0${8 - index}T08:00:00+08:00` }))
+    renderPage(['REVIEWER'], { ...data, approvals: rows, stations: [{ code: 'A', name: '甲基地' }, { code: 'B', name: '乙基地' }] } as AdminSnapshot)
+    const times = () => screen.getAllByTitle(/^2026-12-/).map(node => node.title.slice(8, 10))
+    expect(times()).toEqual(['01', '02', '03', '04', '05', '06', '07', '08'])
+    fireEvent.click(screen.getByRole('button', { name: '提交时间' }))
+    expect(times()[0]).toBe('08')
+    fireEvent.change(screen.getByLabelText('基地'), { target: { value: 'A' } })
+    expect(times()).toEqual(['07', '05', '03', '01'])
   })
   it('会话失效触发统一退出而不显示裸原因码', async () => {
     adminApi.read.mockRejectedValueOnce({ reasonCode: 'AUTH_SESSION_REVOKED' })
@@ -147,7 +158,7 @@ describe('审批工作区', () => {
   })
   it('已有账号维护family用中文说明共用范围影响，保留原审批入口', async () => {
     adminApi.read.mockResolvedValue({ ...detail, action: 'iam.access.maintain', object_type: 'admin_user_access', status: 'DRAFT', payload: { operation: 'REVOKE_ROLE', role_code: 'VIEWER', reason: '岗位调整' } })
-    renderPage(['PLATFORM_SUPER_ADMIN'], { ...data, approvals: [{ ...data.approvals[0], action: 'iam.access.maintain', rawStatus: 'DRAFT' }] } as AdminSnapshot); fireEvent.change(screen.getByLabelText('申请状态'), { target: { value: 'all' } }); fireEvent.click(screen.getByRole('button', { name: '查看申请' })); await screen.findByText('待提交内容')
+    renderPage(['PLATFORM_SUPER_ADMIN'], { ...data, approvals: [{ ...data.approvals[0], action: 'iam.access.maintain', rawStatus: 'DRAFT' }] } as AdminSnapshot); fireEvent.click(screen.getByRole('radio', { name: /^全部/ })); fireEvent.click(screen.getByRole('button', { name: '查看申请' })); await screen.findByText('待提交内容')
     expect(screen.getAllByText('维护已有账号访问').length).toBeGreaterThan(0); expect(screen.getByText('撤销选中既有角色（共用范围保留）')).toBeVisible(); expect(screen.getByRole('button', { name: '提交审批' })).toBeInTheDocument()
   })
 

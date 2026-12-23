@@ -67,17 +67,17 @@ it('超过31天不查历史，有续页时逐页读取完整数据',async()=>{
   data:[{...row,original:{...row.original,value_text:'5.2'}}],nextCursor:null,
  }).mockResolvedValueOnce(first)
  fireEvent.click(screen.getByRole('button',{name:'查询历史数据'}))
- expect(await screen.findByText('第1页')).toBeVisible()
+ expect(await screen.findByText('第 1 页')).toBeVisible()
  expect(screen.getAllByRole('row')).toHaveLength(21)
  fireEvent.click(screen.getByRole('button',{name:'下一页'}))
- expect(await screen.findByText('第2页')).toBeVisible()
+ expect(await screen.findByText('第 2 页')).toBeVisible()
  expect(screen.getByText('5.2 mg/L')).toBeVisible()
  expect(screen.getByRole('button',{name:'下一页'})).toBeDisabled()
  const second=new URL(adminApi.readPage.mock.calls[1][0],'http://local').searchParams
  expect(second.get('cursor')).toBe('opaque-next')
  expect(second.get('unit_id')).toBe(unit)
  fireEvent.click(screen.getByRole('button',{name:'上一页'}))
- expect(await screen.findByText('第1页')).toBeVisible()
+ expect(await screen.findByText('第 1 页')).toBeVisible()
 })
 it('返回不匹配塘/基地/来源或原单位则拒绝显示；空结果单独说明',async()=>{render(ui());await history();for(const patch of[{unit_id:'unit-b'},{station_id:'base-b'},{unit:'μg/L'},{physical_asset_id:'probe-b'}]){adminApi.read.mockResolvedValueOnce([{...row,...patch}]);fireEvent.click(screen.getByRole('button',{name:'查询历史数据'}));expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法读取');expect(screen.queryByText('4.19000000000001 mg/L')).not.toBeInTheDocument()}adminApi.read.mockResolvedValueOnce([]);fireEvent.click(screen.getByRole('button',{name:'查询历史数据'}));expect(await screen.findByText('当前条件下暂无读数；这不代表设备已在线。')).toBeVisible()})
 it('时间窗口变更清空旧结果和来源并重新请求历史目录',async()=>{

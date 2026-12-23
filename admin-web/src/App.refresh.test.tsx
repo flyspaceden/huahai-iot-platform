@@ -211,8 +211,8 @@ describe('API 快照刷新', () => {
     expect(drawer.getByText('示例负责人')).toBeVisible();expect(drawer.getByText('138****0000')).toBeVisible()
     expect(screen.queryByRole('button',{name:'启用公司'})).not.toBeInTheDocument()
     expect(screen.queryByRole('button',{name:'新建公司'})).not.toBeInTheDocument()
-    // 名单不加筛选：查找框保持空白，靠高亮找到新公司
-    expect(screen.getByLabelText('查找公司')).toHaveValue('')
+    // 名单不加筛选（几家公司时连搜索框都不摆），靠高亮找到新公司
+    expect(screen.queryByLabelText('搜索公司')).not.toBeInTheDocument()
     expect(adminApi.read.mock.calls.some(call=>/[?&]q=/.test(String(call[0])))).toBe(false)
     fireEvent.click(drawer.getByRole('button',{name:'继续开通下一家'}))
     fireEvent.click(drawer.getByRole('button',{name:'关闭'}))
@@ -458,7 +458,7 @@ describe('API 快照刷新', () => {
 
   it('审计成功状态使用中文，保留事件和对象原编号', async () => {
     const data = snapshot('审计测试基地')
-    data.audit = [{ id: 'audit-1', at: '2026-11-08 12:34:56', action: 'auth.session.custom', actor: '测试员', target: 'custom-target-01', result: 'SUCCESS', reasonCode: 'PROCESSED', source: 'ADMIN_MANAGED' }]
+    adminApi.readPage.mockResolvedValue({ data: [{ event_id: 'audit-1', occurred_at: '2026-11-08 12:34:56', action: 'auth.session.custom', actor_hint: '测试员', target_hint: 'custom-target-01', result: 'SUCCESS', reason_code: 'PROCESSED', source_type: 'ADMIN_MANAGED' }], nextCursor: null, total: 1 })
     adminApi.getSnapshot.mockResolvedValue(data)
     render(<App />)
     await signIn()
@@ -586,7 +586,8 @@ describe('API 快照刷新', () => {
     fireEvent.change(screen.getByLabelText('当前基地'),{target:{value:'S-2'}})
     await screen.findByRole('button',{name:'message-b'})
     expect(screen.queryByRole('button',{name:'message-next'})).not.toBeInTheDocument()
-    expect(screen.getByRole('button',{name:'上一页'})).toBeDisabled()
+    // 回到第一页，而且只有一页
+    expect(screen.queryByRole('button',{name:'上一页'})).not.toBeInTheDocument()
   })
 
   it('同一刷新请求未完成时不并发发起下一次请求', async () => {
