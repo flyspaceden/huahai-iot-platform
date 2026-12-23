@@ -157,6 +157,12 @@ def narrow(*conditions):
     return "".join(f" AND {sql}" for sql, _ in used), [value for _, values in used for value in values]
 
 
+def by_number(column):
+    """名称、编号列按里面的数字大小排，“2号塘”在“10号塘”前面：每段数字都补零到 12 位再比。给 listing 的 sorts 用。"""
+    padded = rf"regexp_replace(q.{column},'([0-9]+)','000000000000\1','g')"
+    return rf"regexp_replace({padded},'0*([0-9]{{12}})(?![0-9])','\1','g')"
+
+
 def like(text, times=1):
     """搜索词变成 ILIKE 的样式（% 和 _ 按原字算），重复 times 次；没填就全是 None。"""
     text = (text or "").strip()
@@ -241,7 +247,7 @@ class Tx:
     def listing(self, sql, params=(), *, id_key, sorts, default, time_key=None):
         """给人翻的列表：请求带 offset 就按页码取，附总数，可换排序；不带的照旧走游标（page），
         老页面和旧版小程序不受影响。
-        sorts：{请求里的名字: 查询结果的列名}；default 和请求的 sort 前面加 - 是倒序。
+        sorts：{请求里的名字: 查询结果的列名，或 by_number(列名)}；default 和请求的 sort 前面加 - 是倒序。
         空值不论正反都排最后；同值再按 id_key 排，翻页不重不漏。"""
         window = numbered(self)
         if window is None:
@@ -255,8 +261,9 @@ class Tx:
             fail("VALIDATION_FAILED", "排序方式无效", 422)
         query = re.sub(r"\s+LIMIT\s+200\s*$", "", sql.strip(), flags=re.I)
         total = self.one(f"SELECT count(*) AS n FROM ({query}) q", params)["n"]
+        key = column if "(" in column else f"q.{column}"
         rows = self.all(
-            f"SELECT * FROM ({query}) q ORDER BY q.{column} {direction} NULLS LAST,q.{id_key} {direction}"
+            f"SELECT * FROM ({query}) q ORDER BY {key} {direction} NULLS LAST,q.{id_key} {direction}"
             " LIMIT %s OFFSET %s",
             [*params, limit, offset],
         )
@@ -1188,8 +1195,8 @@ class PostgresFarmRepository:
                         "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY" if read_only
                         else "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
                     )
-                    if read_only:
-                        connection.execute("SET LOCAL jit=off")
+                    # 网页的查询都很短，数据一多就触发 JIT 编译，反而每条多等半秒到一秒多
+                    connection.execute("SET LOCAL jit=off")
                     connection.execute(
                         """SELECT
 set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),set_config('farm.token_hash',%s,true),set_config('farm.admin_id',%s,true),set_config('farm.insurer_id',%s,true)""",

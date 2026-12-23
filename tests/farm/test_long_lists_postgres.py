@@ -17,6 +17,7 @@ from test_farm_postgres import (  # noqa: F401
     unit,
 )
 
+from huahai_iot_farm.koi_board import _natural_key
 from huahai_iot_farm.local_fixture import LOCAL_PROFILES
 from huahai_iot_farm.repository import PostgresFarmRepository
 
@@ -64,7 +65,6 @@ def test_events_pages_filters_and_amounts(clients):
     # 搜索里的 % 按原字找，不当通配符
     assert read(farmer, "/production/events", unit_id=pond, offset=0, q="5%")["total"] == 1
     assert read(farmer, "/production/events", unit_id=pond, offset=0, q="9%")["total"] == 0
-    assert read(farmer, "/production/events", unit_id=pond, offset=0, effect_status="VOIDED")["total"] == 0
 
     # 旧读法：没有总数，也不多带字段
     old = read(farmer, "/production/events", unit_id=pond, limit=2)
@@ -78,7 +78,7 @@ def test_scoped_member_counts_only_own_ponds(database, tmp_path, clients):
     mine, other = (stock(clients)[0] for _ in range(2))
     my_pond, other_pond = unit_of(clients, mine), unit_of(clients, other)
     post(clients["farmer"], "/production/events", command(
-        event_type="TRANSFER", occurred_at=DAY + "T09:00:00+08:00",
+        event_type="TRANSFER", occurred_at=DAY + "T09:00:00+08:00", note="隔壁塘的底价88",
         source={"cycle_id": other["cycle_id"], "count": "40"},
         destinations=[{"unit_id": my_pond, "cycle_id": mine["cycle_id"], "count": "40"}]))
     member, _ = scoped_client(database, tmp_path, my_pond)
@@ -86,8 +86,14 @@ def test_scoped_member_counts_only_own_ponds(database, tmp_path, clients):
     events = read(member, "/production/events", offset=0)
     kinds = {row["event_type"]: row for row in events["items"]}
     assert events["total"] == len(events["items"]) == 2 and kinds["STOCK"]["count"] == "100.000"
-    # 从看不到的塘转来的：列得出来，但不给塘名和数量
-    assert kinds["TRANSFER"]["unit_name"] is None and kinds["TRANSFER"]["count"] is None
+    # 从看不到的塘转来的：列得出来，但不给塘名、数量和备注，也不能拿备注里的字去试
+    assert [kinds["TRANSFER"][key] for key in ("unit_name", "count", "note")] == [None] * 3
+    assert read(member, "/production/events", offset=0, q="底价88")["total"] == 0
+    assert read(clients["farmer"], "/production/events", offset=0, unit_id=my_pond, q="底价88")["total"] == 1
+    path = f"/pond-board/units/{my_pond}"
+    assert [(row["count"], row["note"]) for row in read(member, path, offset=0)["items"]] == [
+        (None, None), ("100.000", None)]
+    assert read(clients["farmer"], path, offset=0)["items"][0]["note"] == "隔壁塘的底价88"
     for path in ("/production/events", "/batches"):
         assert read(member, path, offset=0, unit_id=other_pond)["total"] == 0
     read(member, f"/pond-board/units/{other_pond}", 404, offset=0)
@@ -135,6 +141,17 @@ def test_alerts_sort_and_dates(clients):
     read(clients["farmer"], "/alerts", 422, sort="opened_at")
 
 
+def test_names_sort_by_the_number_inside(clients):
+    mark, day = uuid4().hex[:6], "2026-10-16"
+    for number in ("10", "2", "1"):
+        pond = post(clients["admin"], "/units", command(
+            group_id=I["group_id"], unit_type="POND", name=f"{mark}塘{number}号"))["unit_id"]
+        stock(clients, pond, when=day + "T08:00:00+08:00")
+    names = [row["unit_name"] for row in read(
+        clients["farmer"], "/production/events", offset=0, sort="unit_name", q=mark)["items"]]
+    assert names == [f"{mark}塘{number}号" for number in ("1", "2", "10")]
+
+
 def test_pond_records_page_without_board(clients):
     stocked, _ = stock(clients)
     pond = unit_of(clients, stocked)
@@ -157,7 +174,7 @@ EVERY = {
     "/review-queue": (["received_at", "-occurred_at"], {"record_kind": "PRODUCTION", "unit_id": I["unit_a_id"], "q": "塘"}),
     "/discrepancies": (["created_at", "-difference"], {"status": "OPEN", "reason_code": "WAREHOUSE_BALANCE_NEGATIVE"}),
     "/inventory/documents": (["occurred_at", "document_type"],
-                             {"document_type": "ISSUE", "warehouse_id": I["base_warehouse_id"], "effect_status": "POSTED"}),
+                             {"document_type": "ISSUE", "warehouse_id": I["base_warehouse_id"]}),
     "/material-issues": (["occurred_at", "-quantity_kg"], {"unit_id": I["unit_a_id"]}),
     "/material-allocations": (["occurred_at", "-quantity_kg"], {"unit_id": I["unit_a_id"], "group_id": I["group_id"]}),
     "/material-destination-summary": (["occurred_at", "-unused_kg", "issued_kg"],
@@ -191,6 +208,13 @@ def test_small_lists_that_only_add_a_total(clients):
     overview = read(admin, "/overview", scope="COMPANY", offset=0, limit=2)["units"]
     assert len(overview["items"]) == 2 and overview["total"] > 2 and overview["next_cursor"] is None
     assert "total" not in read(admin, "/overview", scope="COMPANY", limit=2)["units"]
+    whole = read(admin, "/overview", scope="COMPANY", offset=0, limit=200)
+    name = whole["units"]["items"][0]["name"]
+    found = read(admin, "/overview", scope="COMPANY", offset=0, limit=200, q=name)
+    assert [u for u in whole["units"]["items"] if name in u["name"]] == found["units"]["items"]
+    assert found["modules"] == whole["modules"], "搜塘名只收窄名单，上面的合计不变"
+    by_name = [u["name"] for u in read(admin, "/overview", scope="COMPANY", offset=0, limit=200, sort="name")["units"]["items"]]
+    assert len(by_name) > 2 and by_name == sorted(by_name, key=_natural_key)
 
 
 def test_report_standards_search(database):

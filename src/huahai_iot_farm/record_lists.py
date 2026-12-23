@@ -3,10 +3,6 @@
 补的内容（多少、哪口塘、谁交的、什么料）只在按页码取时才查，按这一页的记录一次查完；
 旧的游标读法（老页面、旧版小程序）返回的字段不变。"""
 
-from typing import Literal
-
-EffectStatus = Literal["POSTED", "VOIDED"]
-
 # 别名约定：r 是 farm.record_revisions
 REVIEW_STATUS = (
     "coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id"
@@ -15,14 +11,6 @@ REVIEW_STATUS = (
 )
 # 时间列按北京时间算是哪一天
 LOCAL_DAY = "({} AT TIME ZONE 'Asia/Shanghai')::date"
-
-
-def record_status(effect_status, review_status):
-    """生效状态、复核状态两条筛选，给 repository.narrow 用；口径同列表里显示的。"""
-    return (
-        ("(r.operation='VOID')=%s", None if effect_status is None else effect_status == "VOIDED"),
-        (REVIEW_STATUS + "=%s", review_status or None),
-    )
 
 
 def _fill(tx, rows, sql, params):
@@ -39,9 +27,20 @@ def _fill(tx, rows, sql, params):
     return rows
 
 
-def amounts(tx, rows):
-    """逐次作业：尾数、重量、投喂公斤、备注。转塘只算转入的一头；牵涉看不到的塘的记录不给数量。"""
+def seen_whole(tx, alias):
+    """这条记录牵涉的塘是不是全都看得到，返回 (SQL 条件, 参数)；alias 是带 revision_id 的表。
+    从看不到的塘转来的，列得出来，但数量和备注不给，也不能拿备注里的字去搜。"""
     scope, params = tx.scope_sql("unit", "hu")
+    return (
+        "NOT EXISTS(SELECT 1 FROM farm.production_record_locations hl JOIN farm.production_units hu USING(unit_id)"
+        f" WHERE hl.revision_id={alias}.revision_id AND NOT coalesce(({scope}),false))",
+        params,
+    )
+
+
+def amounts(tx, rows):
+    """逐次作业：尾数、重量、投喂公斤、备注。转塘只算转入的一头；牵涉看不到的塘的记录不给。"""
+    whole, params = seen_whole(tx, "e")
     own = "l.direction<>'OBSERVATION' AND NOT (e.event_type='TRANSFER' AND l.direction='OUT')"
     return _fill(
         tx, rows,
@@ -51,9 +50,7 @@ def amounts(tx, rows):
  (SELECT sum(x.quantity_kg) FROM (SELECT revision_id,quantity_kg FROM farm.material_uses
    UNION ALL SELECT revision_id,quantity_kg FROM farm.feed_record_lines) x WHERE x.revision_id=e.revision_id) AS feed_kg
  FROM farm.production_events e
- WHERE NOT EXISTS(SELECT 1 FROM farm.production_record_locations hl JOIN farm.production_units hu USING(unit_id)
-   WHERE hl.revision_id=e.revision_id AND NOT coalesce(({scope}),false))
- AND e.organization_id=%s AND e.revision_id=ANY(%s::uuid[])""",
+ WHERE {whole} AND e.organization_id=%s AND e.revision_id=ANY(%s::uuid[])""",
         params,
     )
 

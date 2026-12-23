@@ -10,6 +10,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from .overview import _my_ids, visible_units
+from .record_lists import seen_whole
 from .repository import day_range, fail, items, narrow
 
 LOCAL = ZoneInfo("Asia/Shanghai")
@@ -204,8 +205,9 @@ JOIN farm.production_events e ON e.revision_id=r.revision_id
 WHERE l.organization_id=%(org)s AND l.cycle_id=%(cycle)s AND r.operation<>'VOID'
 """
 
+# {whole}：这条记录牵涉的塘是不是全都看得到（record_lists.seen_whole），看不全的不给数量和备注
 TIMELINE = """
-SELECT b.record_id,b.record_kind,r.revision_id,r.revision_no,r.occurred_at,r.business_date,r.review_requirement,
+SELECT {whole} whole,b.record_id,b.record_kind,r.revision_id,r.revision_no,r.occurred_at,r.business_date,r.review_requirement,
   e.note,e.opening_balance,
   (SELECT sum(l.count_value) FROM farm.production_event_lines l WHERE l.revision_id=r.revision_id
      AND l.direction<>'OBSERVATION' AND NOT (e.event_type='TRANSFER' AND l.direction='OUT')) count,
@@ -227,7 +229,14 @@ ORDER BY r.occurred_at DESC
 """
 
 
+def _timeline(tx):
+    whole, params = seen_whole(tx, "r")
+    return TIMELINE.format(whole=whole), params
+
+
 def _entry(row):
+    if not row["whole"]:
+        row = {**row, **dict.fromkeys(("note", "count", "weight_kg", "feed_kg"))}
     return {
         **{k: row[k] for k in ("record_id", "record_kind", "revision_no", "occurred_at", "business_date",
                                "note", "opening_balance", "unreconciled", "has_photo")},
@@ -246,9 +255,10 @@ def timeline(tx, unit_id, *, record_kind=None, date_from=None, date_to=None, tod
          " OR CASE WHEN t.review_requirement='REQUIRED' AND NOT t.reviewed THEN 'review' END=%s)",
          *([todo] * 2)),
     )
+    sql, params = _timeline(tx)
     rows = tx.listing(
-        f"SELECT * FROM ({TIMELINE}) t WHERE TRUE{extra} ORDER BY t.occurred_at DESC",
-        (tx.org, unit_id, *chosen), id_key="record_id", default="-occurred_at",
+        f"SELECT * FROM ({sql}) t WHERE TRUE{extra} ORDER BY t.occurred_at DESC",
+        (*params, tx.org, unit_id, *chosen), id_key="record_id", default="-occurred_at",
         sorts={"occurred_at": "occurred_at"},
     )
     return {**items(rows), "items": [_entry(row) for row in rows]}
@@ -265,7 +275,8 @@ def detail(tx, unit_id, *, limit=60):
     if card["cycle"]:
         row = tx.one(TOTALS, {"org": tx.org, "cycle": card["cycle"]["cycle_id"]}) or {}
         totals = {k: (None if v is None else str(v)) for k, v in row.items()}
-    recent = tx.all(TIMELINE + " LIMIT %s", (tx.org, unit_id, max(1, min(int(limit), 200))))
+    sql, params = _timeline(tx)
+    recent = tx.all(sql + " LIMIT %s", (*params, tx.org, unit_id, max(1, min(int(limit), 200))))
     return {**card, "area_value": unit.get("area_value"), "area_unit": unit.get("area_unit"),
             "totals": totals, "timeline": [_entry(row) for row in recent]}
 

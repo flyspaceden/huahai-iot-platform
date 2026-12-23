@@ -79,10 +79,10 @@ from . import (
 from . import models as m
 from . import login_records
 from .repository import (
-    can_review_records, FarmError, authorize_command_receipt, day_range, digest, effective_photo, fail, items, like,
-    narrow, serializable,
+    can_review_records, FarmError, authorize_command_receipt, by_number, day_range, digest, effective_photo, fail,
+    items, like, narrow, serializable,
 )
-from .record_lists import LOCAL_DAY, REVIEW_STATUS, EffectStatus, record_status
+from .record_lists import LOCAL_DAY, REVIEW_STATUS
 from .service import FarmService
 
 log = logging.getLogger(__name__)
@@ -296,6 +296,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
         unit_id: UUID | None = None,
         station_id: UUID | None = None,
         group_id: UUID | None = None,
+        q: str | None = None,
     ):
         if scope not in {"COMPANY", "RESPONSIBLE", "FOLLOWING"}:
             fail("VALIDATION_FAILED", "首页范围无效", 422)
@@ -309,6 +310,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
                 station_id=station_id,
                 group_id=group_id,
                 iot_enabled=service.iot_reader is not None,
+                q=q,
             ),
         )
 
@@ -1880,16 +1882,18 @@ RETURNING *""",
     def events(
         request: Request, organization_id: UUID, unit_id: UUID | None = None, event_type: str | None = None,
         station_id: UUID | None = None, date_from: date | None = None, date_to: date | None = None,
-        effect_status: EffectStatus | None = None, review_status: str | None = None, q: str | None = None,
+        review_status: str | None = None, q: str | None = None,
     ):
         def get(tx):
             scope, params = tx.scope_sql("unit", "u")
             primary_scope, primary_params = tx.scope_sql("unit", "primary_u")
+            # 牵涉看不到的塘的记录不给备注，也就不能让人拿备注里的字一个个试
+            whole, whole_params = record_lists.seen_whole(tx, "r")
             extra, chosen = narrow(
                 ("u.station_id=%s", station_id),
                 *day_range("r.business_date", date_from, date_to),
-                *record_status(effect_status, review_status),
-                ("(primary_u.name ILIKE %s OR e.note ILIKE %s)", *like(q, 2)),
+                (REVIEW_STATUS + "=%s", review_status or None),
+                (f"(primary_u.name ILIKE %s OR e.note ILIKE %s AND {whole})", *like(q, 2), *whole_params),
             )
             return items(
                 record_lists.amounts(tx, tx.listing(
@@ -1901,7 +1905,7 @@ RETURNING *""",
                 AND (%s::uuid IS NULL OR u.unit_id=%s) AND (%s::text IS NULL OR e.event_type=%s){extra} ORDER BY r.occurred_at DESC LIMIT 200""",
                     (*primary_params, tx.org, *params, unit_id, unit_id, event_type, event_type, *chosen),
                     id_key="record_id", default="-occurred_at",
-                    sorts={"occurred_at": "occurred_at", "unit_name": "unit_name", "event_type": "event_type"},
+                    sorts={"occurred_at": "occurred_at", "unit_name": by_number("unit_name"), "event_type": "event_type"},
                 ))
             )
 
@@ -2087,7 +2091,7 @@ RETURNING *""",
                 JOIN farm.unit_cycles c USING(cycle_id) JOIN farm.production_units u ON u.unit_id=c.unit_id
                 WHERE p.organization_id=%s AND ({scope}){extra} ORDER BY b.start_date DESC LIMIT 200""",
                     (tx.org, *params, *chosen), id_key="batch_id", default="-start_date",
-                    sorts={"start_date": "start_date", "end_date": "end_date", "batch_code": "batch_code"},
+                    sorts={"start_date": "start_date", "end_date": "end_date", "batch_code": by_number("batch_code")},
                 )
             )
 
@@ -2312,14 +2316,14 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
     def documents(
         request: Request, organization_id: UUID, document_type: str | None = None,
         warehouse_id: UUID | None = None, lot_id: UUID | None = None, date_from: date | None = None,
-        date_to: date | None = None, effect_status: EffectStatus | None = None, review_status: str | None = None,
+        date_to: date | None = None, review_status: str | None = None,
     ):
         def get(tx):
             scope, params = tx.scope_sql("warehouse", "w")
             extra, chosen = narrow(
                 ("d.document_type=%s", document_type), ("w.warehouse_id=%s", warehouse_id), ("l.lot_id=%s", lot_id),
                 *day_range(LOCAL_DAY.format("r.occurred_at"), date_from, date_to),
-                *record_status(effect_status, review_status),
+                (REVIEW_STATUS + "=%s", review_status or None),
             )
             return items(
                 record_lists.feeds(tx, tx.listing(
