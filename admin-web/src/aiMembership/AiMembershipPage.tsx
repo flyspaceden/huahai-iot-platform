@@ -3,7 +3,7 @@
 //   办理（只有 can_manage = 公司最高权限）：开通 / 续费 / 加塘（勾塘和地块 → 看价格 → 提交）、加量（两档）、我的申请（可撤回）。
 //   提交后等平台确认到账才生效；普通成员只看到一句“由公司管理员办理”。服务端仍逐条校验权限。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented, type Tone } from '../design'
+import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented, compareValues, type Tone } from '../design'
 import { plainError } from '../pondBoard/api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import { useUnsavedGuard } from '../companySelection'
@@ -245,7 +245,7 @@ function AddonPanel({ client, org, onClose, onSubmitted }: { client: ApiClient; 
 function OrderRow({ order, busy, onCancel }: { order: MembershipOrder; busy: boolean; onCancel: () => void }) {
   const title = order.kind === 'ADDON' ? [kindText.ADDON, addonText(order.addon_ratio)].filter(Boolean).join(' · ')
     : [kindText[order.kind] ?? order.kind, order.cycle ? cycleText[order.cycle] : ''].filter(Boolean).join(' · ')
-  const names = order.items.map(item => item.display_name).filter(Boolean).join('、')
+  const names = order.items.map(item => item.display_name).filter(Boolean).sort((a, b) => compareValues(a, b, 'asc')).join('、')
   return (
     <li className="ai-order">
       <div className="ai-order__head"><strong>{title}</strong><Pill tone={orderTone[order.status] ?? 'neutral'}>{orderStatusText[order.status] ?? order.status}</Pill></div>
