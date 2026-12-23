@@ -31,10 +31,24 @@
 
 /* 范围：全公司 / 整个基地 / 指定的塘 */
 .people-scope { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; margin: 0; padding: 0; border: 0; }
-.people-scope__ponds { display: flex; flex-direction: column; gap: var(--sp-12); max-height: 320px; overflow: auto; padding: var(--sp-4) 0; }
-.people-scope__station { min-width: 0; }
-.people-scope__station-name { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.people-scope__pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); min-width: 0; }
+.people-scope__tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+.people-scope__tools > .ds-field { flex: 1 1 160px; min-width: 0; }
+/* 塘再多也只在这一块里滚动，抽屉不跟着变长 */
+.people-scope__ponds { display: flex; flex-direction: column; gap: var(--sp-12); max-height: min(52vh, 440px); overflow: auto; overscroll-behavior: contain; padding: var(--sp-4); }
+.people-scope__station { flex: 0 0 auto; min-width: 0; }
+.people-scope__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-12); width: 100%; min-width: 0; margin: 0 0 var(--sp-4); padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-13); font-weight: var(--fw-medium); text-align: left; }
+.people-scope__head > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+button.people-scope__head { align-items: center; min-height: 36px; margin: 0; border-radius: var(--r-6); color: var(--ink); cursor: pointer; }
+button.people-scope__head::before { content: ""; flex: none; border-block: 4px solid transparent; border-inline-start: 6px solid var(--muted); transition: transform 150ms ease; }
+button.people-scope__head[aria-expanded="true"]::before { transform: rotate(90deg); }
+button.people-scope__head > span:first-child { flex: 1 1 auto; }
+button.people-scope__head:hover { color: var(--accent-strong); }
+button.people-scope__head:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.people-scope__tally { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.people-scope__station > .people-scope__all { margin: var(--sp-4) 0 var(--sp-8); }
 .people-scope__choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr)); gap: var(--sp-4) var(--sp-12); }
+@media (prefers-reduced-motion: reduce) { button.people-scope__head::before { transition: none; } }
 
 /* 大屏幕账号：标签页、表头说明、行内操作（窄屏可换行） */
 .people-tabs { margin: 0 0 var(--sp-12); }

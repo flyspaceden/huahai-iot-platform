@@ -1,9 +1,11 @@
 // 人员页主流程（第四期）：添加人员（先查手机号）、已在本公司 / 已停用的人、场长只管本基地、通过申请带范围、解除微信、越界原因原样显示。
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { FarmClient, FarmRequestError } from '../api/farm'
 import { rolesApi } from '../roles/roles.api'
 import { possibleDuplicates, type Member } from './api'
 import PeopleWorkspace from './PeopleWorkspace'
+import ScopePicker, { type ScopeDraft } from './ScopePicker'
 import type { MemberAuthority, MemberItem } from './people.api'
 import { openCompany } from '../test/farmCompany'
 
@@ -328,4 +330,84 @@ it('登录过的人：手机号不能改，写明让本人在小程序里换；�
   const confirm = within(await screen.findByRole('alertdialog', { name: '把 张三 移出公司？' }))
   fireEvent.click(confirm.getByRole('button', { name: '移出公司' }))
   await waitFor(() => expect(find(calls, '/members/m1', 'PATCH')?.[2]).toMatchObject({ status: 'LEFT', expected_version: 3 }))
+})
+
+it('人很多：读完所有页再分页，“可能是同一个人”拿全部人比并排在最前；搜塘名找得到能看它的人；新加的人翻到所在页并标亮', async () => {
+  const many = Array.from({ length: 45 }, (_, i) => member({ membership_id: `n${i}`, display_name: `成员${i}`, scope: { mode: 'UNITS', station_ids: [], unit_ids: [i === 30 ? 'p3' : 'p1'], label: '1 口塘' } }))
+  // 同一个人的两条，一条在第一页接口、一条在最后
+  many[2] = { ...many[2], contact_phone: '13800000009' }; many[44] = { ...many[44], contact_phone: '138 0000 0009' }
+  const added = member({ membership_id: 'm9', display_name: '示例成员甲' })
+  let list = many
+  const calls = mount({ handler: (path, method) => {
+    if (path.endsWith('/members/phone-check')) return { outcome: 'NEW' }
+    if (path.endsWith('/members') && method === 'POST') { list = [...many, added]; return { outcome: 'CREATED', member: added } }
+    if (path.includes('/members?')) return path.includes('cursor=c2') ? { items: list.slice(25), has_more: false, next_cursor: null } : { items: list.slice(0, 25), has_more: true, next_cursor: 'c2' }
+  } })
+  const table = await screen.findByRole('table', { name: '人员名单' })
+  const names = () => within(table).getAllByRole('button', { name: /^查看 / }).map(button => button.getAttribute('aria-label')!.slice(3))
+  expect(names()).toHaveLength(20)
+  expect(names().slice(0, 3)).toEqual(['成员2', '成员44', '成员0'])
+  expect(within(table).getByText('可能和 成员44 是同一个人')).toBeVisible()
+  expect(calls.filter(([path]) => path.includes('/members?'))).toHaveLength(2)
+
+  fireEvent.change(screen.getByLabelText('搜索人员'), { target: { value: '3号塘' } })
+  expect(names()).toEqual(['成员30'])
+  const drawer = await fillAdd()
+  fireEvent.click(drawer.getByRole('button', { name: '添加' }))
+  await screen.findByRole('status', { name: '已添加 示例成员甲' })
+  fireEvent.click(screen.getByRole('button', { name: '完成' }))
+  await waitFor(() => expect(within(screen.getByRole('table', { name: '人员名单' })).getByText('示例成员甲').closest('tr')).toHaveAttribute('data-tone', 'ok'))
+  expect(screen.getByLabelText('搜索人员')).toHaveValue('')
+  expect(screen.getByRole('button', { name: '第 3 页' })).toHaveAttribute('aria-current', 'page')
+})
+
+it('待批准很多：读完所有页、数量对；处理一个后留在原来那一页', async () => {
+  let waiting = Array.from({ length: 60 }, (_, i) => ({ ...request, request_id: `r${i}`, applicant_name: `申请人${i}` }))
+  mount({ authority: { ...SUPER, pending_count: 60 }, handler: (path, method) => {
+    if (path.includes('/join-requests?')) return path.includes('cursor=c2') ? { items: waiting.slice(50), has_more: false, next_cursor: null } : { items: waiting.slice(0, 50), has_more: waiting.length > 50, next_cursor: waiting.length > 50 ? 'c2' : null }
+    if (path.endsWith('/decision') && method === 'POST') { waiting = waiting.filter(r => !path.includes(`/${r.request_id}/`)); return { ok: true } }
+  } })
+  const pending = within(await screen.findByRole('region', { name: '待批准' }))
+  expect(pending.getByRole('heading')).toHaveTextContent('待批准（60）')
+  fireEvent.click(pending.getByRole('button', { name: '第 2 页' }))
+  expect(pending.getAllByRole('listitem')).toHaveLength(10)
+  fireEvent.click(within(pending.getByText('申请人12').closest('li')!).getByRole('button', { name: '不通过' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '不通过 · 申请人12' }))
+  fireEvent.change(dialog.getByLabelText('不通过的原因'), { target: { value: '不是本公司员工' } })
+  fireEvent.click(dialog.getByRole('button', { name: '不通过' }))
+  await waitFor(() => expect(pending.getByRole('heading')).toHaveTextContent('待批准（59）'))
+  expect(pending.getByRole('button', { name: '第 2 页' })).toHaveAttribute('aria-current', 'page')
+  expect(pending.queryByText('申请人12')).not.toBeInTheDocument()
+})
+
+it('塘很多：按基地折叠并写明选了几口；“全选”只选搜到的；搜索、折叠都不丢已选；“只看已选”里点错能勾回来', () => {
+  const stations = [{ id: 's1', name: '东平基地' }, { id: 's2', name: '西平基地' }]
+  const units = Array.from({ length: 40 }, (_, i) => ({ id: `p${i + 1}`, name: `${i + 1}号塘`, station_id: i < 30 ? 's1' : 's2' }))
+  let latest: ScopeDraft = { mode: 'UNITS', station_ids: [], unit_ids: ['p2', 'gone'] }
+  function Harness() {
+    const [value, setValue] = useState(latest)
+    latest = value
+    return <ScopePicker value={value} onChange={setValue} role="FARMER" stations={stations} units={units} />
+  }
+  render(<Harness />)
+  expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+  expect(screen.getByRole('button', { name: '东平基地 已选 1 / 30' })).toBeVisible()
+  expect(screen.getByText(/另外还选着 1 口塘，已停用或你看不到/)).toBeVisible()
+
+  fireEvent.change(screen.getByLabelText('搜索塘'), { target: { value: '西平 3' } })
+  expect(screen.getAllByRole('checkbox')).toHaveLength(9) // 31–39 号
+  fireEvent.click(screen.getByRole('button', { name: '全选搜到的 9 口塘' }))
+  expect(latest.unit_ids).toEqual(['p2', 'gone', ...Array.from({ length: 9 }, (_, i) => `p${i + 31}`)])
+  expect(latest.mode).toBe('UNITS')
+
+  fireEvent.click(screen.getByRole('button', { name: '只看已选（10）' }))
+  expect(screen.getAllByRole('checkbox')).toHaveLength(10)
+  fireEvent.click(screen.getByLabelText('2号塘'))
+  expect(latest.unit_ids).not.toContain('p2')
+  fireEvent.click(screen.getByLabelText('2号塘'))
+  expect(latest.unit_ids).toContain('p2')
+  fireEvent.click(screen.getByRole('button', { name: '只看已选（10）' }))
+  fireEvent.click(screen.getByRole('button', { name: '西平基地 已选 9 / 10' }))
+  expect(screen.getByRole('button', { name: '全选西平基地的 10 口塘' })).toBeVisible()
+  expect(screen.queryByLabelText('2号塘')).not.toBeInTheDocument()
 })

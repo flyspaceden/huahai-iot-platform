@@ -165,3 +165,53 @@ it('只点开续费、加量没填东西，离开不问；改了选择才问', a
   fireEvent.click(screen.getByRole('checkbox', { name: /2 号塘/ }))
   expect(confirmLeave()).toBe(false)
 })
+
+it('几十口塘：搜索后全选只选符合条件的，翻页、清空搜索不丢；算价按全部已选，提交前列出名字', async () => {
+  const many = Array.from({ length: 30 }, (_, n) => ({ ...objects[0], unit_id: `u${n + 1}`, name: `${n + 1} 号塘`, units: 2, ...(n === 29 ? { verified: false } : {}) }))
+  const calls = mount(path => {
+    if (path.endsWith('/ai-membership')) return overview({ status: 'NONE', percent: null, expires_at: null, days_left: null, entitled_count: 0 })
+    if (path.endsWith('/objects')) return { items: [...many].reverse() }
+    if (path.endsWith('/quote')) return { list_fen: 100, discount_fen: 0, payable_fen: 100, covers_from: null, covers_until: null, promotion: null, items: [] }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '开通' }))
+  // 认数字排，2 号塘在 10 号塘前面；待核定的在最后一页
+  expect((await screen.findAllByRole('checkbox')).slice(0, 3).map(box => box.closest('label')!.textContent)).toEqual(['1 号塘（塘）', '2 号塘（塘）', '3 号塘（塘）'])
+  expect(screen.getAllByRole('checkbox')).toHaveLength(20)
+  fireEvent.click(screen.getByRole('checkbox', { name: /^1 号塘/ }))
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索塘和地块' }), { target: { value: '2' } })
+  // 2、12、20–29 号
+  fireEvent.click(screen.getByRole('button', { name: '全选符合条件的（12）' }))
+  fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  expect(screen.getByText('已选 13 个 · 26 单元')).toBeVisible()
+  expect(screen.getByRole('group', { name: '已选的' })).toHaveTextContent('1 号塘、2 号塘、12 号塘、20 号塘')
+  fireEvent.click(screen.getByRole('button', { name: '只看已选（13）' }))
+  expect(screen.getAllByRole('checkbox')).toHaveLength(13)
+  fireEvent.click(screen.getByRole('button', { name: '看价格' }))
+  await screen.findByRole('button', { name: '提交申请' })
+  const ids = calls.find(([path]) => path.endsWith('/quote'))![2]!.object_ids as string[]
+  expect([...ids].sort()).toEqual(['u1', 'u2', 'u12', ...Array.from({ length: 10 }, (_, n) => `u${n + 20}`)].sort())
+})
+
+it('两个基地都有“1号塘”：每项带基地名，能按基地筛，只勾其中一口', async () => {
+  const two = ['东基地', '西基地'].flatMap((station, s) => [1, 2, 3].map(n => ({ ...objects[0], unit_id: `s${s}-${n}`, name: n === 1 ? '1号塘' : `${station[0]}${n}号塘`, station_name: station })))
+  const calls = mount(path => {
+    if (path.endsWith('/ai-membership')) return overview({ status: 'NONE', percent: null, expires_at: null, days_left: null, entitled_count: 0 })
+    if (path.endsWith('/objects')) return { items: [...two].reverse() }
+    if (path.endsWith('/quote')) return { list_fen: 100, discount_fen: 0, payable_fen: 100, covers_from: null, covers_until: null, promotion: null, items: [] }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '开通' }))
+  expect((await screen.findAllByRole('checkbox')).map(box => box.closest('label')!.textContent)).toEqual(
+    ['东基地 · 1号塘（塘）', '东基地 · 东2号塘（塘）', '东基地 · 东3号塘（塘）', '西基地 · 1号塘（塘）', '西基地 · 西2号塘（塘）', '西基地 · 西3号塘（塘）'])
+  fireEvent.change(screen.getByRole('combobox', { name: '基地' }), { target: { value: '西基地' } })
+  expect(screen.getAllByRole('checkbox')).toHaveLength(3)
+  fireEvent.click(screen.getByRole('checkbox', { name: '西基地 · 1号塘（塘）' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: '西基地 · 西2号塘（塘）' }))
+  fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
+  expect(screen.getByRole('checkbox', { name: '东基地 · 1号塘（塘）' })).not.toBeChecked()
+  // 重名的带基地，不重名的不带
+  expect(screen.getByRole('group', { name: '已选的' })).toHaveTextContent('已选 2 个：西基地 1号塘、西2号塘')
+  fireEvent.click(screen.getByRole('button', { name: '看价格' }))
+  await screen.findByRole('button', { name: '提交申请' })
+  expect([...calls.find(([path]) => path.endsWith('/quote'))![2]!.object_ids as string[]].sort()).toEqual(['s1-1', 's1-2'])
+})

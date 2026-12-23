@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, ErrorState, KPI, KPIGrid, Loading, Pill, Segmented, Select, Table, TextField, Toolbar, type SelectOption, type TableColumn } from '../design'
+import { Button, ErrorState, KPI, KPIGrid, ListFrame, Loading, Pill, Segmented, Select, Table, TextField, Toolbar, useListView, useServerList, type SelectOption, type TableColumn } from '../design'
 import {
   FEATURE_FALLBACK, GROUP_TITLE, MAX_RANGE_DAYS, OUTCOME_TEXT, billingErrorText, daySpan, fetchUsageRecords, fetchUsageSummary, formatMicro,
-  groupUsage, recordUnpriced, shanghaiDay, shiftDay, toMicro, usageCsv, usageTotals,
+  groupUsage, recordUnpriced, shanghaiDay, shiftDay, toMicro, usageCsv, usageKey, usageTotals,
   type FeaturesData, type GroupMode, type ModelsData, type UsageFilter, type UsageGroupRow, type UsageLabels, type UsageRecord, type UsageSummary,
 } from './billing.api'
 
 const GROUP_OPTIONS = (['company', 'feature', 'model', 'day'] as const).map(value => ({ value, label: GROUP_TITLE[value] }))
-const RECORDS_PAGE = 50
 const count = (value: number) => value.toLocaleString('en-US')
 const tokens = (value: number | null | undefined) => value == null ? '—' : count(value)
 const when = (at: string | null | undefined) => at && Number.isFinite(Date.parse(at))
@@ -38,35 +37,17 @@ function downloadCsv(text: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
-/** 最近的调用逐条列出（按时间倒序，可继续往前加载）。 */
+/** 调用逐条列出，新的在前。接口只给“更早的”，没有总数，所以只能一页一页翻。 */
 function UsageRecords({ filter, labels }: { filter: UsageFilter; labels: UsageLabels }) {
-  const [items, setItems] = useState<UsageRecord[] | null>(null)
-  const [next, setNext] = useState<string | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    let alive = true
-    setItems(null); setNext(null); setError(''); setLoading(true)
-    fetchUsageRecords({ ...filter, limit: RECORDS_PAGE })
-      .then(page => { if (alive) { setItems(page.items); setNext(page.next_before) } })
-      .catch(reason => { if (alive) setError(billingErrorText(reason)) })
-      .finally(() => { if (alive) setLoading(false) })
-    return () => { alive = false }
-  }, [filter, attempt])
-  async function more() {
-    if (!next || loading) return
-    setLoading(true); setError('')
-    try {
-      const page = await fetchUsageRecords({ ...filter, limit: RECORDS_PAGE, before: next })
-      setItems(prior => [...(prior ?? []), ...page.items]); setNext(page.next_before)
-    } catch (reason) {
-      setError(billingErrorText(reason))
-    } finally {
-      setLoading(false)
-    }
-  }
-  if (!items) return error ? <ErrorState compact message={error} onRetry={() => setAttempt(value => value + 1)} /> : <Loading compact label="正在读取明细…" />
+  const list = useServerList({
+    id: 'billing.records', scope: JSON.stringify(filter), cursorOnly: true, message: billingErrorText,
+    // 多取一条才知道后面还有没有，不会翻到一张空页
+    load: async ({ limit, cursor }) => {
+      const { items } = await fetchUsageRecords({ ...filter, limit: limit + 1, before: cursor })
+      const page = items.slice(0, limit), more = items.length > limit
+      return { items: page, has_more: more, next_cursor: more ? page[page.length - 1].created_at : null }
+    },
+  })
   const columns: TableColumn<UsageRecord>[] = [
     { key: 'at', title: '时间', width: 120, render: row => when(row.occurred_at ?? row.created_at) },
     { key: 'tenant_id', title: '公司', minWidth: 140, truncate: true, render: row => labels.company(row.tenant_id) },
@@ -78,11 +59,9 @@ function UsageRecords({ filter, labels }: { filter: UsageFilter; labels: UsageLa
     { key: 'ponds', title: '涉及几口塘', width: 110, align: 'right', render: row => row.object_ids?.length ?? 0 },
   ]
   return (
-    <div className="billing-stack">
-      <Table columns={columns} rows={items} rowKey="usage_id" caption="调用明细" emptyText="这段时间没有调用记录。" />
-      {error && <p className="billing-error" role="alert">{error}</p>}
-      {next && <div><Button size="sm" loading={loading} onClick={() => void more()}>加载更早的</Button></div>}
-    </div>
+    <ListFrame list={list} label="调用明细" className="billing-records" empty="这段时间没有调用记录。">
+      <Table columns={columns} rows={list.rows} rowKey="usage_id" caption="调用明细" list={list} />
+    </ListFrame>
   )
 }
 
@@ -127,7 +106,19 @@ export default function UsageTab({ companyNames, models, features, onGoModels }:
   }, [models, labels])
 
   const grouped = useMemo(() => summary ? groupUsage(summary.rows, mode, labels) : [], [summary, mode, labels])
-  const totals = useMemo(() => summary ? usageTotals(summary) : null, [summary])
+  const list = useListView(summary && grouped, {
+    id: 'billing.usage', scope: mode, text: row => [row.label],
+    sorts: {
+      label: { label: GROUP_TITLE[mode], of: row => row.label, first: mode === 'day' ? 'desc' : 'asc' },
+      calls: { label: '调用次数', of: row => row.calls, first: 'desc' }, succeeded: { label: '成功', of: row => row.succeeded, first: 'desc' }, notSucceeded: { label: '未成功', of: row => row.notSucceeded, first: 'desc' },
+      inputTokens: { label: '输入 token', of: row => row.inputTokens, first: 'desc' }, outputTokens: { label: '输出 token', of: row => row.outputTokens, first: 'desc' }, costMicro: { label: '成本', of: row => row.costMicro, first: 'desc' },
+    },
+    sort: { key: mode === 'day' ? 'label' : 'costMicro', dir: 'desc' },
+  })
+  // 合计跟着搜索走，但总是筛出的全部，不是眼前一页
+  const found = list.active ? new Set(list.matched.map(row => row.key)) : null
+  const totals = summary && usageTotals(found ? { ...summary, rows: summary.rows.filter(row => found.has(usageKey(row, mode))) } : summary)
+  const scopeText = found ? `只算筛出的 ${count(list.matched.length)} / ${count(grouped.length)} 行` : `${summary?.truncated ? '已读到的' : '全部'} ${count(grouped.length)} 行`
   const columns: TableColumn<UsageGroupRow>[] = [
     { key: 'label', title: GROUP_TITLE[mode], minWidth: 180, truncate: true },
     { key: 'calls', title: '调用次数', width: 100, align: 'right', render: row => count(row.calls) },
@@ -142,7 +133,7 @@ export default function UsageTab({ companyNames, models, features, onGoModels }:
 
   return (
     <div className="billing-stack">
-      <Toolbar label="筛选条件" end={<Button disabled={!grouped.length} onClick={() => downloadCsv(usageCsv(grouped, GROUP_TITLE[mode]), `ai-usage-${from}-${to}.csv`)}>导出</Button>}>
+      <Toolbar label="筛选条件">
         <TextField label="开始日期" type="date" value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} />
         <TextField label="结束日期" type="date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} />
         <Select label="公司" options={companyOptions} value={tenant} onChange={event => setTenant(event.target.value)} />
@@ -153,6 +144,7 @@ export default function UsageTab({ companyNames, models, features, onGoModels }:
         : error ? <ErrorState title="用量读取失败" message={error} onRetry={() => setAttempt(value => value + 1)} retryLabel="重新读取" />
           : !summary || !totals ? <Loading label="正在读取用量…" />
             : <>
+              {grouped.length > 0 && <p className="billing-muted" role="status">{`合计和导出：${from} 至 ${to}，按${GROUP_TITLE[mode]}汇总的${found ? '，' : ''}${scopeText}`}</p>}
               <KPIGrid>
                 <KPI label="合计成本" value={`¥${formatMicro(totals.costMicro)}`} />
                 <KPI label="调用次数" value={count(totals.calls)} unit="次" />
@@ -164,7 +156,10 @@ export default function UsageTab({ companyNames, models, features, onGoModels }:
                 <Button size="sm" variant="text" onClick={onGoModels}>去“模型成本”</Button></p>}
               {totals.unreportedCalls > 0 && <p className="billing-warn" role="status"><span aria-hidden="true">⚠ </span><span>{`有 ${count(totals.unreportedCalls)} 次调用已放行但没有回报用量`}</span></p>}
               <div className="billing-group-mode"><span className="billing-muted" aria-hidden="true">汇总方式</span><Segmented label="汇总方式" options={GROUP_OPTIONS} value={mode} onChange={value => setMode(value as GroupMode)} /></div>
-              <Table columns={columns} rows={grouped} rowKey="key" caption={`按${GROUP_TITLE[mode]}汇总`} emptyText="这段时间没有调用记录。" />
+              <ListFrame list={list} label={GROUP_TITLE[mode]} unit="行" search={mode === 'day' ? undefined : `${GROUP_TITLE[mode]}名称`} empty="这段时间没有调用记录。"
+                end={<Button disabled={!list.matched.length} onClick={() => downloadCsv(usageCsv(list.matched, GROUP_TITLE[mode]), `ai-usage-${from}-${to}.csv`)}>导出</Button>}>
+                <Table columns={columns} rows={list.rows} rowKey="key" caption={`按${GROUP_TITLE[mode]}汇总`} list={list} />
+              </ListFrame>
               <div><Button size="sm" aria-expanded={showRecords} onClick={() => setShowRecords(value => !value)}>{showRecords ? '收起明细' : '查看明细'}</Button></div>
               {showRecords && <UsageRecords filter={filter} labels={labels} />}
             </>}

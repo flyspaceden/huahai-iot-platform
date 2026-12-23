@@ -39,4 +39,9 @@
 .billing-cell-field .ds-field__grid { display: block; }
 /* AI 会员：公司会员、观察清单 */
 .billing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
-.billing-checks { display: flex; flex-wrap: wrap; gap: var(--sp-8) var(--sp-16); }
+.billing-unsaved { color: var(--warn-ink); font-size: var(--fs-13); font-weight: var(--fw-medium); }
+/* 明细没有搜索和筛选，空的工具条不占地方 */
+.billing-records > .ds-listbar:empty { display: none; }
+/* 几百个名字也不把弹窗撑长 */
+.billing-names { max-height: 7em; overflow: auto; overflow-wrap: anywhere; }
+.billing-quote-items { max-height: 240px; overflow: auto; }

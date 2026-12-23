@@ -150,10 +150,12 @@ export interface UsageGroupRow {
 }
 export interface UsageLabels { company: (tenantId: string | null) => string; feature: (code: string) => string; model: (code: string) => string }
 
+/** 一行用量归到哪一组；合计只算筛出的几组时也用它。 */
+export const usageKey = (row: UsageRow, mode: GroupMode) => mode === 'company' ? row.tenant_id ?? '' : mode === 'feature' ? row.feature_code : mode === 'model' ? row.model_code : row.day
 export function groupUsage(rows: readonly UsageRow[], mode: GroupMode, labels: UsageLabels): UsageGroupRow[] {
   const groups = new Map<string, UsageGroupRow>()
   for (const row of rows) {
-    const key = mode === 'company' ? row.tenant_id ?? '' : mode === 'feature' ? row.feature_code : mode === 'model' ? row.model_code : row.day
+    const key = usageKey(row, mode)
     const label = mode === 'company' ? labels.company(row.tenant_id) : mode === 'feature' ? labels.feature(row.feature_code) : mode === 'model' ? labels.model(row.model_code) : row.day
     const group = groups.get(key) ?? { key, label, calls: 0, succeeded: 0, notSucceeded: 0, inputTokens: 0, outputTokens: 0, costMicro: 0, unpricedCalls: 0 }
     const calls = Number(row.calls) || 0

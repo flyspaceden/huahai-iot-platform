@@ -1,6 +1,6 @@
 // 公司超级管理员（抽屉）：名单（姓名、脱敏手机号、微信状态）+ 添加超级管理员（姓名、手机号两项）。
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { Button, Drawer, EmptyState, ErrorState, Pill, TextField } from '../design'
+import { Button, Drawer, EmptyState, ErrorState, ListFrame, Pill, TextField, useListView } from '../design'
 import { uiError } from '../uiError'
 import { SESSION_ENDED_EVENT, sessionEnded } from '../governanceShared'
 import DoneCard, { DoneFact } from './DoneCard'
@@ -41,6 +41,9 @@ function SuperAdminsBody({ organization, canAdd, onClose, onChanged, checkDelays
   const [view, setView] = useState<'list' | 'add' | 'done'>(pending ? 'add' : initialView)
   const [list, setList] = useState<ListState>({ status: 'loading' })
   const [result, setResult] = useState<SuperAdminResult | null>(null)
+  const admins = useListView(list.status === 'ready' ? list.items : null, {
+    id: 'organizations.superAdmins', scope: organization.id, size: 10, text: item => [item.displayName, item.phoneMasked && displayPhone(item.phoneMasked)],
+  })
   const formId = useId()
   const nameRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState(pending?.name ?? '')
@@ -116,12 +119,12 @@ function SuperAdminsBody({ organization, canAdd, onClose, onChanged, checkDelays
       {list.status === 'error' && <ErrorState title="名单没有读到" message={list.message} onRetry={load} />}
       {list.status === 'ready' && (list.items.length === 0
         ? <EmptyState title="还没有超级管理员" description={canAdd ? '点“添加超级管理员”加第一位。' : undefined} />
-        : <ul className="sa-list" aria-label="超级管理员名单">{list.items.map(item => <li key={item.userId} className="sa-list__item">
+        : <ListFrame list={admins} label="超级管理员" unit="位" search="姓名、手机号后四位"><ul className="sa-list" aria-label="超级管理员名单">{admins.rows.map(item => <li key={item.userId} className="sa-list__item">
           <span className="sa-list__avatar" aria-hidden="true">{item.displayName.slice(0, 1)}</span>
           <span className="sa-list__who"><strong className="sa-list__name" title={item.displayName}>{item.displayName}</strong><span className="sa-list__phone">{item.phoneMasked ? displayPhone(item.phoneMasked) : '—'}</span></span>
           {item.status === 'DISABLED' ? <Pill tone="neutral">已停用</Pill>
             : item.wechatBound ? <Pill tone="ok">微信已绑定</Pill> : <Pill tone="neutral" dot={false} className="pill-outline">未登录过</Pill>}
-        </li>)}</ul>)}
+        </li>)}</ul></ListFrame>)}
     </>}
   </Drawer>
 }

@@ -280,3 +280,52 @@ it('记退款 on a partly refunded order: capped at what is left, sends amount, 
   expect(write.mock.calls[0].slice(0, 3)).toEqual([`/billing/orders/${PARTIAL.order_id}/refund`, 'POST',
     { amount_fen: 50000, reason: '少养了一个月', ends_at: '2026-12-21T00:00:00+08:00' }])
 })
+
+it('面积核定：没核定的在前；草稿翻页、筛选都不丢，能翻回没保存的那一处；换公司先问', async () => {
+  const { read } = serve()
+  const fallback = read.getMockImplementation()!
+  const units = Array.from({ length: 30 }, (_, n) => ({ ...UNITS[n === 0 ? 0 : 1], unit_id: `p${n + 1}`, name: `${n + 1} 号塘` }))
+  read.mockImplementation(async (path: string) => path === `/billing/tenants/${ORG}/objects` ? { items: units, unmatched: [] } : fallback(path))
+  await openTab('面积核定')
+  fireEvent.change(await screen.findByLabelText('公司'), { target: { value: ORG } })
+  const table = await screen.findByRole('table', { name: '示例锦鲤公司的塘和地块' })
+  expect(within(table).getAllByRole('row')).toHaveLength(21)
+  expect(screen.queryByLabelText('1 号塘的核定面积')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('2 号塘的核定面积'), { target: { value: '80' } })
+  expect(screen.queryByText(/处没保存/)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  expect(screen.getByLabelText('1 号塘的核定面积')).toHaveValue('150')
+  expect(screen.getByText('别的页还有 1 处没保存')).toBeInTheDocument()
+  // 被筛掉时也翻得回去：先清空筛选，再翻到那一页
+  fireEvent.click(screen.getByRole('radio', { name: /已核定/ }))
+  expect(within(table).getAllByRole('row')).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: '翻过去' }))
+  await waitFor(() => expect(screen.getByLabelText('2 号塘的核定面积')).toHaveFocus())
+  expect(screen.getByLabelText('2 号塘的核定面积')).toHaveValue('80')
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  fireEvent.change(screen.getByLabelText('公司'), { target: { value: ORG2 } })
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(screen.getByLabelText('2 号塘的核定面积')).toHaveValue('80')
+})
+
+it('公司会员：批量操作写明是全部有效会员公司、列出是哪几家；筛选时不能点', async () => {
+  const { read } = serve()
+  const fallback = read.getMockImplementation()!
+  const more = Array.from({ length: 24 }, (_, n) => ({ ...TENANTS[1], tenant_id: `t${n + 1}`, organization_name: `会员 ${n + 1} 场`, status: n === 23 ? 'EXPIRED' : 'ACTIVE', days_left: 90, expires_at: '2027-03-13T00:00:00+08:00' }))
+  read.mockImplementation(async (path: string) => path === '/billing/tenants' ? { items: [...more, ...TENANTS] } : fallback(path))
+  await openTab('公司会员')
+  await screen.findByRole('cell', { name: '示例锦鲤公司' })
+  // 待确认到账 → 快到期 → 已到期 → 其余按名称
+  expect(screen.getAllByRole('row').slice(1, 5).map(row => within(row).getAllByRole('cell')[0].textContent)).toEqual(['示例锦鲤公司', '示例水产二场', '会员 24 场', '会员 1 场'])
+  expect(screen.getAllByRole('row')).toHaveLength(21)
+  expect(screen.getByText(/对全部 24 家有效会员公司（含其他页）/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '批量顺延天数' }))
+  const dialog = await screen.findByRole('dialog', { name: '批量顺延天数' })
+  expect(within(dialog).getByText(/会影响 24 家公司/)).toBeInTheDocument()
+  expect(within(dialog).getByRole('group', { name: '会影响的公司' })).toHaveTextContent('会员 23 场')
+  expect(within(dialog).getByRole('group', { name: '会影响的公司' })).not.toHaveTextContent('会员 24 场')
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索公司' }), { target: { value: '二场' } })
+  expect(screen.getAllByRole('row')).toHaveLength(2)
+  expect(screen.getByRole('button', { name: '批量顺延天数' })).toBeDisabled()
+})
