@@ -139,6 +139,8 @@ def test_evaluate_opens_and_logs(reads_scene):
         "device_opened": 0,
         "device_recovered": 0,
         "failed_units": 0,
+        "weather_opened": 0,
+        "weather_recovered": 0,
     }
     [alert] = alerts(c)
     assert alert["severity"] == "WARNING" and alert["condition"] == "ACTIVE" and alert["handling"] == "NONE"
@@ -393,18 +395,45 @@ def fail_pond(tx, how):
         raise psycopg.errors.SerializationFailure("模拟并发冲突")
 
 
+def test_ponds_are_read_together_but_judged_on_their_own_items(collection_scene, monkeypatch):
+    """同一基地的塘一次取回（指标取并集），每口塘仍只看自己开启的指标，别的指标的盒子不算在盯。"""
+    c = collection_scene
+    ua, ua2 = c.s.ids["ua"], c.s.ids["ua2"]
+    g_a, g_b = c.gateways
+    add_item(c, ua, 41206)
+    add_item(c, ua2, 41201, warn_low="15", crit_low="12")
+    feed = Feed(monkeypatch, device_fresh=False)
+    start = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=31)  # 提醒开启已满 30 分钟
+    for minute in range(6):
+        at = start + timedelta(minutes=minute)
+        # 第一口塘的水温、第二口塘的溶氧都严重越线，但这两项没有开启
+        feed.readings = {
+            str(ua): [synthetic(c, ua, g_a, at, "3.5"), synthetic(c, ua, g_a, at, "2", 41201)],
+            str(ua2): [synthetic(c, ua2, g_b, at, "1")],
+        }
+        assert evaluate(c, at + timedelta(seconds=10))["units"] == 2
+    assert len(feed.calls) == 6  # 每轮只取一次
+    assert all(sorted(units) == sorted([str(ua), str(ua2)]) for units, _ in feed.calls)
+    assert all(codes == [41201, 41206] for _, codes in feed.calls)
+    [water] = alerts(c)
+    assert (water["unit_id"], water["metric_code"]) == (ua, 41206)
+    [device] = alerts(c, "DEVICE")  # 第二口塘开启的水温没有读数，只报溶氧的那台盒子不归它盯
+    assert str(device["gateway_id"]) == g_a
+
+
 @pytest.mark.parametrize("how", ["error", "timeout", "lock"])
 def test_one_failing_pond_does_not_abort_company_round(collection_scene, monkeypatch, how):
     c = collection_scene
-    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    ua, ua2, ub = c.s.ids["ua"], c.s.ids["ua2"], c.s.ids["ub"]  # 前两口在同一个基地
     gateway = c.gateways[0]
     add_item(c, ua)
+    add_item(c, ua2)
     add_item(c, ub)
     start = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
     good = e._latest_readings
 
     def latest(tx, units, codes):
-        if str(units[0]) == str(ua):
+        if str(ua) in map(str, units):  # 和真实读数函数一样：一批里有读不了的塘就整批出错
             fail_pond(tx, how)
         return [synthetic(c, u, gateway, latest.at, "3.5") for u in units]
 
@@ -421,10 +450,9 @@ def test_one_failing_pond_does_not_abort_company_round(collection_scene, monkeyp
     for minute in range(6):
         latest.at = start + timedelta(minutes=minute)
         totals.append(evaluate(c, latest.at + timedelta(seconds=10)))
-    assert all(t["failed_units"] == 1 and t["units"] == 1 for t in totals)
-    assert sum(t["opened"] for t in totals) == 1
-    [alert] = alerts(c)
-    assert alert["unit_id"] == ub
+    assert all(t["failed_units"] == 1 and t["units"] == 2 for t in totals)
+    assert sum(t["opened"] for t in totals) == 2
+    assert {a["unit_id"] for a in alerts(c)} == {ua2, ub}
     assert good is not latest
 
 
@@ -560,10 +588,18 @@ def test_evaluate_requires_read_permissions(collection_scene, monkeypatch, missi
     assert error.value.status == 403
 
 
-def test_serialization_failure_still_retries_whole_round(collection_scene, monkeypatch):
+@pytest.mark.parametrize("by_base", ["serialization", "error"])
+def test_serialization_failure_still_retries_whole_round(collection_scene, monkeypatch, by_base):
+    """并发冲突要整轮重试，不能只跳过一口塘：按基地取时撞上，或退回逐塘后才撞上，都一样。"""
     c = collection_scene
     add_item(c, c.s.ids["ua"])
-    monkeypatch.setattr(e, "_latest_readings", lambda tx, units, codes: fail_pond(tx, "serialization"))
+    calls = []
+
+    def latest(tx, units, codes):
+        calls.append(units)  # 只有一口塘：每次尝试先按基地取，出普通错误才再逐塘取
+        fail_pond(tx, by_base if len(calls) % 2 else "serialization")
+
+    monkeypatch.setattr(e, "_latest_readings", latest)
     with pytest.raises(FarmError) as error:
         evaluate(c, datetime.now(UTC))
     assert error.value.status == 503
