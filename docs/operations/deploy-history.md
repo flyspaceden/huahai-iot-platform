@@ -28,7 +28,7 @@
 
 ## 当前线上（2026-12-09 08:06 CST）
 
-> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-24 06:30 CST 线上是：后端 main `99bd6d33`、release `farm-20261224-overview-speed`，网页 main `0a443b97`，网页入口 `index-DaDb_YEr.js`；小程序开发版 `0.6.21-rc.20261223`（未设体验版、未提审）。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
+> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-24 07:31 CST 线上是：后端 main `9596f1e1`、release `farm-20261224-soil-trend`，网页 main `9596f1e1`，网页入口 `index-BpGzB2pj.js`；小程序开发版 `0.6.21-rc.20261223`（未设体验版、未提审）。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
 
 | 部分 | 当前版本 |
 |---|---|
@@ -117,6 +117,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 2026-12-24 | 大屏氮磷钾卡片点开看历次化验走势（PR #65）；地块一览表头改成碱解氮、有效磷、速效钾（PR #64，网页已随 audit-page-web 先上） | `9596f1e1` / `farm-20261224-soil-trend` | — | 不变 | `index-2MOvOLmI.js` → `index-BpGzB2pj.js` | 不变 | `deploy.py rollback web --name soil-trend-web --date 20261224 --yes`，再 `rollback backend --name soil-trend` 同日期 |
 | 2026-12-24 | 系统审计只读当前页，翻页、筛选、搜索变快（PR #67）；塘总览里的种植地块不再写“空塘”、不给放苗（PR #66） | `782bfdf7` / `farm-20261224-audit-page` | 156（只加两个只读函数，不动表和数据） | 不变 | `index-DaDb_YEr.js` → `index-2MOvOLmI.js` | 不变 | `deploy.py rollback web --name audit-page-web --date 20261224 --yes`，再 `rollback backend --name audit-page` 同日期（之后又有新发布时先退新的）；退迁移见 `docs/DEPLOYMENT.md` 第 37 章，不用重启服务 |
 | 2026-12-24 | 塘多时更快：塘读数函数每个基地只算一次（PR #59）、预警评价按基地一次取读数（PR #60）、保险公司首页一家公司只查两次（PR #61） | `99bd6d33` / `farm-20261224-overview-speed` | 154、155（只换两个函数，不动表和数据） | 不变 | 不变 | 不变 | `deploy.py rollback backend --name overview-speed --date 20261224 --yes`；退迁移见 `docs/DEPLOYMENT.md` 36.2 和 16.13，不用重启服务，和代码先后随意 |
 | 2026-12-24 | 后台长列表统一翻页、筛选、排序（PR #57），保险授权和接入检查的名单也一样（PR #58）；小程序长列表分批显示（小程序 PR #19）和“记一笔”草稿能存上（小程序 PR #18） | `0a443b97` / `farm-20261223-long-lists` | — | 不变 | `index-CA95rSpU.js` → `index-DaDb_YEr.js` | 开发版 `0.6.21-rc.20261223`（小程序主线 `8cd2254e`，主包 1.97 MB，未设体验版、未提审） | `deploy.py rollback web --name long-lists --date 20261223`、`rollback backend --name long-lists --date 20261223`（都加 `--yes`）。退了后端，开发版小程序会读不出列表，要从标签 `v0.6.20-rc.20261221` 用新版本号重新上传；更早的小程序不受影响 |
