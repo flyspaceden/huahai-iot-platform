@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { confirmLeave, useUnsavedGuard } from '../companySelection'
-import { Button, Dialog, EmptyState, ErrorState, ListFrame, Loading, NumberField, Pill, Select, Table, Textarea, timeValue, useListView, useToast, type TableColumn } from '../design'
+import { Button, Dialog, EmptyState, ErrorState, ListFrame, Loading, NumberField, Pill, Select, Table, Textarea, compareValues, timeValue, useListView, useToast, type TableColumn } from '../design'
 import { createCommandKeys } from '../insurers/model'
 import { billingErrorUncertain, newKey, shanghaiDay } from './billing.api'
 import {
@@ -118,9 +118,9 @@ function CompanyObjects({ orgId, name, categories }: { orgId: string; name: stri
     return () => { alive = false }
   }, [orgId, attempt, categories])
 
-  // 没核定的在前，其余保持原来的先后；只看存下来的结果，填到一半的行不会跳走
+  // 没核定的在前，再按基地、名称排；只看存下来的结果，填到一半的行不会跳走
   const rows = useMemo(() => (state.data?.items ?? []).filter(unit => unit.unit_type === 'POND' || unit.unit_type === 'FIELD' || unit.billing)
-    .sort((a, b) => Number(stageOf(b) === 'TODO') - Number(stageOf(a) === 'TODO')), [state.data])
+    .sort((a, b) => Number(stageOf(b) === 'TODO') - Number(stageOf(a) === 'TODO') || compareValues(a.station_name, b.station_name, 'asc') || compareValues(a.name, b.name, 'asc')), [state.data])
   const sites = useMemo(() => manyStations(rows), [rows]), names = useMemo(() => unitNames(rows), [rows])
   const nameOf = (unit: CompanyUnit) => names.get(unit.unit_id) ?? unit.name
   const list = useListView(state.data && rows, {
