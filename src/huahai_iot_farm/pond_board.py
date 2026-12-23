@@ -139,6 +139,7 @@ def cards(tx, *, station_id=None, group_id=None, mine=False, day=None):
                 "group_id": unit["group_id"],
                 "name": unit["name"],
                 "code": unit["code"],
+                "unit_type": unit["unit_type"],
                 "responsible": key in responsible,
                 "status": "STOCKED" if cycle else "EMPTY",
                 "cycle": None

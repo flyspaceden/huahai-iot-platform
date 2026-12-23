@@ -62,7 +62,7 @@ export default function QuickRecordDialog({ client, org, pond, kind, species, fe
   const close = () => { if (!saving) onClose() }
 
   const cycleId = pond.cycle?.cycle_id
-  const targets = useMemo(() => ponds.filter(p => p.unit_id !== pond.unit_id && p.station_id === pond.station_id), [ponds, pond])
+  const targets = useMemo(() => ponds.filter(p => p.unit_id !== pond.unit_id && p.unit_type !== 'FIELD' && p.station_id === pond.station_id), [ponds, pond])
   const product = feedProducts.find(p => productLabel(p) === feedName.trim())
 
   function quantities(required = true) {

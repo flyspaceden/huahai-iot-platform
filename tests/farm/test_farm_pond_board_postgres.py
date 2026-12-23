@@ -27,6 +27,7 @@ def card(clients, unit_id):
 def test_empty_and_opening_balance_estimate(clients):
     u = unit(clients)
     assert card(clients, u)["status"] == "EMPTY" and card(clients, u)["cycle"] is None
+    assert card(clients, u)["unit_type"] == "POND"  # 网页靠它认出种植地块，不写“空塘”
     post(
         clients["farmer"],
         "/production/events",

@@ -5,7 +5,7 @@ import { Button, Drawer, EmptyState, ErrorState, KPI, KPIGrid, ListFrame, Pill, 
 import { farmPage } from '../farmList'
 import { AlertPondSettings } from '../alerts/AlertSettings'
 import { plainError, pondApi, type PondCard, type PondDetail, type TimelineItem } from './api'
-import { stockText } from './PondCards'
+import { isField, stockText } from './PondCards'
 import type { QuickKind } from './QuickRecordDialog'
 import { recordTime, shortTime } from './time'
 
@@ -66,11 +66,12 @@ export default function PondDetailDrawer({ client, org, pond, refreshKey, canRec
 
   const cycle = detail?.cycle ?? pond.cycle
   const totals = detail?.totals
+  const field = isField(pond) && !cycle
   return (
     <Drawer open onClose={() => leave(onClose, '关闭')} title={pond.name} size="md"
-      description={cycle ? `${cycle.species || '品种未填'} · 第 ${cycle.days} 天 · ${cycle.opening_balance ? '期初建账' : '放苗'}于 ${shortTime(cycle.opened_at).slice(0, 5)}` : '空塘，未在养'}>
+      description={cycle ? `${cycle.species || '品种未填'} · 第 ${cycle.days} 天 · ${cycle.opening_balance ? '期初建账' : '放苗'}于 ${shortTime(cycle.opened_at).slice(0, 5)}` : field ? '种植地块' : '空塘，未在养'}>
       {canSeeAlerts && (
-        <Tabs label="塘详情" idPrefix="pond-detail" value={tab} onChange={key => leave(() => setTab(key as 'records' | 'alerts'), '离开')}
+        <Tabs label={field ? '地块详情' : '塘详情'} idPrefix="pond-detail" value={tab} onChange={key => leave(() => setTab(key as 'records' | 'alerts'), '离开')}
           items={[{ key: 'records', label: '记录' }, { key: 'alerts', label: '提醒' }]} />
       )}
       {tab === 'alerts' && canSeeAlerts ? (
@@ -103,7 +104,7 @@ export default function PondDetailDrawer({ client, org, pond, refreshKey, canRec
               </div>
             )}
           </section>
-        ) : (
+        ) : !field && (
           <EmptyState title="这口塘现在是空的" compact />
         )}
         <section className="board-panel" aria-label="记录时间线">

@@ -12,6 +12,9 @@ export function stockText(stock: StockEstimate) {
 
 const fmt = (value: string | null, unit: string) => (value === null ? '—' : `${Number(value).toLocaleString('zh-CN')} ${unit}`)
 
+/** 种植地块：没有养殖轮次可言，不写“空塘”，也不给放苗。 */
+export const isField = (pond: PondCard) => pond.unit_type === 'FIELD' && !pond.cycle
+
 /** 每口塘未结束的预警：数量 + 是否有严重级（卡片上的预警红点）。 */
 export type PondAlertSummary = Record<string, { count: number; critical: boolean }>
 
@@ -35,8 +38,9 @@ export default function PondCards({ items, scope, alerts, canRecord, onRecord, o
     filters: {
       state: {
         all: '全部', label: '塘的情况', kind: 'chips',
-        of: pond => [alerts?.[pond.unit_id] || pond.cycle?.conflict || pond.cycle?.unreconciled_feeds ? 'todo' : '', pond.cycle ? 'stocked' : 'empty'],
-        options: [{ value: 'todo', label: '有预警或待办' }, { value: 'stocked', label: '在养' }, { value: 'empty', label: '空塘' }],
+        of: pond => [alerts?.[pond.unit_id] || pond.cycle?.conflict || pond.cycle?.unreconciled_feeds ? 'todo' : '', pond.cycle ? 'stocked' : isField(pond) ? 'field' : 'empty'],
+        options: [{ value: 'todo', label: '有预警或待办' }, { value: 'stocked', label: '在养' }, { value: 'empty', label: '空塘' },
+          ...(ponds.some(isField) ? [{ value: 'field', label: '地块' }] : [])],
       },
     },
     sorts: {
@@ -50,17 +54,18 @@ export default function PondCards({ items, scope, alerts, canRecord, onRecord, o
     return <EmptyState title="还没有可以查看的塘" description="请先在“基地”里建好塘，或请公司负责人给你分配塘。" />
   }
   return (
-    <ListFrame list={list} label="塘" unit="口" search="塘名" sortable>
+    <ListFrame list={list} label="塘" unit={ponds.some(isField) ? '个' : '口'} search="塘名" sortable>
     <ul className="board-ponds" aria-label="塘列表">
       {list.rows.map(pond => {
         const cycle = pond.cycle
+        const field = isField(pond)
         const alert = alerts?.[pond.unit_id]
         return (
           <li key={pond.unit_id} className="board-pond">
             <button type="button" className="board-pond__open" onClick={() => onOpen(pond)} aria-label={`查看${pond.name}详情`} title={pond.name}>
               <span className="board-pond__head">
                 <Truncate className="board-pond__name" text={pond.name} />
-                <Pill tone={cycle ? 'ok' : 'neutral'}>{cycle ? '在养' : '空塘'}</Pill>
+                <Pill tone={cycle ? 'ok' : 'neutral'} dot={!field}>{cycle ? '在养' : field ? '地块' : '空塘'}</Pill>
               </span>
               {(alert || pond.responsible || cycle?.conflict || (cycle && cycle.unreconciled_feeds > 0)) && (
                 <span className="board-pond__tags">
@@ -77,10 +82,10 @@ export default function PondCards({ items, scope, alerts, canRecord, onRecord, o
                   <span className="board-pond__today">今天：喂料 {fmt(pond.today.feed_kg, '公斤')} · 死鱼 {fmt(pond.today.mortality_count, '尾')}</span>
                 </>
               ) : (
-                <span className="board-pond__line">空塘，未在养</span>
+                <span className="board-pond__line">{field ? '种植地块' : '空塘，未在养'}</span>
               )}
             </button>
-            {canRecord && (
+            {canRecord && !field && (
               <div className="board-pond__actions">
                 {cycle ? (
                   <>
