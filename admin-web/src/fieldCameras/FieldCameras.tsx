@@ -15,11 +15,11 @@ const ROUND_LABEL: Record<RoundState, string> = { COMPLETE: '收齐', PARTIAL: '
 const roundLabel = (round: Round) => round.state === 'NOT_RECEIVED' && round.missing.length > 0 && round.missing.every(item => item.reason) ? '没拍到' : ROUND_LABEL[round.state]
 const REASON_LABEL: Record<string, string> = { UNREACHABLE: '连不上相机', AUTH_FAILED: '相机密码不对', TIMEOUT: '相机没响应', CARD_FULL: '存储卡满了' }
 const cameraColumns: TableColumn<Camera>[] = [
-  { key: 'slot_no', title: '编号', width: 72, render: camera => `${camera.slot_no}号` },
+  { key: 'slot_no', title: '编号', width: 60, render: camera => `${camera.slot_no}号` },
   { key: 'kind', title: '类型', minWidth: 140, truncate: true, render: camera => [KIND_LABEL[camera.kind], camera.model].filter(Boolean).join(' ') },
-  { key: 'lan_address', title: '地址', width: 150 },
-  { key: 'status', title: '状态', width: 100, render: camera => camera.offline ? <Pill tone="crit">掉线</Pill> : <Pill tone="ok">在用</Pill> },
-  { key: 'last_photo_at', title: '最近照片', width: 140, render: camera => camera.last_photo_at ? minuteText(camera.last_photo_at) : '还没有' },
+  { key: 'lan_address', title: '地址', width: 132 },
+  { key: 'status', title: '状态', width: 88, render: camera => camera.offline ? <Pill tone="crit">掉线</Pill> : <Pill tone="ok">在用</Pill> },
+  { key: 'last_photo_at', title: '最近照片', width: 112, render: camera => camera.last_photo_at ? minuteText(camera.last_photo_at) : '还没有' },
 ]
 
 const missingText = (round: Round) => round.missing.map(item => `${item.camera_no ?? '?'}号相机${item.preset_no == null ? '' : ` 预置位${item.preset_no}`}：${(item.reason && REASON_LABEL[item.reason]) || (round.state === 'WAITING' ? '还没到' : '原因不明')}`)

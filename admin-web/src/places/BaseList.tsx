@@ -57,7 +57,7 @@ export default function BaseList({ client, org, canCreate }: { client: FarmClien
 }
 
 function Rows({ bases }: { bases: Base[] }) {
-  return <ul className="places-rows places-base-list">{bases.map(base => <li key={base.station_id} className="places-row">
+  return <ul className="places-rows">{bases.map(base => <li key={base.station_id} className="places-row">
     <div className="places-row__name">
       <button type="button" onClick={() => openBase(base.station_id)}>{base.name}</button>
       <span>{baseAddress(base)}</span>
