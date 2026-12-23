@@ -26,9 +26,11 @@ it('作业：一行写清做了什么、哪口塘、多少、什么时候；换�
   const before = queries.length
   rerender(<FarmEvents {...props} refresh={1} />)
   await waitFor(() => expect(queries.length).toBeGreaterThan(before)); expect(queries.at(-1)?.get('offset')).toBe('20')
-  fireEvent.change(screen.getByLabelText('状态'), { target: { value: 'PENDING' } })
-  await waitFor(() => expect(queries.at(-1)?.get('review_status')).toBe('PENDING'))
-  expect(queries.at(-1)?.get('effect_status')).toBe('POSTED'); expect(queries.at(-1)?.get('offset')).toBe('0'); expect(queries.at(-1)?.has('state')).toBe(false)
+  const state = screen.getByLabelText('状态')
+  // 撤销了的不在这张列表里，不能给一个筛出来永远是空的选项
+  expect(within(state).getAllByRole('option').map(option => option.textContent)).toEqual(['全部状态', '待复核', '需更正', '复核无误', '已生效'])
+  fireEvent.change(state, { target: { value: 'PENDING' } })
+  await waitFor(() => expect(queries.at(-1)?.get('review_status')).toBe('PENDING')); expect(queries.at(-1)?.get('offset')).toBe('0')
 })
 
 it('差异一打开只看没解决的，能切到全部；领用去向能只看用超了的，并说明有几条不能看', async () => {

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { cx } from './cx'
 import { Segmented } from './Tabs'
 
@@ -30,7 +30,7 @@ export interface PaginationProps {
   sizes?: readonly number[]
   /** 量词：条 / 台 / 张 / 人。 */
   unit?: string
-  /** 正在读取：按钮先不能点。 */
+  /** 正在读取：点了先不动。按钮不禁用，免得键盘焦点掉出去。 */
   busy?: boolean
   className?: string
 }
@@ -52,8 +52,7 @@ export function Pagination({ label, page, pageSize, total, hasMore = false, coun
   const last = total != null ? Math.min(page * pageSize, total) : count != null ? first + count - 1 : undefined
   const range = last == null || last <= first ? String(first) : `${first}–${last}`
   const go = (next: number) => { if (!busy && next !== page && next >= 1 && (pages == null || next <= pages)) onPage(next) }
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
+  const leap = () => {
     const wanted = Number.parseInt(jump, 10)
     setJump('')
     if (pages && Number.isFinite(wanted)) go(Math.min(pages, Math.max(1, wanted)))
@@ -72,20 +71,21 @@ export function Pagination({ label, page, pageSize, total, hasMore = false, coun
       )}
       {turns && (
         <div className="ds-pager__pages">
-          <button type="button" className="ds-pager__step" aria-label="上一页" title="上一页" disabled={busy || page <= 1} onClick={() => go(page - 1)}><Arrow back /></button>
+          <button type="button" className="ds-pager__step" aria-label="上一页" title="上一页" disabled={page <= 1} aria-disabled={busy || undefined} onClick={() => go(page - 1)}><Arrow back /></button>
           {pages != null ? <>
             {pageItems(page, pages).map((item, index) => item === 0
               ? <span key={`gap-${index}`} className="ds-pager__gap" aria-hidden="true">…</span>
-              : <button key={item} type="button" className={cx('ds-pager__num', item === page && 'is-active')} aria-label={`第 ${item} 页`} aria-current={item === page ? 'page' : undefined} disabled={busy && item !== page} onClick={() => go(item)}>{item}</button>)}
+              : <button key={item} type="button" className={cx('ds-pager__num', item === page && 'is-active')} aria-label={`第 ${item} 页`} aria-current={item === page ? 'page' : undefined} aria-disabled={(busy && item !== page) || undefined} onClick={() => go(item)}>{item}</button>)}
             {/* 手机上页码放不下，只写第几页 */}
             <span className="ds-pager__of" aria-hidden="true">{`${page} / ${pages}`}</span>
           </> : <span className="ds-pager__of ds-pager__of--always">{`第 ${page} 页`}</span>}
-          <button type="button" className="ds-pager__step" aria-label="下一页" title="下一页" disabled={busy || (pages != null ? page >= pages : !hasMore)} onClick={() => go(page + 1)}><Arrow /></button>
+          <button type="button" className="ds-pager__step" aria-label="下一页" title="下一页" disabled={pages != null ? page >= pages : !hasMore} aria-disabled={busy || undefined} onClick={() => go(page + 1)}><Arrow /></button>
           {pages != null && pages > 7 && (
-            <form className="ds-pager__jump" onSubmit={submit}>
-              <input className="ds-control ds-num" inputMode="numeric" aria-label={`跳到第几页，共 ${pages} 页`} placeholder="页码" value={jump} onChange={event => setJump(event.target.value.replace(/\D/g, '').slice(0, 7))} />
-              <button type="submit" className="ds-pager__go" disabled={busy || !jump}>跳转</button>
-            </form>
+            // 不用 <form>：列表会放进弹窗的表单里，里面一提交，外面的也跟着提交
+            <div className="ds-pager__jump">
+              <input className="ds-control ds-num" inputMode="numeric" aria-label={`跳到第几页，共 ${pages} 页`} placeholder="页码" value={jump} onChange={event => setJump(event.target.value.replace(/\D/g, '').slice(0, 7))} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); leap() } }} />
+              <button type="button" className="ds-pager__go" disabled={!jump} aria-disabled={busy || undefined} onClick={leap}>跳转</button>
+            </div>
           )}
         </div>
       )}

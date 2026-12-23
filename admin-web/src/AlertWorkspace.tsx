@@ -41,7 +41,7 @@ export function AlertWorkspace({ alerts, stations = [], roles }: { /** 演示数
   const [saved, setSaved] = useState(0)
   const names = new Map(stations.map(station => [station.id ?? station.code, baseLabel(station, stations)]))
   const list = useServerList({
-    id: 'system.alerts', refresh: saved,
+    id: 'system.alerts', refresh: saved, every: 30_000,
     load: async ({ q, filters, limit, offset, signal }) => {
       if (adminApi.mode !== 'api') {
         const found = alerts.filter(a => (!q || a.title.includes(q)) && (!filters.status || a.rawStatus === filters.status) && (!filters.severity || levels[filters.severity] === a.severity))

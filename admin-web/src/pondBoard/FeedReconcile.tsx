@@ -56,15 +56,18 @@ export default function FeedReconcile({ client, org, stationId, onChanged }: Pro
 
   // 这一页一出来就把页上各塘可选的领料批号读好，用户直接选，不用先点开等加载；每口塘只读一次。
   const reading = useRef(new Set<string>())
+  const [missed, setMissed] = useState<Record<string, boolean>>({})
+  const [attempt, setAttempt] = useState(0)
   const units = [...new Set(list.rows.map(feeding => feeding.unit_id))].join('|')
   useEffect(() => {
     for (const unitId of units.split('|').filter(id => id && !reading.current.has(id))) {
       reading.current.add(unitId)
+      setMissed(prev => ({ ...prev, [unitId]: false }))
       pondApi.feedSources(client, org, unitId)
         .then(result => setSources(prev => ({ ...prev, [unitId]: result.items })))
-        .catch(reason => { reading.current.delete(unitId); setError(plainError(reason, '领料记录没有读取成功。')) })
+        .catch(() => { reading.current.delete(unitId); setMissed(prev => ({ ...prev, [unitId]: true })) })
     }
-  }, [units, client, org])
+  }, [units, client, org, records, attempt])
 
   async function reconcile(item: Feeding) {
     const source = sources[item.unit_id]?.find(s => s.source_id === picked[item.record_id])
@@ -112,15 +115,16 @@ export default function FeedReconcile({ client, org, stationId, onChanged }: Pro
                 description={`${recordTime(item.occurred_at)} · ${feedText(item)}`}>
                 <div className="board-reconcile">
                   <Select label="用的是哪批饲料" value={picked[item.record_id] ?? ''} disabled={!options?.length}
-                    placeholder={options ? (options.length ? '请选择' : '这口塘还没有领料记录，请先在仓库登记领料') : '读取中…'}
+                    placeholder={options ? (options.length ? '请选择' : '这口塘还没有领料记录，请先在仓库登记领料') : missed[item.unit_id] ? '领料记录没有读取成功' : '读取中…'}
                     onChange={e => setPicked({ ...picked, [item.record_id]: e.target.value })}
                     options={(options ?? []).map(s => ({
                       value: s.source_id,
                       label: `${[s.brand, s.feed_name].filter(Boolean).join(' ')} · 批号 ${s.lot_number} · ${recordTime(s.occurred_at)} 领 ${Number(s.source_quantity_kg)} 公斤`,
                     }))} />
-                  <Button variant="primary" loading={busy === item.record_id} disabled={!picked[item.record_id]} onClick={() => void reconcile(item)}>
-                    {busy === item.record_id ? '核销中…' : '核销'}
-                  </Button>
+                  {!options && missed[item.unit_id] ? <Button onClick={() => setAttempt(n => n + 1)}>重新读取</Button>
+                    : <Button variant="primary" loading={busy === item.record_id} disabled={!picked[item.record_id]} onClick={() => void reconcile(item)}>
+                      {busy === item.record_id ? '核销中…' : '核销'}
+                    </Button>}
                 </div>
               </Card>
             </li>

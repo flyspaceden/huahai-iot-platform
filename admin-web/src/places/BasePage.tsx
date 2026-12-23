@@ -3,6 +3,7 @@ import { Component, lazy, Suspense, useCallback, useContext, useEffect, useRef, 
 import type { AdminPage } from '../AdminSidebar'
 import type { FarmClient } from '../api/farm'
 import { Button, Drawer, EmptyState, ErrorState, ListFrame, Loading, PageHeader, Pill, useListView } from '../design'
+import { useShowRow } from '../farmUnitList'
 import { readingText } from '../devices/box/Line'
 import { actionLabel, canDo, openAccessCheck, openDevice, openInstall, useDeviceAccess, type DeviceAction } from '../devices/devices.api'
 import { stateTone } from '../devices/stateTone'
@@ -186,7 +187,8 @@ const stateOf = ({ boxes }: Unit) => boxes && (!boxes.length ? 'NONE' : boxes.so
 function Units({ stationId, kinds, units, groupName, row, actions }: { stationId: string; kinds: Kind[]; units: Unit[]; groupName: (unit: Unit) => string | undefined; row: (unit: Unit) => ReactNode; actions: ReactNode }) {
   const both = kinds.length > 1, title = kinds.map(kind => KINDS[kind].title).join('和')
   const texts = (unit: Unit) => [unit.name, unit.code, unit.raising, unit.crop_name, groupName(unit)]
-  const list = useListView(units.filter(unit => unit.status === 'ACTIVE'), {
+  const active = units.filter(unit => unit.status === 'ACTIVE')
+  const list = useListView(active, {
     id: 'bases.units', scope: stationId, natural: both ? '塘在前，按名称' : '按名称',
     text: texts,
     filters: {
@@ -196,12 +198,13 @@ function Units({ stationId, kinds, units, groupName, row, actions }: { stationId
     },
     sorts: { area: { label: '面积', of: areaOf, first: 'desc' } },
   })
-  // 刚建的可能排在后面几页：翻到它那一页
+  // 刚建的可能排在后面几页，也可能被筛选挡住：翻到它那一页
+  const show = useShowRow(list, active, unit => unit.unit_id)
   const known = useRef(new Set(units.map(unit => unit.unit_id)))
   useEffect(() => {
     const added = units.find(unit => !known.current.has(unit.unit_id))
     units.forEach(unit => known.current.add(unit.unit_id))
-    if (added) list.reveal(unit => unit.unit_id === added.unit_id)
+    if (added) show(added.unit_id)
   }, [units]) // eslint-disable-line react-hooks/exhaustive-deps
   // 停用的跟着同一个搜索框和“塘 / 地块”
   const kind = list.filters.find(filter => filter.key === 'kind')?.value

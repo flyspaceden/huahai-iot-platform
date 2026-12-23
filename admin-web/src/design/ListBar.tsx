@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from './Button'
 import { cx } from './cx'
 import { EmptyState, ErrorState, Loading } from './EmptyState'
@@ -8,6 +8,9 @@ import type { ListFilter, ListModel } from './useListView'
 
 /** 列表不超过这么多行、又没在筛选时，一眼就看完，不摆搜索和筛选。 */
 const FEW = 5
+
+/** 列表会放进弹窗的表单里：在搜索框、日期框里按回车不能把那张表单提交掉。 */
+const keepForm = (event: KeyboardEvent) => { if (event.key === 'Enter') event.preventDefault() }
 
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>
 
@@ -42,9 +45,9 @@ function When({ filter, open, setOpen }: { filter: ListFilter; open: boolean; se
     </div>
     {custom && (
       <div className="ds-field ds-listbar__days">
-        <input type="date" className="ds-control" aria-label={`${filter.label}从`} value={from} max={to || undefined} onChange={event => setDay(event.target.value, to)} />
+        <input type="date" className="ds-control" aria-label={`${filter.label}从`} value={from} max={to || undefined} onKeyDown={keepForm} onChange={event => setDay(event.target.value, to)} />
         <span aria-hidden="true">–</span>
-        <input type="date" className="ds-control" aria-label={`${filter.label}到`} value={to} min={from || undefined} onChange={event => setDay(from, event.target.value)} />
+        <input type="date" className="ds-control" aria-label={`${filter.label}到`} value={to} min={from || undefined} onKeyDown={keepForm} onChange={event => setDay(from, event.target.value)} />
       </div>
     )}
   </>
@@ -99,7 +102,7 @@ export function ListBar({ list, label, search, unit = '条', sortable = false, a
         {search && (
           <div className="ds-field ds-listbar__find">
             <Icon d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm5 12 4.5 4.5" />
-            <input type="search" className="ds-control" aria-label={`搜索${label}`} placeholder={search} value={list.query} onChange={event => list.setQuery(event.target.value)} />
+            <input type="search" className="ds-control" aria-label={`搜索${label}`} placeholder={search} value={list.query} onKeyDown={keepForm} onChange={event => list.setQuery(event.target.value)} />
           </div>
         )}
         {list.filters.map(filter => filter.kind === 'time'

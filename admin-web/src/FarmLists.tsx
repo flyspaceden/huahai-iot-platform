@@ -1,7 +1,7 @@
 // 农事功能里会越积越多的列表。作业、单据、照片等由接口一页一页给；目录和余额一次读全，在网页里筛、排、翻。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { farmError, type FarmClient } from './api/farm'
-import { Button, compareValues, ListFrame, Pill, Table, useListView, useServerList, type ListModel, type ListOption, type ServerPage, type ServerQuery, type TableColumn, type Tone } from './design'
+import { Button, compareValues, ListFrame, Pill, Table, useListView, useServerList, type ListModel, type ListOption, type ServerPage, type TableColumn, type Tone } from './design'
 import { farmPage } from './farmList'
 import { materialOptions } from './FarmMaterialSource'
 import { destinationName, Facts, factText, listTime, photoCycleNotice, photoDay, photoZone, plain, str, terms } from './farmDisplay'
@@ -36,22 +36,14 @@ function Section({ title, heading = true, children }: { title: string; heading?:
   return <section className="farm-section" aria-label={title}>{heading && <h2>{title}</h2>}{children}</section>
 }
 
-// 一条记录眼下算什么状态：撤销了就只写撤销，否则看复核到哪一步。筛选用同一套，看到什么就能筛什么。
+// 一条记录眼下算什么状态：撤销了就只写撤销，否则看复核到哪一步。撤销了的不进这几张列表，筛选里也就不列。
 const recordStates: Record<string, [string, Tone]> = { PENDING: ['待复核', 'warn'], NEEDS_CORRECTION: ['需更正', 'crit'], VERIFIED: ['复核无误', 'ok'], EXEMPT: ['已生效', 'ok'], VOIDED: ['已撤销', 'neutral'] }
-const stateFilter = { all: '全部状态', options: Object.entries(recordStates).map(([value, [label]]) => ({ value, label })) }
+const stateFilter = { all: '全部状态', options: Object.entries(recordStates).filter(([value]) => value !== 'VOIDED').map(([value, [label]]) => ({ value, label })) }
 function RecordState({ row }: { row: Row }) {
   const code = row.effect_status === 'VOIDED' ? 'VOIDED' : str(row.review_status) || (row.effect_status === 'POSTED' ? 'EXEMPT' : '')
   if (!code) return <>—</>
   const [label, tone] = Object.hasOwn(recordStates, code) ? recordStates[code] : ['状态待核对', 'neutral' as Tone]
   return <Pill tone={tone}>{label}</Pill>
-}
-/** 界面上的一个“状态”，接口里是生效、复核两个参数。 */
-function recordPage(client: FarmClient, path: string) {
-  const read = farmPage<Row>(client, path)
-  return (query: ServerQuery) => {
-    const { state = '', ...filters } = query.filters
-    return read({ ...query, filters: { ...filters, effect_status: state && (state === 'VOIDED' ? 'VOIDED' : 'POSTED'), review_status: state === 'VOIDED' ? '' : state } })
-  }
 }
 
 /** 接口只会按游标给的目录：读全了再在网页里翻。换公司前的结果不会留下来（换公司时整块重挂）。 */
@@ -95,8 +87,8 @@ const eventColumns = ({ data, names, onOpen }: Pick<ListProps, 'data' | 'names' 
 export function FarmEvents(props: ListProps) {
   const { client, data, names, refresh } = props, company = data.organization.organization_id
   const list = useServerList({
-    id: 'farm.events', scope: company, refresh, message: farmError, load: recordPage(client, client.organizationPath(company, '/production/events')),
-    filters: { event_type: { all: '全部作业', options: choose(eventTypes) }, unit_id: unitFilter(data, names), state: stateFilter, time: anyTime() },
+    id: 'farm.events', scope: company, refresh, message: farmError, load: farmPage<Row>(client, client.organizationPath(company, '/production/events')),
+    filters: { event_type: { all: '全部作业', options: choose(eventTypes) }, unit_id: unitFilter(data, names), review_status: stateFilter, time: anyTime() },
     sorts: { occurred_at: { label: '发生时间', first: 'desc' }, unit_name: { label: unitWord(data) }, event_type: { label: '作业' } }, sort: { key: 'occurred_at', dir: 'desc' },
   })
   return <Section title="逐次作业"><ListFrame list={list} label="作业" search="塘名、备注" empty="还没有作业记录"><Table label="逐次作业" columns={eventColumns(props)} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
@@ -158,10 +150,10 @@ export function InventoryBalances({ client, data, names, refresh, onOpen }: List
 export function InventoryDocuments({ client, data, names, refresh, onOpen }: ListProps) {
   const company = data.organization.organization_id
   const list = useServerList({
-    id: 'farm.documents', scope: company, refresh, message: farmError, load: recordPage(client, client.organizationPath(company, '/inventory/documents')),
+    id: 'farm.documents', scope: company, refresh, message: farmError, load: farmPage<Row>(client, client.organizationPath(company, '/inventory/documents')),
     filters: {
       document_type: { all: '全部单据', options: ['PURCHASE', 'TRANSFER', 'ISSUE', 'RETURN'].map(value => ({ value, label: factText(value, 'document_type', names) })) },
-      warehouse_id: { all: '全部仓库', options: placeOptions(data, data.warehouses, 'warehouse_id', names) }, lot_id: lotFilter(lotNames(data)), state: stateFilter, time: anyTime(),
+      warehouse_id: { all: '全部仓库', options: placeOptions(data, data.warehouses, 'warehouse_id', names) }, lot_id: lotFilter(lotNames(data)), review_status: stateFilter, time: anyTime(),
     },
     sorts: { occurred_at: { label: '发生时间', first: 'desc' }, document_type: { label: '单据' } }, sort: { key: 'occurred_at', dir: 'desc' },
   })

@@ -69,6 +69,8 @@ function AlertListPage({ local }: { local: boolean }) {
   const [denied, setDenied] = useState(false)     // 401/403 后停止自动刷新，换公司或手动刷新再开始
   // 最近一次读成功的那一页：自动刷新没成功时接着显示它，并写明是几点读到的
   const last = useRef<{ about: string; at: string; page: AlertPage } | null>(null)
+  // 换状态、换条件读取时，上面三个数先留着上一次的
+  const held = useRef<{ org: string; counts: AlertCounts } | null>(null)
   // 换状态时带着已选的塘口、类型等条件；换公司不带
   const carried = useRef<{ org: string; filters: Record<string, string> } | null>(null)
   const canRead = permissions.has('iot.alerts.read')
@@ -88,7 +90,8 @@ function AlertListPage({ local }: { local: boolean }) {
         return page
       } catch (reason) {
         if (signal.aborted) throw reason
-        if (isDenied(reason)) setDenied(true)
+        // 没有权限了：旧的预警和计数一条都不留
+        if (isDenied(reason)) { setDenied(true); last.current = held.current = null }
         if (last.current?.about !== about) { setStale(''); throw reason }
         setStale(`自动刷新没有成功（${alertError(reason, '请稍后再试')}），计数和列表是 ${shortTime(last.current.at)} 读到的数据；点“刷新”重新读取。`)
         return last.current.page
@@ -105,8 +108,6 @@ function AlertListPage({ local }: { local: boolean }) {
     natural: ended ? '最近结束的在前' : '严重的在前',
     message: reason => alertError(reason, '预警列表没有读取成功。'),
   })
-  // 换状态、换条件读取时，上面三个数先留着上一次的
-  const held = useRef<{ org: string; counts: AlertCounts } | null>(null)
   if (list.data) held.current = { org, counts: (list.data as AlertPage).counts }
   const counts = held.current?.org === org ? held.current.counts : null
 

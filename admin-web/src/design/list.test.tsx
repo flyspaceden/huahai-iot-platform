@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { ListFrame, Table, timeRange, useListView, useServerList, type ServerQuery, type TableColumn } from './index'
+import { ListFrame, Table, forgetListPlaces, timeRange, useListView, useServerList, type ServerQuery, type TableColumn } from './index'
 
 interface Row { id: string; name: string; base: string; kg: number | null }
 const rows: Row[] = Array.from({ length: 45 }, (_, index) => ({ id: `r${index + 1}`, name: `${index + 1}号塘`, base: index % 3 ? '东区' : '西区', kg: index === 0 ? null : index }))
@@ -70,6 +70,30 @@ describe('网页里分页的列表', () => {
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })
 
+  it('退出登录或换人后，上一个人搜了什么、翻到第几页都不留；还没关掉的列表也不会再写回来', () => {
+    const open = render(<Local />)
+    fireEvent.change(screen.getByLabelText('搜索塘'), { target: { value: '1号塘' } })
+    forgetListPlaces()
+    open.unmount()
+    render(<Local />)
+    expect(screen.getByLabelText('搜索塘')).toHaveValue('')
+  })
+
+  it('列表放在别的表单里：跳转、搜索框里按回车，都不会把外面的表单交出去', () => {
+    const submit = vi.fn(event => event.preventDefault())
+    const many = Array.from({ length: 160 }, (_, index) => ({ ...rows[0], id: `m${index}`, name: `${index + 1}号塘` }))
+    render(<form onSubmit={submit}><Local data={many} scope="form" /></form>)
+    const jump = screen.getByLabelText(/跳到第几页/)
+    fireEvent.change(jump, { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: '跳转' }))
+    expect(names()[0]).toBe('41号塘')
+    fireEvent.change(jump, { target: { value: '5' } })
+    expect(fireEvent.keyDown(jump, { key: 'Enter' })).toBe(false)
+    expect(names()[0]).toBe('81号塘')
+    expect(fireEvent.keyDown(screen.getByLabelText('搜索塘'), { key: 'Enter' })).toBe(false)
+    expect(submit).not.toHaveBeenCalled()
+  })
+
   it('近 7 天从六天前的零点（北京时间）算起，自选日期包含最后一天', () => {
     const now = Date.parse('2026-12-23T01:00:00+08:00')
     expect(new Date(timeRange('7d', now).from!).toISOString()).toBe('2026-12-16T16:00:00.000Z')
@@ -80,8 +104,8 @@ describe('网页里分页的列表', () => {
 
 describe('接口分页的列表', () => {
   const page = (offset: number, total = 45) => ({ items: rows.slice(offset, offset + 20), total })
-  function Remote({ load, cursorOnly }: { load: (query: ServerQuery) => Promise<{ items: Row[]; total?: number; next_cursor?: string | null }>; cursorOnly?: boolean }) {
-    const list = useServerList({ id: 'test.remote', load, cursorOnly, filters: { base: { all: '全部基地', options: [{ value: '东区', label: '东区' }] } }, sorts: { kg: { label: '公斤' } } })
+  function Remote({ load, cursorOnly, every }: { load: (query: ServerQuery) => Promise<{ items: Row[]; total?: number; next_cursor?: string | null }>; cursorOnly?: boolean; every?: number }) {
+    const list = useServerList({ id: 'test.remote', load, cursorOnly, every, filters: { base: { all: '全部基地', options: [{ value: '东区', label: '东区' }] } }, sorts: { kg: { label: '公斤' } } })
     return <ListFrame list={list} label="塘" search="塘名"><Table label="塘列表" columns={columns} rows={list.rows} rowKey="id" list={list} /></ListFrame>
   }
 
@@ -110,6 +134,39 @@ describe('接口分页的列表', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await act(async () => waiting.at(-1)!.done(page(0)))
     expect(names()[0]).toBe('1号塘')
+  })
+
+  it('自动刷新：偶尔没读到不动眼前的内容；没有权限了马上收起来', async () => {
+    vi.useFakeTimers()
+    try {
+      const load = vi.fn(async (_query: ServerQuery) => page(0))
+      render(<Remote load={load} every={1000} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      load.mockRejectedValueOnce(new Error('网络中断'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(names()[0]).toBe('1号塘')
+      load.mockRejectedValueOnce(Object.assign(new Error('没有查看权限'), { status: 403 }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(screen.getByRole('alert')).toHaveTextContent('没有查看权限')
+      expect(screen.queryByText('1号塘')).not.toBeInTheDocument()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('这一页的行都看不到时照样停在这一页；后面几条被处理掉、这一页没了才退回最后一页', async () => {
+    let total = 45, last = [] as Row[]
+    const load = vi.fn(async ({ offset }: ServerQuery) => ({ items: offset === 40 ? last : rows.slice(offset, offset + 20), total }))
+    render(<Remote load={load} />)
+    await waitFor(() => expect(names()[0]).toBe('1号塘'))
+    fireEvent.click(screen.getByRole('button', { name: '第 3 页' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '第 3 页' })).toHaveAttribute('aria-current', 'page'))
+    await waitFor(() => expect(load.mock.calls.at(-1)![0].offset).toBe(40))
+    expect(load.mock.calls.some(([query]) => query.offset === 20)).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '第 2 页' }))
+    await waitFor(() => expect(names()[0]).toBe('21号塘'))
+    total = 38; last = []
+    fireEvent.click(screen.getByRole('button', { name: '第 3 页' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '第 3 页' })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '第 2 页' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('只有游标的接口：往后翻带上一页给的游标，往回翻用走过的', async () => {

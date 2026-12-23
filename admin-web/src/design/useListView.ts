@@ -83,9 +83,12 @@ export interface ListStateOptions {
 const KEEP_MS = 10 * 60_000
 const left = new Map<string, { at: number; state: Remembered }>()
 const sizeKey = (id: string) => `huahai.list.${id}.size`
-/** 只给测试用：忘掉所有列表离开前的位置和每页条数。 */
+let account = 0
+/** 换账号、退出时：上一个人搜过什么、筛过什么，不带给下一个人；还开着的列表随后关掉也不再记。 */
+export function forgetListPlaces() { left.clear(); account++ }
+/** 只给测试用：连每页条数也忘掉。 */
 export function forgetLists() {
-  left.clear()
+  forgetListPlaces()
   try { Object.keys(window.localStorage).filter(key => /^huahai\.list\..+\.size$/.test(key)).forEach(key => window.localStorage.removeItem(key)) } catch { /* 没有本机存储就没有要忘的 */ }
 }
 function storedSize(id: string, sizes: readonly number[], fallback: number) {
@@ -125,7 +128,8 @@ export function useListState({ id, scope = '', sort = null, first, size: wantedS
 
   const latest = useRef({ key, state })
   latest.current = { key, state }
-  useEffect(() => () => { left.set(latest.current.key, { at: Date.now(), state: latest.current.state }) }, [])
+  const born = useRef(account)
+  useEffect(() => () => { if (born.current === account) left.set(latest.current.key, { at: Date.now(), state: latest.current.state }) }, [])
 
   const update = useCallback((change: (state: Remembered) => Partial<Remembered>) => {
     setHeld(now => ({ ...now, state: { ...now.state, ...change(now.state) } }))

@@ -13,6 +13,7 @@ import { uiError } from '../uiError'
 import type { AdminJob, AdminSnapshot } from '../types'
 import { MutationPanel, canRole, sourceSummary } from '../governanceShared'
 import { TimeText } from '../timeText'
+import { auditActions } from './auditActions'
 import './system-pages.css'
 
 export type SystemDetail = { title: string; subtitle: string; facts: Array<[string, string]>; note?: string }
@@ -59,17 +60,6 @@ export function auditActorName(actor: string, users: AdminSnapshot['identityUser
   return isOpaqueIdentifier(actor) ? '未识别账号' : actor || '系统'
 }
 
-/** 常查的操作 → 中文；没列到的照原样显示操作代码。 */
-const auditActions: Record<string, string> = {
-  'auth.login': '密码登录', 'auth.phone.login': '短信登录', 'auth.qr.login': '扫码登录', 'auth.logout': '退出登录', 'auth.session.create': '建立登录会话', 'auth.session.resolve': '核对登录会话', 'auth.session.revoke_others': '退出其他设备', 'auth.session.revoke_all': '退出全部设备', 'auth.password.change': '修改密码', 'auth.password.set': '设置密码', 'auth.mfa.verify': '二次验证', 'auth.mfa.recovery.verify': '用恢复码验证',
-  'iam.role.assign': '授予角色', 'iam.function_permissions.replace': '修改功能权限', 'iam.company_permission_owner.replace': '更换公司最高权限人', 'iam.user.read': '查看账号',
-  'scope.read': '查看范围外资料', 'scope.write': '修改范围外资料', 'request.origin': '来源不符的请求', 'request.csrf': '校验不符的请求', 'request.validation': '填写不合规的请求',
-  'organization.open': '开通公司', 'organization.create': '新建公司', 'organization.update': '修改公司', 'organization.transition': '启用或停用公司', 'station.create': '新建基地', 'station.update': '修改基地', 'station.transition': '启用或停用基地',
-  'gateway.create': '新建网关', 'gateway.update': '修改网关', 'gateway.activate': '激活网关', 'gateway.quarantine': '隔离网关', 'gateway.revoke': '撤销网关', 'sensor.create': '新建传感器', 'sensor.update': '修改传感器', 'sensor.transition': '变更传感器状态', 'sensor.calibrate': '传感器标定',
-  'batch.create': '新建批次', 'batch.update': '修改批次', 'batch.transition': '变更批次状态', 'batch.cancel': '取消批次', 'inspection.create': '新建检测档案', 'inspection.finalize': '检测档案定稿', 'inspection.revise': '修订检测档案', 'inspection.cancel': '取消检测档案',
-  'change_request.review': '审核申请', 'change_request.apply': '应用申请', 'metric.change.create': '申请指标变更', 'metric.change.review': '审核指标变更', 'metric.change.apply': '应用指标变更', 'telemetry.correct.create': '申请遥测更正', 'telemetry.correct.review': '审核遥测更正', 'telemetry.correct.revoke': '撤销遥测更正',
-  'alert.ack': '确认安全事件', 'alert.resolve': '处置安全事件', 'alert.suppress': '抑制安全事件', 'audit.export.create': '导出审计', 'audit.read': '查看审计', 'billing.order.create': '新建收费单', 'billing.order.confirm': '确认收费单',
-}
 const auditResults: Record<string, string> = { SUCCESS: '成功', RECORDED: '已记录', DENIED: '拒绝', FAILED: '失败', CONFLICT: '冲突', RATE_LIMITED: '太频繁', CHALLENGE: '待二次验证' }
 const optionsOf = (names: Record<string, string>) => Object.entries(names).map(([value, label]) => ({ value, label }))
 

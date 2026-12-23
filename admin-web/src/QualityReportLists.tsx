@@ -29,7 +29,7 @@ export function AlertRows({ items, scope, unitWord, instant }: { items: QualityR
 
 /** 对照和检测结果：最常找的是“不符合”和“资料不足”，按结果筛，按项目名搜。 */
 export function OutcomeRows<T>({ id, scope, label, rows, outcomeOf, text, children }: { id: string; scope: string; label: string; rows: readonly T[]; outcomeOf: (row: T) => QualityStandardComparison['outcome']; text: (row: T) => Array<string | null | undefined>; children: (rows: T[]) => ReactNode }) {
-  const outcome: FilterSpec<T> = { all: '全部结果', label: label + '结果', of: outcomeOf, options: ['FAIL', 'INSUFFICIENT', 'PASS'].map(value => ({ value, label: outcomeLabels[value] })) }
+  const outcome: FilterSpec<T> = { all: '全部', label: label + '结果', kind: 'chips', of: outcomeOf, options: ['FAIL', 'INSUFFICIENT', 'PASS'].map(value => ({ value, label: outcomeLabels[value] })) }
   const list = useListView(rows, { id, scope, size: 10, text, filters: { outcome } })
   return <ListFrame list={list} label={label} unit="项" search="检测项目、样品编号">{children(list.rows)}</ListFrame>
 }

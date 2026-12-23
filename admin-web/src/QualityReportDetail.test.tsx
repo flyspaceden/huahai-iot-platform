@@ -220,6 +220,6 @@ it('资料依据和检测结果分页看，按结果能直接筛出不符合的�
   fireEvent.click(within(screen.getByRole('navigation', { name: '资料依据翻页', hidden: true })).getByRole('button', { name: '第 2 页', hidden: true }))
   expect(screen.getByText('依据21').closest('li')).toHaveAttribute('value', '21')
   expect(screen.queryByRole('cell', { name: '项目23', hidden: true })).toBeNull()
-  fireEvent.change(screen.getByLabelText('产品检测结果'), { target: { value: 'FAIL' } })
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: '产品检测结果', hidden: true })).getByRole('radio', { name: '不符合 1', hidden: true }))
   expect(screen.getByRole('cell', { name: '项目23', hidden: true })).toBeInTheDocument(); expect(screen.queryByRole('cell', { name: '项目1', hidden: true })).toBeNull()
 })

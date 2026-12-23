@@ -16,7 +16,7 @@ export { Table, type TableColumn, type TableProps, type TableState } from './Tab
 export { Pagination, PAGE_SIZES, type PaginationProps } from './Pagination'
 export { ListBar, ListFrame, ListPager, type ListBarProps, type ListFrameProps, type ListPagerProps } from './ListBar'
 export {
-  useListView, useListState, compareValues, timeRange, timeValue, chinaDay,
+  useListView, useListState, forgetListPlaces, compareValues, timeRange, timeValue, chinaDay,
   type FilterSpec, type ListFilter, type ListModel, type ListOption, type ListSort, type ListSpec, type ListState, type ListView, type SortDir, type SortSpec, type SortValue,
 } from './useListView'
 export { useServerList, type ServerList, type ServerListSpec, type ServerPage, type ServerQuery } from './useServerList'

@@ -281,6 +281,23 @@ it('记退款 on a partly refunded order: capped at what is left, sends amount, 
     { amount_fen: 50000, reason: '少养了一个月', ends_at: '2026-12-21T00:00:00+08:00' }])
 })
 
+it('记退款：塘很多时在弹窗里跳到第几页，只是翻页，不会把退款交出去', async () => {
+  const { read, write } = serve(), answer = read.getMockImplementation()!
+  const items = Array.from({ length: 80 }, (_, index) => ({ ...PENDING.items[0], object_id: `m${index}`, display_name: `${index + 1} 号塘` }))
+  read.mockImplementation(async path => path === `/billing/tenants/${ORG}` ? { ...TENANTS[0], entitlements: [], orders: [{ ...PARTIAL, items }], grants: [] } : answer(path))
+  await openTab('公司会员')
+  fireEvent.click(within((await screen.findByRole('cell', { name: '示例锦鲤公司' })).closest('tr') as HTMLElement).getByRole('button', { name: '详情' }))
+  const drawer = await screen.findByRole('dialog', { name: /示例锦鲤公司/ })
+  fireEvent.click(await within(drawer).findByRole('button', { name: '记退款AI202611010002' }))
+  const dialog = await screen.findByRole('dialog', { name: /记退款/ })
+  fireEvent.change(within(dialog).getByLabelText(/退款金额/), { target: { value: '100' } })
+  fireEvent.change(within(dialog).getByLabelText(/^原因/), { target: { value: '客户要求' } })
+  fireEvent.change(within(dialog).getByLabelText(/跳到第几页/), { target: { value: '8' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '跳转' }))
+  expect(await within(dialog).findByText('80 号塘')).toBeInTheDocument()
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('面积核定：没核定的在前；草稿翻页、筛选都不丢，能翻回没保存的那一处；换公司先问', async () => {
   const { read } = serve()
   const fallback = read.getMockImplementation()!

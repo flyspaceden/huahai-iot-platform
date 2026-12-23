@@ -55,6 +55,8 @@ export interface ServerList<P extends ServerPage<unknown>> extends ListModel {
 }
 
 const SEARCH_WAIT = 300
+/** 登录失效、没有权限、已经不在了：眼前的内容也不该再留着。 */
+const refused = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && [401, 403, 404].includes(Number(error.status))
 
 export function useServerList<P extends ServerPage<unknown>>(spec: ServerListSpec<P>): ServerList<P> {
   const { filters = {}, sorts = {}, off = false, every, refresh } = spec
@@ -93,14 +95,18 @@ export function useServerList<P extends ServerPage<unknown>>(spec: ServerListSpe
     const stale = () => control.signal.aborted || now.current.about !== ask.about || now.current.page !== ask.page
     ask.spec.load({ q: ask.settled, filters: ask.chosen, sort: ask.sort, limit: ask.size, offset: (ask.page - 1) * ask.size, cursor, signal: control.signal }).then(data => {
       if (stale()) return
+      // 处理掉几条后这一页可能已经不存在：直接去现在的最后一页，中间不闪“没有内容”。
+      // 看总数、不看这一页有没有行：没权限的行只给数目，整页都可能是空的
+      if (data.total != null && ask.page > 1 && (ask.page - 1) * ask.size >= data.total) { setPage(Math.max(1, Math.ceil(data.total / ask.size))); return }
       if (trail.current.about === ask.about) trail.current.after[ask.page] = data.next_cursor ?? undefined
       setTrouble(undefined)
       setLoaded({ place: ask.place, about: ask.about, page: ask.page, data })
-      // 处理掉几条后这一页可能已经空了：退到现在的最后一页
-      if (data.total != null && !data.items.length && ask.page > 1) setPage(Math.max(1, Math.ceil(data.total / ask.size)))
     }, error => {
+      if (stale()) return
+      if (refused(error)) { everything.current = undefined; setLoaded(undefined) }
       // 自动刷新没读到不打扰：眼前的内容还在，下次再试
-      if (!stale() && !quiet) setTrouble({ about: ask.about, page: ask.page, error })
+      else if (quiet) return
+      setTrouble({ about: ask.about, page: ask.page, error })
     }).finally(() => { if (reading.current === control) reading.current = undefined })
   }, [setPage])
 

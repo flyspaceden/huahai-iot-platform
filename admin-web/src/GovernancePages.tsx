@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
 import Identifier from './Identifier'
 import { abbreviateIdentifier, isOpaqueIdentifier } from './identifierText'
 import { adminApi } from './api'
@@ -98,8 +98,6 @@ const ingressStates = [
 /** 接入消息有上百万条：最新的在前，一页一页向后端取，接口只给下一页的游标、不给总数。 */
 export function IngressPage({ messages, onDetail, stationId }: { messages: AdminSnapshot['ingressMessages']; onDetail: (detail: Detail) => void; stationId?: string }) {
   const online = adminApi.mode === 'api'
-  // 访问权变了：眼前的旧消息马上收起来，自动刷新时也一样
-  const [denied, setDenied] = useState('')
   const list = useServerList({
     id: 'ingress', scope: stationId, cursorOnly: true, every: snapshotRefreshMs, off: online && !stationId,
     load: async ({ filters, limit, offset, cursor, signal }) => {
@@ -107,26 +105,18 @@ export function IngressPage({ messages, onDetail, stationId }: { messages: Admin
       const query = new URLSearchParams({ station_id: stationId!, limit: String(limit) })
       if (filters.status) query.set('status', filters.status)
       if (cursor) query.set('cursor', cursor)
-      try {
-        const page = await adminApi.readPage<Record<string, unknown>[]>(`/ingest/messages?${query}`, signal)
-        if (!Array.isArray(page.data) || page.data.some(row => row.station_id !== stationId)) throw new Error('接入消息的基地归属无法确认，请重新读取。')
-        if (!signal.aborted) setDenied('')
-        return { items: page.data.map(mapIngressMessage), next_cursor: page.nextCursor }
-      } catch (reason) {
-        if (!signal.aborted && reason && typeof reason === 'object' && 'status' in reason && [401, 403, 404].includes(Number(reason.status))) setDenied(ingressError(reason))
-        throw reason
-      }
+      const page = await adminApi.readPage<Record<string, unknown>[]>(`/ingest/messages?${query}`, signal)
+      if (!Array.isArray(page.data) || page.data.some(row => row.station_id !== stationId)) throw new Error('接入消息的基地归属无法确认，请重新读取。')
+      return { items: page.data.map(mapIngressMessage), next_cursor: page.nextCursor }
     },
     filters: { status: { all: '全部结果', options: ingressStates } },
     message: ingressError,
   })
-  const shown = denied ? { ...list, failed: denied } : list
-  const rows = denied ? [] : list.rows
   const open = (item: IngressMessage) => onDetail({ title: '接入消息', subtitle: item.id, facts: [['基地', item.stationCode], ['网关', item.gateway], ['接收时间', item.receivedAt], ['结果', item.outcome], ['原因码', item.reasonCode], ['来源', sourceLabel(item.source)]], note: '拒绝记录是安全证据；此页面不提供重新投递或绕过隔离的操作。' })
   return <section className="page-section">
-    <PageHeader title="接入消息与拒绝" description="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" actions={<SourceBadge source={sourceSummary(rows)} />} />
-    {online && !stationId ? <p className="boundary-note">请选择基地</p> : <ListFrame list={shown} label="接入消息" empty="当前范围暂无记录。" end={online && <Button disabled={list.busy || list.state === 'loading'} onClick={list.reload}>刷新消息</Button>}>
-      <Table caption="接入消息与拒绝列表" rows={rows} rowKey="id" list={list} columns={[
+    <PageHeader title="接入消息与拒绝" description="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" actions={<SourceBadge source={sourceSummary(list.rows)} />} />
+    {online && !stationId ? <p className="boundary-note">请选择基地</p> : <ListFrame list={list} label="接入消息" empty="当前范围暂无记录。" end={online && <Button disabled={list.busy || list.state === 'loading'} onClick={list.reload}>刷新消息</Button>}>
+      <Table caption="接入消息与拒绝列表" rows={list.rows} rowKey="id" list={list} columns={[
         { key: 'id', title: '消息', minWidth: 200, render: item => <RowLink id={String(item.id ?? '—')} onClick={() => open(item)}>{abbreviateIdentifier(String(item.id ?? '—'))}</RowLink> },
         { key: 'gateway', title: '网关', minWidth: 140, render: item => isOpaqueIdentifier(item.gateway) ? <Identifier value={item.gateway} label="网关" /> : item.gateway },
         { key: 'receivedAt', title: '接收时间', minWidth: 170, render: item => <TimeText className="gov-time" value={item.receivedAt} /> },

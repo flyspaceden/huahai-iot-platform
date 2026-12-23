@@ -27,11 +27,14 @@ export default function QualityLabUnitPicker({ units, value, readOnly, onChange 
   const shown = list.matched, allShown = shown.length > 0 && shown.every(item => picked.has(item.id))
   const groups = [...new Set(shown.map(item => item.base))].map(base => ({ base, items: shown.filter(item => item.base === base) }))
   const toggleShown = () => { const ids = new Set(shown.map(item => item.id)); onChange(allShown ? value.filter(id => !ids.has(id)) : [...new Set([...value, ...ids])]) }
+  const box = <div className="quality-lab-units__box">{groups.map(group => <div key={group.base} role="group" aria-label={group.base}><p>{group.base}</p><div>{group.items.map(item => <label key={item.id}><input type="checkbox" aria-label={item.full} checked={picked.has(item.id)} onChange={event => onChange(event.target.checked ? [...value, item.id] : value.filter(id => id !== item.id))} />{item.name}</label>)}</div></div>)}</div>
+  // 只看：外层整块停用，搜索和筛选点不了，直接按基地列出来
+  if (readOnly) return <fieldset className="quality-lab-units" aria-label="所属塘口或地块">{box}</fieldset>
   return <fieldset className="quality-lab-units" aria-label="所属塘口或地块">
     <ListFrame list={{ ...list, total: shown.length, hasMore: false, sizes: [Math.max(shown.length, 1)], size: Math.max(shown.length, 1), page: 1 }} label="塘口和地块" unit="个" search="塘名、基地" always={many}
-      end={many && !readOnly ? <><Button size="sm" aria-pressed={onlyPicked} disabled={!value.length} onClick={() => setOnly(!onlyPicked)}>{onlyPicked ? '看全部' : '只看已选'}（{value.length}）</Button><Button size="sm" disabled={!shown.length} onClick={toggleShown}>{allShown ? '取消' : '全选'}{list.active ? '符合条件的' : ''}（{shown.length}）</Button></> : undefined}
+      end={many ? <><Button size="sm" aria-pressed={onlyPicked} disabled={!value.length} onClick={() => setOnly(!onlyPicked)}>{onlyPicked ? '看全部' : '只看已选'}（{value.length}）</Button><Button size="sm" disabled={!shown.length} onClick={toggleShown}>{allShown ? '取消' : '全选'}{list.active ? '符合条件的' : ''}（{shown.length}）</Button></> : undefined}
       empty={<p className="quality-note">当前没有可以选的塘口和地块</p>}>
-      <div className="quality-lab-units__box">{groups.map(group => <div key={group.base} role="group" aria-label={group.base}><p>{group.base}</p><div>{group.items.map(item => <label key={item.id}><input type="checkbox" aria-label={item.full} checked={picked.has(item.id)} onChange={event => onChange(event.target.checked ? [...value, item.id] : value.filter(id => id !== item.id))} />{item.name}</label>)}</div></div>)}</div>
+      {box}
     </ListFrame>
   </fieldset>
 }

@@ -10,7 +10,7 @@ import { confirmLeave, useUnsavedGuard } from '../companySelection'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
 import LevelEditor, { rowsChanged, rowsFrom, rowsToSubmit, validateRows, type LevelRow } from './LevelEditor'
 import {
-  alertError, alertsApi, channelLabels, errorCode, myOaState, oaStateText, recipientOaState, type MyChannels, type Recipient, type SettingsUnit, type TestSendResult, type TestStatus, type UnitAlertSettings,
+  alertError, alertsApi, channelLabels, errorCode, isDenied, myOaState, oaStateText, recipientOaState, type MyChannels, type Recipient, type SettingsUnit, type TestSendResult, type TestStatus, type UnitAlertSettings,
 } from './api'
 import '../board.css'
 import './alerts.css'
@@ -408,7 +408,11 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
         setLoaded({ org, units: sorted })
         setSelected(current => (sorted.some(u => u.unit_id === current) ? current : sorted[0]?.unit_id ?? ''))
       })
-      .catch(reason => { if (alive) setListError(alertError(reason, '塘口和地块列表没有读取成功。')) })
+      .catch(reason => {
+        if (!alive) return
+        if (isDenied(reason)) setLoaded(null) // 没有权限了，旧名单不留
+        setListError(alertError(reason, '塘口和地块列表没有读取成功。'))
+      })
     return () => { alive = false }
   }, [client, org, canRead, refresh])
   const units = loaded && loaded.org === org ? loaded.units : null

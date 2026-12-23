@@ -35,7 +35,7 @@ import { useStationCompany } from './deviceBoard/companyScope'
 import { useAlertBadge } from './alerts/useAlertBadge'
 import { useMemberAuthority } from './peopleBoard/useMemberAuthority'
 import './shell.css'
-import { Button, FormRow, TextField } from './design'
+import { Button, FormRow, TextField, forgetListPlaces } from './design'
 import { sessionCoordinator, sessionTabId } from './api/sessionCoordinator'
 import { HISTORY_FOCUS_EVENT } from './api/readQueue'
 import type { AdminSnapshot, AdminSnapshotOptions, AuthenticatedUser, Station } from './types'
@@ -723,7 +723,7 @@ export default function App() {
   }, [])
   const clearSessionState = useCallback(() => {
     // 顶栏公司名与上一次上下文属于本账号：登出/会话结束时清掉
-    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe()
+    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe(); forgetListPlaces()
     adminApi.clearLocalSession()
     setUser(null)
     setSnapshot(null)
@@ -738,7 +738,7 @@ export default function App() {
   }, [])
   const acceptNewUser = useCallback((next: AuthenticatedUser, preservePath = true) => {
     // 加探头进度只留这个账号自己的（换账号登录时清掉别人的）
-    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe()
+    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe(); forgetListPlaces()
     openAddress(next, preservePath)
     shownPlace.current = currentPlace()
     setSnapshot(null); setLoadError(''); setRefreshError('')

@@ -117,7 +117,8 @@ export default function UsageTab({ companyNames, models, features, onGoModels }:
   })
   // 合计跟着搜索走，但总是筛出的全部，不是眼前一页
   const found = list.active ? new Set(list.matched.map(row => row.key)) : null
-  const totals = summary && usageTotals(found ? { ...summary, rows: summary.rows.filter(row => found.has(usageKey(row, mode))) } : summary)
+  const inside = <T extends Parameters<typeof usageKey>[0]>(rows: T[]) => found ? rows.filter(row => found.has(usageKey(row, mode))) : rows
+  const totals = summary && usageTotals({ ...summary, rows: inside(summary.rows), unreported: inside(summary.unreported) })
   const scopeText = found ? `只算筛出的 ${count(list.matched.length)} / ${count(grouped.length)} 行` : `${summary?.truncated ? '已读到的' : '全部'} ${count(grouped.length)} 行`
   const columns: TableColumn<UsageGroupRow>[] = [
     { key: 'label', title: GROUP_TITLE[mode], minWidth: 180, truncate: true },
