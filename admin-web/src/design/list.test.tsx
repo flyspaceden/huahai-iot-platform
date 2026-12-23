@@ -104,6 +104,24 @@ describe('网页里分页的列表', () => {
     expect(screen.getByLabelText('基地')).toHaveValue('东区')
   })
 
+  it('手机上没选过条数时一页 10 条；下拉多时有“筛选”按钮，写着选了几项', () => {
+    const wide = window.innerWidth
+    window.innerWidth = 390
+    try {
+      function Many() {
+        const list = useListView(rows, { id: 'test.phone', filters: { base: { all: '全部基地', of: row => row.base }, kg: { all: '全部公斤', of: row => String(row.kg ?? '无') }, name: { all: '全部塘', of: row => row.name } } })
+        return <ListFrame list={list} label="塘"><Table label="塘列表" columns={columns} rows={list.rows} rowKey="id" list={list} /></ListFrame>
+      }
+      render(<Many />)
+      expect(names()).toHaveLength(10)
+      const more = screen.getByRole('button', { name: '筛选' })
+      expect(more).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(more)
+      fireEvent.change(screen.getByLabelText('基地'), { target: { value: '西区' } })
+      expect(screen.getByRole('button', { name: /^筛选\s*1$/ })).toHaveAttribute('aria-expanded', 'true')
+    } finally { window.innerWidth = wide }
+  })
+
   it('近 7 天从六天前的零点（北京时间）算起，自选日期包含最后一天', () => {
     const now = Date.parse('2026-12-23T01:00:00+08:00')
     expect(new Date(timeRange('7d', now).from!).toISOString()).toBe('2026-12-16T16:00:00.000Z')

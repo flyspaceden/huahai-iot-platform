@@ -93,11 +93,15 @@ export interface ListBarProps {
 /** 列表上面的一行工具：搜索、筛选、排序，以及“筛出多少 / 一共多少”和清空。 */
 export function ListBar({ list, label, search, unit = '条', sortable = false, always = false, children, end, className }: ListBarProps) {
   const [days, setDays] = useState<Record<string, boolean>>({})
+  // 手机上下拉多于两个时先收着，列表不被挤下去；点“筛选”再展开。宽屏一直摊开，这个按钮只在窄屏出现（见 components.css）
+  const [open, setOpen] = useState(false)
+  const picks = list.filters.filter(filter => filter.kind !== 'chips' && !filter.idle && (filter.kind === 'time' || filter.options.length > 0))
+  const fold = picks.length + Number(sortable && list.sorts.length > 0) > 2, on = picks.filter(filter => filter.value !== '').length
   const quiet = !always && !list.active && !Object.values(days).some(Boolean) && list.all != null && list.all <= FEW
   if (quiet && !end) return null
   const clear = () => { setDays({}); list.clear() }
   return (
-    <div className={cx('ds-listbar', className)} role="group" aria-label={`${label}筛选`}>
+    <div className={cx('ds-listbar', fold && 'ds-listbar--fold', open && 'is-open', className)} role="group" aria-label={`${label}筛选`}>
       {!quiet && <>
         {search && (
           <div className="ds-field ds-listbar__find">
@@ -105,6 +109,7 @@ export function ListBar({ list, label, search, unit = '条', sortable = false, a
             <input type="search" className="ds-control" aria-label={`搜索${label}`} placeholder={search} value={list.query} onKeyDown={keepForm} onChange={event => list.setQuery(event.target.value)} />
           </div>
         )}
+        {fold && <button type="button" className={cx('ds-listbar__more', on > 0 && 'is-on')} aria-expanded={open} onClick={() => setOpen(!open)}><Icon d="M4 7h16M7 12h10M10 17h4" />筛选{on > 0 && <b>{on}</b>}</button>}
         {list.filters.map(filter => filter.idle ? null : filter.kind === 'time'
           ? <When key={filter.key} filter={filter} open={Boolean(days[filter.key])} setOpen={open => setDays(now => ({ ...now, [filter.key]: open }))} />
           : filter.kind === 'chips'

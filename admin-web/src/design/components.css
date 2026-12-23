@@ -1079,6 +1079,11 @@ button.ds-switch {
   padding-left: var(--sp-32);
 }
 
+/* 只在窄屏出现，见文件末尾 */
+button.ds-listbar__more {
+  display: none;
+}
+
 .ds-listbar__pick {
   flex: 0 1 auto;
   max-width: 220px;
@@ -1436,6 +1441,14 @@ button.ds-pager__step:disabled {
 .ds-pager--narrow .ds-pager__of {
   display: inline;
   padding: 0;
+}
+
+/* 普通宽度的抽屉、弹窗里也只写第几页，翻页条不折成两行 */
+:is(.ds-drawer:not(.ds-drawer--lg), .ds-dialog:not(.ds-dialog--lg)) :is(button.ds-pager__num, .ds-pager__gap, .ds-pager__jump) {
+  display: none;
+}
+:is(.ds-drawer:not(.ds-drawer--lg), .ds-dialog:not(.ds-dialog--lg)) .ds-pager__of {
+  display: inline;
 }
 
 .ds-pager__jump {
@@ -1813,6 +1826,48 @@ button.ds-pager__go:disabled {
   .ds-listbar__sum {
     flex: 1 1 auto;
     justify-content: space-between;
+  }
+
+  /* 下拉多的工具条收成“搜索 + 筛选”一行，点开才铺出来 */
+  .ds-listbar--fold > .ds-listbar__find {
+    flex: 1 1 0;
+  }
+
+  .ds-listbar--fold:not(.is-open) > :is(.ds-listbar__pick, .ds-listbar__days, .ds-listbar__order) {
+    display: none;
+  }
+
+  button.ds-listbar__more {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--sp-4);
+    height: var(--control-md);
+    min-height: var(--control-md);
+    margin: 0;
+    padding: 0 var(--sp-12);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-6);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: var(--fs-14);
+    cursor: pointer;
+  }
+
+  button.ds-listbar__more:is(.is-on, [aria-expanded='true']) {
+    border-color: var(--accent);
+    background: var(--accent-weak);
+    color: var(--accent-strong);
+  }
+
+  .ds-listbar__more svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
   }
 
   .ds-pager {

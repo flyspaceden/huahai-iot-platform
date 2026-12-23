@@ -96,7 +96,8 @@ export function forgetLists() {
 function storedSize(id: string, sizes: readonly number[], fallback: number) {
   try {
     const value = Number(window.localStorage.getItem(sizeKey(id)))
-    return sizes.includes(value) ? value : fallback
+    // 手机上一行变成一张卡片，没选过条数时一页只给 10 条
+    return sizes.includes(value) ? value : window.innerWidth <= 640 && sizes.includes(10) ? Math.min(10, fallback) : fallback
   } catch { return fallback }
 }
 
