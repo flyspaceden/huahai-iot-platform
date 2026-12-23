@@ -497,11 +497,24 @@ it('把过期的授权改回有效：说明换到了哪一边', async () => {
 })
 
 it('按塘看：同一个基地跨页时标题照样在', () => {
-  const units = Array.from({ length: 25 }, (_, i) => ({ unit_id: `u${i}`, name: `${i + 1} 号塘`, unit_type: 'POND', active: ['PROFILE'], pending: [], valid_until: '2027-11-16' }))
+  const units = Array.from({ length: 25 }, (_, i) => ({ unit_id: `u${i}`, name: `${i + 1} 号塘`, unit_type: 'POND', active: ['PROFILE'], pending: [], valid_until: '2027-11-16' })).reverse()
   render(<GrantMatrix catalog={BUILTIN_CATALOG} groups={[{ organization: { id: 'o1', name: '华海公司' }, station: { station_id: 's1', name: '示例基地' }, units }]} />)
   fireEvent.click(screen.getByRole('button', { name: '第 2 页' }))
-  expect(screen.getAllByRole('rowheader', { name: /号塘/ })).toHaveLength(5)
+  expect(screen.getAllByRole('rowheader', { name: /号塘/ }).map(cell => cell.textContent!.split(' ')[0])).toEqual(['21', '22', '23', '24', '25'])
   expect(screen.getByText('华海公司 › 示例基地')).toBeVisible()
+})
+
+it('授权的塘多时先写每个基地几个，点开看塘名，按数字大小排', async () => {
+  const units = [11, 2, 1, ...Array.from({ length: 11 }, (_, i) => i + 20)].map(n => ({ unit_id: `u${n}`, name: `${n}号塘`, unit_type: 'POND' as const, station_id: 's1', station_name: '示例基地' }))
+  serve([{ ...grant, scope: { mode: 'UNITS', stations: [], units } }])
+  render(<InsurersPage />)
+  const card = within(await screen.findByRole('article', { name: /华海公司/ }))
+  expect(card.getByText('示例基地 14 个')).toBeVisible()
+  expect(card.queryByText(/2号塘/)).toBeNull()
+  fireEvent.click(card.getByRole('button', { name: '看塘名' }))
+  expect(card.getByText(/^1号塘、2号塘、11号塘、20号塘/)).toBeVisible()
+  fireEvent.click(card.getByRole('button', { name: '收起' }))
+  expect(card.queryByText(/2号塘/)).toBeNull()
 })
 
 it('AI 分析报告：每个基地先露最近 3 期，能展开、能只看失败的', async () => {

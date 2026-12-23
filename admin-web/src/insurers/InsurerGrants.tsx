@@ -5,13 +5,26 @@ import GrantDrawer from './GrantDrawer'
 import GrantMatrix from './GrantMatrix'
 import InsuredPeriodDialog from './InsuredPeriodDialog'
 import { insurerErrorText, insurerErrorUncertain, insurersApi, newKey, type AiReportGrant, type Catalog, type Grant, type Insurer, type MatrixGroup } from './insurers.api'
-import { NO_DOCUMENTS_TEXT, addOneYear, createCommandKeys, grantBody, grantStateLabel, insuredText, presetLabel, scopeText } from './model'
+import { NO_DOCUMENTS_TEXT, addOneYear, createCommandKeys, grantBody, grantStateLabel, insuredText, presetLabel, scopeGroups, scopeText } from './model'
 
 type View = 'list' | 'matrix'
 type Life = 'live' | 'past'
 /** 生效、未开始的还有效；到期、已收回的收在另一边。 */
 const lifeOf = (grant: Grant): Life => (grant.state === 'ACTIVE' || grant.state === 'PENDING' ? 'live' : 'past')
 const grantText = (grant: Grant) => [grant.organization.name, scopeText(grant), grant.note]
+
+/** 授权范围：塘多时先写每个基地几个，点开才看塘名。 */
+function GrantScope({ grant }: { grant: Grant }) {
+  const [open, setOpen] = useState(false)
+  if (grant.scope.units.length <= MANY) return <p className="ins-grant__line">{scopeText(grant)}</p>
+  const groups = scopeGroups(grant.scope.units)
+  return (
+    <div className="ins-grant__scope">
+      <p>{groups.map(group => `${group.name} ${group.units.length} 个`).join('、')}<Button size="sm" variant="text" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '看塘名'}</Button></p>
+      {open && <ul>{groups.map(group => <li key={group.id}><strong>{group.name}</strong>{group.units.join('、')}</li>)}</ul>}
+    </div>
+  )
+}
 
 /** 授权标签：按授权看（卡片，修改 / 延期一年 / 收回）与按塘看（矩阵）。 */
 export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer: Insurer; catalog: Catalog; onChanged?: () => void }) {
@@ -111,12 +124,12 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
       empty={<EmptyState title="还没有授权。" description="点“新建授权”开始。" />}>
     <div className="ins-grants">
       {list.rows.map(grant => {
-        const state = grantStateLabel(grant), scope = scopeText(grant), confirming = confirm === grant.grant_id
+        const state = grantStateLabel(grant), confirming = confirm === grant.grant_id
         return (
-          <article key={grant.grant_id} className={cx('ins-grant', grant.state !== 'ACTIVE' && 'is-off')} aria-label={`${grant.organization.name} · ${scope}`}>
+          <article key={grant.grant_id} className={cx('ins-grant', grant.state !== 'ACTIVE' && 'is-off')} aria-label={`${grant.organization.name} · ${scopeText(grant)}`}>
             <div className="ins-grant__main">
               <h3 className="ins-grant__title"><span>{grant.organization.name}</span><Pill tone={state.tone}>{state.text}</Pill></h3>
-              <p className="ins-grant__line ins-grant__scope" tabIndex={grant.scope.units.length > MANY ? 0 : undefined}>{scope}</p>
+              <GrantScope grant={grant} />
               <p className="ins-grant__line">{presetLabel(grant.categories, catalog)}</p>
               <div className="ins-grant__cats">
                 {catalog.categories.filter(item => grant.categories.includes(item.code)).map(item => <span key={item.code} className="ins-chip ins-chip--accent">{item.label}</span>)}

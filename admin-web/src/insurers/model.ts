@@ -1,5 +1,5 @@
 // 保险公司页面的纯展示函数：权限包说明、范围文字、授权状态、一句话总结、默认有效期。
-import type { Tone } from '../design'
+import { compareValues, type Tone } from '../design'
 import type { AiReport, AiReportGrant, Catalog, Grant, GrantBody, GrantOptions } from './insurers.api'
 
 const labelOf = (catalog: Catalog, code: string) => catalog.categories.find(item => item.code === code)?.label ?? code
@@ -21,13 +21,21 @@ export function presetLabel(categories: readonly string[], catalog: Catalog): st
 /** 范围文字：整个基地写“示例基地（整个基地）”，用顿号连接；指定的塘按基地分组“示例基地：3 号塘、4 号塘”，基地之间用分号。 */
 export function scopeText(grant: Pick<Grant, 'scope'>): string {
   if (grant.scope.mode === 'STATIONS') return grant.scope.stations.map(station => `${station.name}（整个基地）`).join('、')
+  return scopeGroups(grant.scope.units).map(group => `${group.name}：${group.units.join('、')}`).join('；')
+}
+
+/** 名字里的数字按大小排：2号塘在 10号塘前面。 */
+export const byName = <T extends { name: string }>(units: readonly T[]): T[] => [...units].sort((a, b) => compareValues(a.name, b.name, 'asc'))
+
+/** 指定的塘按基地分组。 */
+export function scopeGroups(units: Grant['scope']['units']): Array<{ id: string; name: string; units: string[] }> {
   const groups: Array<{ id: string; name: string; units: string[] }> = []
-  for (const unit of grant.scope.units) {
+  for (const unit of byName(units)) {
     const group = groups.find(item => item.id === unit.station_id)
     if (group) group.units.push(unit.name)
     else groups.push({ id: unit.station_id, name: unit.station_name, units: [unit.name] })
   }
-  return groups.map(group => `${group.name}：${group.units.join('、')}`).join('；')
+  return groups.sort((a, b) => compareValues(a.name, b.name, 'asc'))
 }
 
 /** 剩余天数的颜色：最后 30 天（含）警示，其余正常。授权卡片和保险公司列表卡片共用。 */

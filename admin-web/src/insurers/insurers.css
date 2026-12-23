@@ -81,8 +81,11 @@
 .ins-grant__main { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 .ins-grant__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); }
 .ins-grant__line { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
-/* 几百口塘的授权：范围在这几行里滚动，卡片不跟着变长 */
-.ins-grant__scope { max-height: 6em; overflow-y: auto; }
+/* 几百口塘的授权：先写每个基地几个，点开看塘名时在这个框里滚动 */
+.ins-grant__scope { color: var(--muted); overflow-wrap: anywhere; }
+.ins-grant__scope p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-4); margin: 0; }
+.ins-grant__scope ul { max-height: 240px; overflow-y: auto; display: grid; gap: var(--sp-8); margin: var(--sp-4) 0; padding: var(--sp-12); border-radius: var(--r-10); background: var(--surface-sunken); list-style: none; }
+.ins-grant__scope strong { display: block; color: var(--ink); font-weight: var(--fw-semibold); }
 .ins-grant__cats { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
 .ins-grant__acts { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: var(--sp-8); max-width: 320px; }
 .ins-chip {

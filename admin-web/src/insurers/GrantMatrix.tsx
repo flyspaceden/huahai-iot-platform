@@ -1,10 +1,10 @@
 import { EmptyState, ListFrame, useListView } from '../design'
 import type { Catalog, MatrixGroup } from './insurers.api'
-import { unitTypeLabel } from './model'
+import { byName, unitTypeLabel } from './model'
 
 /** 按塘看：行按“公司 › 基地”分组，列是九类；实心点 = 现在能看，空心圈 = 授权还没到开始日期。表格在自己的框里横向滚动。 */
 export default function GrantMatrix({ groups, catalog, scope }: { groups: MatrixGroup[]; catalog: Catalog; /** 哪家保险公司。 */ scope?: string }) {
-  const rows = groups.flatMap(group => group.units.map(unit => ({ group, unit })))
+  const rows = groups.flatMap(group => byName(group.units).map(unit => ({ group, unit })))
   const companies = new Map(groups.map(group => [group.organization.id, group.organization.name]))
   const list = useListView(rows, {
     id: 'insurers.matrix', scope, text: ({ group, unit }) => [unit.name, group.organization.name, group.station.name],

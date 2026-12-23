@@ -24,6 +24,7 @@
 //   POST  /insurers/{insurer_id}/ai-reports/{report_id}/regenerate 重新生成 {}
 //   PUT   /insurers/{insurer_id}/camera-access                     摄像头照片总开关 {enabled, expected_version, reason}（迁移 148）
 import { adminApi } from '../api'
+import { byName } from './model'
 
 export type CategoryCode = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'PHOTOS' | 'CAMERA' | 'DOCUMENTS' | 'WEATHER'
 export type ScopeMode = 'STATIONS' | 'UNITS'
@@ -630,7 +631,7 @@ export const insurersApi = {
   async grantOptions(organizationId: string): Promise<GrantOptions> {
     const data = await current().read<GrantOptions>(`/insurers/grant-options?organization_id=${seg(organizationId)}`)
     if (!data || !Array.isArray(data.stations)) throw new Error('INSURER_RESPONSE_INVALID')
-    return data
+    return { ...data, stations: byName(data.stations).map(station => ({ ...station, units: byName(station.units) })) }
   },
   /** 可授权的养殖公司：现有 GET /organizations 里水产养殖、在用的。 */
   async grantableCompanies(): Promise<GrantableCompany[]> {
