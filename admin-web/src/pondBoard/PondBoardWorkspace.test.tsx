@@ -178,3 +178,39 @@ it('塘卡片 20 张一页，能只看有待办的；塘详情的记录按页读
   await waitFor(() => expect(paths.at(-1)).toBe('/organizations/o/pond-board/units/u3?limit=10&offset=0&todo=reconcile'))
   expect(paths.filter(path => path.endsWith('/pond-board/units/u3'))).toHaveLength(1)
 })
+
+it('种植地块：不写“空塘”、没有放苗，预警照常显示；空塘筛选里没有它', async () => {
+  const unit = (unit_id: string, name: string, more: object = {}) => ({ unit_id, station_id: 's1', group_id: null, name, code: null, unit_type: 'POND', responsible: false,
+    status: 'EMPTY', cycle: null, today: { date: '2026-12-24', feed_kg: null, mortality_count: null, record_count: 0 }, ...more })
+  const stocked = { status: 'STOCKED', cycle: { cycle_id: 'c1', species: '草鱼', opened_at: '2026-12-01T00:00:00Z', days: 24, opening_balance: false, fish_per_jin: null, conflict: false, stock: { count: '10', weight_kg: null, basis: 'EXACT' }, unreconciled_feeds: 0 } }
+  const items = [unit('p1', '1号塘'), unit('f1', '龙眼1号', { unit_type: 'FIELD' }), unit('p2', '2号塘', stocked),
+    ...Array.from({ length: 10 }, (_, i) => unit(`e${i}`, `${i + 11}号塘`))]  // 行数少时筛选条自己收起
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+    if (path.endsWith('/bootstrap')) return { member: { permissions: ['production.stock', 'iot.alerts.read'] }, units: [], stations: [], species: [], feed_products: [] }
+    if (path.includes('/pond-board/units/')) return path.includes('offset=')
+      ? { items: [], total: 0, has_more: false, next_cursor: null }
+      : { ...items.find(item => path.includes(item.unit_id)), totals: null, timeline: [] }
+    if (path.includes('/alerts')) return { items: path.includes('status=active') ? [{ alert_id: 'a1', unit_id: 'f1', severity: 'CRITICAL' }] : [], next_cursor: null }
+    return { date: '2026-12-24', items }
+  })
+  render(<PondBoardWorkspace />)
+  const card = (await screen.findByRole('button', { name: '查看龙眼1号详情' })).closest('li')!
+  expect(await within(card).findByText('1 条预警')).toBeInTheDocument()
+  expect(within(card).getByText('种植地块')).toBeInTheDocument()
+  expect(within(card).queryByText(/空塘/)).toBeNull()
+  expect(within(card).queryByRole('button', { name: '放苗' })).toBeNull()
+  expect(within(screen.getByRole('button', { name: '查看1号塘详情' }).closest('li')!).getByRole('button', { name: '放苗' })).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: '查看龙眼1号详情' }))
+  const drawer = await screen.findByRole('dialog')
+  expect(await within(drawer).findByText('种植地块')).toBeInTheDocument()
+  expect(within(drawer).queryByText('这口塘现在是空的')).toBeNull()
+  fireEvent.click(within(drawer).getByRole('button', { name: /关闭/ }))
+
+  fireEvent.click(screen.getByRole('radio', { name: /^空塘/ }))
+  expect(screen.queryByRole('button', { name: '查看龙眼1号详情' })).toBeNull()
+  expect(screen.getByRole('button', { name: '查看1号塘详情' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('radio', { name: /^地块/ }))
+  expect(screen.getAllByRole('button', { name: /^查看/ })).toHaveLength(1)
+})

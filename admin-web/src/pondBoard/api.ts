@@ -8,6 +8,8 @@ export interface PondCycle {
 }
 export interface PondCard {
   unit_id: string; station_id: string; group_id: string | null; name: string; code: string | null
+  /** 'FIELD' 是种植地块，不放苗、没有“空塘”一说。 */
+  unit_type?: string
   responsible: boolean; status: 'STOCKED' | 'EMPTY'; cycle: PondCycle | null
   today: { date: string; feed_kg: string | null; mortality_count: string | null; record_count: number }
 }
