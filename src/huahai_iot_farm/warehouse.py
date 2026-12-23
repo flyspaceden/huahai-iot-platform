@@ -537,14 +537,36 @@ def summaries(tx, *, unit_id=None, group_id=None, lot_id=None, date_from=None, d
     )
     current = """JOIN farm.business_records cb ON cb.current_revision_id=x.revision_id
         JOIN farm.record_revisions cr ON cr.revision_id=x.revision_id AND cr.operation<>'VOID'"""
+    # 牵涉的塘和组（同 summary 的 unit_ids 和 source_versions）有一个看不到，剩多少就留空：
+    # 这一条不给看，也不能靠“还有剩的 / 用超了的”筛和排试出来
+    parts = f"""parts AS (
+        SELECT x.source_issue_line_id AS line_id,x.source_binding_revision_id AS source_id,x.to_unit_id AS unit_id
+          FROM farm.material_allocations x {current} WHERE x.organization_id=%s
+        UNION SELECT x.issue_line_id,x.source_binding_revision_id,c.unit_id FROM farm.material_uses x {current}
+          JOIN farm.production_events e ON e.revision_id=x.revision_id
+          JOIN farm.unit_cycles c ON c.cycle_id=e.primary_cycle_id WHERE x.organization_id=%s
+        UNION SELECT x.return_issue_line_id,x.return_issue_revision_id,a.to_unit_id
+          FROM farm.inventory_line_versions x {current} LEFT JOIN farm.material_allocations a
+            ON a.allocation_id=x.return_allocation_id AND a.revision_id=x.return_allocation_revision_id
+          WHERE x.organization_id=%s AND x.return_issue_line_id IS NOT NULL),
+      hidden AS (
+        SELECT p.line_id FROM parts p JOIN farm.production_units u USING(unit_id) WHERE NOT coalesce(({us}),false)
+        UNION SELECT p.line_id FROM parts p
+          JOIN farm.inventory_line_versions v ON v.line_id=p.line_id AND v.revision_id=p.source_id
+          LEFT JOIN farm.production_units u ON u.unit_id=v.recipient_unit_id
+          LEFT JOIN farm.management_groups g ON g.group_id=v.recipient_group_id
+          WHERE (u.unit_id IS NOT NULL AND NOT coalesce(({us}),false))
+             OR (g.group_id IS NOT NULL AND NOT coalesce(({gs}),false)))"""
     rows = tx.listing(
-        f"""SELECT q.* FROM (SELECT l.line_id,l.lot_id,l.recipient_unit_id,l.recipient_group_id,r.occurred_at,
+        f"""WITH {parts}
+        SELECT q.* FROM (SELECT l.line_id,l.lot_id,l.recipient_unit_id,l.recipient_group_id,r.occurred_at,
             CASE WHEN r.operation='VOID' THEN 0 ELSE l.quantity_kg END AS issued_kg,
-            CASE WHEN r.operation='VOID' THEN 0 ELSE l.quantity_kg END
+            CASE WHEN l.line_id IN (SELECT line_id FROM hidden) THEN NULL ELSE
+              CASE WHEN r.operation='VOID' THEN 0 ELSE l.quantity_kg END
               -coalesce((SELECT sum(x.quantity_kg) FROM farm.material_uses x {current}
                 WHERE x.organization_id=l.organization_id AND x.issue_line_id=l.line_id),0)
               -coalesce((SELECT sum(x.quantity_kg) FROM farm.inventory_line_versions x {current}
-                WHERE x.organization_id=l.organization_id AND x.return_issue_line_id=l.line_id),0) AS unused_kg
+                WHERE x.organization_id=l.organization_id AND x.return_issue_line_id=l.line_id),0) END AS unused_kg
             FROM farm.inventory_line_versions l JOIN farm.inventory_documents d USING(revision_id)
             JOIN farm.business_records b ON b.current_revision_id=d.revision_id
             JOIN farm.record_revisions r ON r.revision_id=d.revision_id
@@ -553,7 +575,7 @@ def summaries(tx, *, unit_id=None, group_id=None, lot_id=None, date_from=None, d
             WHERE l.organization_id=%s AND d.document_type='ISSUE'
             AND ((g.group_id IS NOT NULL AND ({gs})) OR (u.unit_id IS NOT NULL AND ({us})))) q
         WHERE TRUE{extra} ORDER BY q.occurred_at DESC""",
-        (tx.org, *gp, *up, *chosen), id_key="line_id", default="-occurred_at",
+        (tx.org, tx.org, tx.org, *up, *up, *gp, tx.org, *gp, *up, *chosen), id_key="line_id", default="-occurred_at",
         sorts={"occurred_at": "occurred_at", "unused_kg": "unused_kg", "issued_kg": "issued_kg"},
     )
     found, withheld = [], 0

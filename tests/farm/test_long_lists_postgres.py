@@ -1,8 +1,11 @@
 """长列表按页码取（请求带 offset）：总数、筛选、排序、翻页不重不漏；看不到的塘不计数、不给内容；旧读法不变。"""
 
+import io
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
+from PIL import Image
 from test_alert_cases_postgres import make_alert
 from test_farm_postgres import (  # noqa: F401
     ORG_PATH,
@@ -15,6 +18,7 @@ from test_farm_postgres import (  # noqa: F401
     scoped_client,
     stock,
     unit,
+    upload,
 )
 
 from huahai_iot_farm.koi_board import _natural_key
@@ -120,6 +124,58 @@ def test_feed_destinations_filter_by_what_is_left(clients):
                 "return_issue_revision_id": document["revision_id"]}]))
     assert destinations(unused="yes")["total"] == 0
     assert destinations()["items"][0]["unused_kg"] == "0.000"
+
+
+def test_partly_hidden_destination_is_not_revealed_by_filters(database, tmp_path, clients):
+    """领给隔壁塘、用过再改到我的塘：去向说不全，只报有一条看不全，不能靠“还有剩的”筛出来。"""
+    farmer = clients["farmer"]
+    mine, other = (stock(clients)[0] for _ in range(2))
+    my_pond, other_pond = unit_of(clients, mine), unit_of(clients, other)
+    lot, document = issue(clients, recipient_unit_id=other_pond)
+    event(clients, "FEED", other["cycle_id"], feeds=[{
+        "issue_line_id": document["line_ids"][0], "source_binding_revision_id": document["revision_id"],
+        "lot_id": lot, "quantity_kg": "20"}])
+    payload = read(farmer, f"/records/{document['record_id']}")["payload"]
+    payload["lines"][0]["recipient_unit_id"] = my_pond
+    post(farmer, f"/records/{document['record_id']}/corrections", command(
+        expected_version=1, reason="领错塘", inventory={**payload, "client_command_id": str(uuid4())}), 200)
+    member, _ = scoped_client(database, tmp_path, my_pond)
+
+    def counts(client, **asked):
+        found = read(client, "/material-destination-summary", offset=0, lot_id=lot, **asked)
+        return found["total"], found["withheld"], len(found["items"])
+
+    assert [counts(member, **asked) for asked in ({}, {"unused": "yes"}, {"unused": "over"})] == [
+        (1, 1, 0), (0, 0, 0), (0, 0, 0)]
+    assert counts(farmer, unused="yes") == (1, 0, 1)
+
+
+def test_review_queue_knows_the_pond_of_every_record(clients):
+    """领料、分料、照片也写着是哪口塘，按塘筛、按塘名搜都找得到；撤销的按撤销前的塘算。"""
+    farmer, reviewer = clients["farmer"], clients["reviewer"]
+    stocked, _ = stock(clients)
+    pond = unit_of(clients, stocked)
+    _, document = issue(clients)
+    post(farmer, "/material-allocations", command(
+        issue_line_id=document["line_ids"][0], source_binding_revision_id=document["revision_id"],
+        occurred_at=datetime.now(UTC).isoformat(), allocations=[{"unit_id": pond, "quantity_kg": "60"}]))
+    issue(clients, recipient_unit_id=pond)
+    image = io.BytesIO()
+    Image.new("RGB", (10, 10), "teal").save(image, format="PNG")
+    photo = post(farmer, "/photos", command(
+        asset_id=upload(farmer, image.getvalue()), capture_kind="CAMERA", unit_id=pond))["photo_id"]
+    post(farmer, f"/photos/{photo}/corrections", command(expected_version=1, reason="补充说明", note="新版"), 200)
+    dead = event(clients, "MORTALITY", stocked["cycle_id"], DAY + "T10:00:00+08:00", count="1")
+    post(farmer, f"/records/{dead['record_id']}/voids", command(expected_version=1, reason="填错了"), 200)
+
+    def queue(**params):
+        return read(reviewer, "/review-queue", offset=0, limit=50, **params)
+
+    rows = queue(unit_id=pond)["items"]
+    kinds = {row["record_kind"]: row["effect_status"] for row in rows}
+    assert {"ISSUE", "ALLOCATION", "PHOTO", "MORTALITY"} <= set(kinds) and kinds["MORTALITY"] == "VOIDED"
+    [name] = {row["unit_name"] for row in rows}
+    assert name and {row["record_id"] for row in rows} <= {row["record_id"] for row in queue(q=name)["items"]}
 
 
 def test_alerts_sort_and_dates(clients):

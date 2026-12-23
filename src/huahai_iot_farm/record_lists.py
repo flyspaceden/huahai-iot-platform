@@ -9,6 +9,18 @@ REVIEW_STATUS = (
     " ORDER BY v.reviewed_at DESC LIMIT 1),"
     "CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END)"
 )
+# 一条记录牵涉哪些塘：作业的塘、领料和分料给的塘、照片现在归的塘。撤销的记录按撤销前那一版算
+_FACTS = (
+    "(CASE r.operation WHEN 'VOID' THEN (SELECT o.revision_id FROM farm.record_revisions o"
+    " WHERE o.record_id=r.record_id AND o.operation<>'VOID' ORDER BY o.revision_no DESC LIMIT 1) ELSE r.revision_id END)"
+)
+RECORD_UNITS = (
+    f"(SELECT pl.unit_id FROM farm.production_record_locations pl WHERE pl.revision_id={_FACTS}"
+    f" UNION SELECT il.recipient_unit_id FROM farm.inventory_line_versions il WHERE il.revision_id={_FACTS}"
+    f" UNION SELECT ma.to_unit_id FROM farm.material_allocations ma WHERE ma.revision_id={_FACTS}"
+    " UNION SELECT pa.unit_id FROM farm.photo_records pr JOIN farm.photo_assignment_revisions pa"
+    " ON pa.assignment_id=pr.current_assignment_id WHERE pr.record_id=r.record_id)"
+)
 # 时间列按北京时间算是哪一天
 LOCAL_DAY = "({} AT TIME ZONE 'Asia/Shanghai')::date"
 
@@ -56,12 +68,12 @@ def amounts(tx, rows):
 
 
 def places(tx, rows):
-    """待复核：是哪口塘、谁提交的。能看到这条记录，就能看到它牵涉的全部塘（见 Tx.visible_record_sql）。"""
+    """待复核：是哪口塘、谁提交的。能看到作业和单据，就能看到它牵涉的全部塘（见 Tx.visible_record_sql）；
+    照片在公司内共享，照片列表里本来就写着塘名。"""
     return _fill(
         tx, rows,
-        """SELECT r.revision_id,u.display_name AS submitted_by_name,
- (SELECT string_agg(DISTINCT pu.name,'、') FROM farm.production_record_locations pl
-   JOIN farm.production_units pu USING(unit_id) WHERE pl.revision_id=r.revision_id) AS unit_name
+        f"""SELECT r.revision_id,u.display_name AS submitted_by_name,
+ (SELECT string_agg(DISTINCT pu.name,'、') FROM farm.production_units pu WHERE pu.unit_id IN {RECORD_UNITS}) AS unit_name
  FROM farm.record_revisions r LEFT JOIN farm.business_users u ON u.user_id=r.submitted_by
  WHERE r.organization_id=%s AND r.revision_id=ANY(%s::uuid[])""",
         (),

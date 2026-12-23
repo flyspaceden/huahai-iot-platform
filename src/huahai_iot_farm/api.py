@@ -2213,10 +2213,9 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
         def get(tx):
             # 路由已要求 records.review（每日确认），不再另要求是公司指定的复核负责人。
             acl, acl_params = tx.visible_record_sql("b")
-            place = """EXISTS(SELECT 1 FROM farm.production_record_locations pl JOIN farm.production_units pu
-                ON pu.unit_id=pl.unit_id WHERE pl.revision_id=r.revision_id AND """
+            place = f"EXISTS(SELECT 1 FROM farm.production_units pu WHERE pu.unit_id IN {record_lists.RECORD_UNITS} AND "
             extra, chosen = narrow(
-                (place + "pl.unit_id=%s)", unit_id), ("b.record_kind=%s", record_kind),
+                (place + "pu.unit_id=%s)", unit_id), ("b.record_kind=%s", record_kind),
                 *day_range("r.business_date", date_from, date_to),
                 ("(" + place + """pu.name ILIKE %s) OR EXISTS(SELECT 1 FROM farm.business_users bu
                     WHERE bu.user_id=r.submitted_by AND bu.display_name ILIKE %s))""", *like(q, 2)),
