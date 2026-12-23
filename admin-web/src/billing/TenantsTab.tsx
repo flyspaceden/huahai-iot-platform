@@ -23,7 +23,9 @@ const entitlementState = (item: Entitlement): EntitlementState => item.revoked_a
 
 function Entitlements({ tenantId, rows, names }: { tenantId: string; rows: Entitlement[]; names: Names }) {
   const nameOf = (item: Entitlement) => names.get(item.object_id) ?? item.object_id
-  const list = useListView(rows, {
+  // 同一天到期的（一张订单里开的几口塘）按名称排
+  const sorted = [...rows].sort((a, b) => Date.parse(b.ends_at) - Date.parse(a.ends_at) || compareValues(nameOf(a), nameOf(b), 'asc'))
+  const list = useListView(sorted, {
     id: 'billing.entitlements', scope: tenantId, size: 10, natural: '到期晚的在前', text: item => [nameOf(item)],
     filters: { state: { all: '全部状态', of: entitlementState, options: (Object.keys(ENTITLEMENT_TEXT) as EntitlementState[]).map(value => ({ value, label: ENTITLEMENT_TEXT[value] })) } },
     sorts: { object: { label: '对象', of: nameOf }, period: { label: '到期', of: item => timeValue(item.ends_at), first: 'desc' } },
@@ -46,10 +48,10 @@ function Orders({ tenantId, rows, onAct }: { tenantId: string; rows: Order[]; on
   })
   const columns: TableColumn<Order>[] = [
     { key: 'no', title: '单号', minWidth: 130, truncate: true, render: order => order.order_no },
-    { key: 'what', title: '内容', minWidth: 200, truncate: true, render: orderText },
-    { key: 'paid', title: '实收', width: 120, align: 'right', render: order => order.paid_fen == null ? '—' : fenText(order.paid_fen) },
-    { key: 'status', title: '状态', width: 100, render: order => <Pill tone={order.status === 'PENDING' ? 'warn' : order.status === 'ACTIVE' ? 'ok' : 'neutral'}>{ORDER_STATUS_TEXT[order.status] ?? order.status}</Pill> },
-    { key: 'actions', title: '操作', width: 170, render: order => order.status === 'PENDING'
+    { key: 'what', title: '内容', minWidth: 190, truncate: true, render: orderText },
+    { key: 'paid', title: '实收', width: 110, align: 'right', render: order => order.paid_fen == null ? '—' : fenText(order.paid_fen) },
+    { key: 'status', title: '状态', width: 120, render: order => <Pill tone={order.status === 'PENDING' ? 'warn' : order.status === 'ACTIVE' ? 'ok' : 'neutral'}>{ORDER_STATUS_TEXT[order.status] ?? order.status}</Pill> },
+    { key: 'actions', title: '操作', width: 160, render: order => order.status === 'PENDING'
       ? <span className="billing-actions"><Button size="sm" variant="primary" onClick={() => onAct('confirm', order)}>确认到账</Button><Button size="sm" variant="text" onClick={() => onAct('cancel', order)}>取消</Button></span>
       : order.status === 'ACTIVE' || order.status === 'PARTIALLY_REFUNDED'
         ? <Button size="sm" aria-label={`记退款${order.order_no}`} onClick={() => onAct('refund', order)}>记退款</Button> : null },
