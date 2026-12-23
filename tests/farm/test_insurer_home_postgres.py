@@ -1,12 +1,13 @@
 """保险首页汇总 GET /insurer/home（第 2 期 Task 7）：分组、状态（预警 / 离线）、三项主要读数，只算开了的种类。
 读数函数 market_export.read_latest 用替身：先照常执行真实查询（证明替身事务里能跑），再补上本用例造的读数。
-前提：本地专用测试库（已执行 070–074）。场景用 insurer_scene 的 ins。"""
+前提：本地专用测试库（已执行 070–074、155）。场景用 insurer_scene 的 ins。"""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from field_scene import make_field
 from insurer_scene import grant, ins, scene  # noqa: F401
 from people_scene import PREFIX, data, error, owner
 
@@ -22,9 +23,9 @@ def readings(monkeypatch):
     calls = []
     real = market_export.read_latest
 
-    def read_latest(tx, unit_ids, metric_codes):
+    def read_latest(tx, unit_ids, metric_codes, *limit):
         calls.append((sorted(str(u) for u in unit_ids), sorted(metric_codes)))
-        rows = list(real(tx, unit_ids, metric_codes))
+        rows = list(real(tx, unit_ids, metric_codes, *limit))
         now = datetime.now(UTC)
         for unit in unit_ids:
             for code, value, ago, *extra in fake.get(str(unit), []):
@@ -201,6 +202,46 @@ def test_home_lists_every_company(ins, readings):  # noqa: F811
     assert found[pond_c]["status"] == "ALERTING" and found[pond_c]["offline"] is True
     assert found[pond_c]["readings"][0]["value_text"] == "22"  # 经 _num 规范化
     assert home["stats"] == {"units": 2, "alerting": 2, "offline": 1}
+
+
+def test_home_asks_once_per_category_and_keeps_categories_apart(ins, readings):  # noqa: F811
+    """塘口和地块一起查，读数、设备状态各查一次；只授权了一类的单元，不会出现在另一类的查询里。"""
+    from huahai_iot_farm import alert_settings
+
+    field, other = make_field(ins), make_field(ins, name="荔枝二区")
+    grant(ins, [ins.pond_a, field], ["PROFILE", "READINGS"])
+    grant(ins, [ins.pond_b, other], ["PROFILE", "DEVICES"])
+    for unit in (ins.pond_a, field):  # 两种指标都有：各自只显示自己那一类的
+        readings.fake[unit] = [(41206, "6.8", timedelta(minutes=3)), (41302, "24.6", timedelta(minutes=3))]
+    for unit in (ins.pond_b, other):  # 只有探头换算的氮：塘口照算，地块不算
+        readings.fake[unit] = [(41307, "88", timedelta(hours=7))]
+
+    found = units_of(data(ins.client.get(HOME)))
+    assert [r["metric_code"] for r in found[ins.pond_a]["readings"]] == [41206]
+    assert [r["metric_code"] for r in found[field]["readings"]] == [41302]
+    assert found[ins.pond_a]["offline"] is None and found[field]["offline"] is None
+    assert found[ins.pond_b]["offline"] is True and found[other]["offline"] is False
+    assert found[ins.pond_b]["readings"] is None and found[other]["readings"] is None
+    assert readings.calls == [
+        (sorted([ins.pond_a, field]), [41201, 41202, 41206, 41301, 41302, 41303, 41304]),
+        (sorted([ins.pond_b, other]), sorted(alert_settings._metric_lookup())),
+    ]
+
+
+def test_home_falls_back_to_batches_when_database_refuses(ins, readings, monkeypatch):  # noqa: F811
+    """数据库不许一次查这么多指标（没执行过迁移 155 就是这样）：退回分批查，不会变成“一口离线的塘都没有”。"""
+    from huahai_iot_farm import alert_settings, market_export
+
+    many = {**alert_settings._metric_lookup(), **{90000 + n: {} for n in range(100)}}
+    monkeypatch.setattr(alert_settings, "_metric_lookup", lambda: many)
+    monkeypatch.setattr(market_export, "OVERVIEW_METRIC_LIMIT_155", 1000)  # 超过库里的上限，真被拒绝
+    grant(ins, [ins.pond_a], ["PROFILE", "READINGS", "DEVICES"])
+    readings.fake[ins.pond_a] = [(41206, "6.8", timedelta(hours=7))]
+
+    found = units_of(data(ins.client.get(HOME)))
+    assert found[ins.pond_a]["offline"] is True
+    assert [r["value_text"] for r in found[ins.pond_a]["readings"]] == ["6.8"]
+    assert [len(codes) for _, codes in readings.calls] == [3, len(many), len(many)]
 
 
 def test_home_without_grants_is_empty_not_404(ins):  # noqa: F811

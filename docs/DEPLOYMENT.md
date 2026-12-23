@@ -3160,6 +3160,129 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('far
    系统才会显示成氮磷钾；认不出的（如以 P₂O₅、K₂O 计，或单位是 g/kg）留在化验单明细里，不显示成氮磷钾。
 3. 在保险授权里给地块开“报告和检测资料”。没开这一类、没授权这块地、或这份化验单还关联了没授权的单元，保险公司都看不到。
 
+### 16.13 首页提速（迁移 155，未上线）
+
+保险公司首页要知道每口塘最后一次收到数据的时间，得把指标目录（代码里现有 57 项）全查一遍。`farm.overview_iot` 一次最多查 12 项，一家公司最多要查 12 次；每查一次都要把全公司的采集通道重新核对一遍，塘和盒子越多越慢。155 把一次的上限放宽到 100 项，首页改成一家公司查 2 次：读数一次、设备状态一次。页面内容不变。
+
+顺带的变化在**提醒设置**页：全公司开启的指标超过 12 种（或一口塘的设置里列出超过 12 种）时，现在整次查询被数据库拒绝，每一项都误报“没有收到可用数据”；执行 155 后显示真实状态。
+
+本机假数据量的用时，每口塘一台盒子（线上没量过）：
+
+| 能看的塘和地块 | 现在 | 只执行 154 | 只执行 155，发后端 | 都做 |
+|---|---|---|---|---|
+| 20 口塘（1 个基地） | 6.5 秒 | 1.7 秒 | 2.8 秒 | 1.0 秒 |
+| 70 口塘（3 个基地） | 66.7 秒 | 5.9 秒 | 22.9 秒 | 3.1 秒 |
+| 60 口塘加 10 块地（3 个基地） | 77.9 秒 | 8.3 秒 | 26.1 秒 | 3.5 秒 |
+
+20 秒以内的量 2–3 次取最快，更慢的只量 1 次。发了后端、没执行 155 时和原来一样快。网页读数据最多等 45 秒：70 口塘时，现在的保险大屏不是慢，是打不开。
+
+迁移只改 `farm.overview_iot_pre_collection_066(uuid[],uuid[],integer[])` 里的一个数字：取库里的原文，换掉再重建。属主、授权、`search_path` 不变，不建表、不改数据，不在历史契约里，可重复执行。执行前自己核对定义、属主和授权，和核对过的不一样就拒绝，什么都不改。工作台能选几项指标由接口自己限制（最多 12 项），不变。
+
+属 **L2**：合并、执行迁移、发布都要用户同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+
+- **先执行迁移，再发后端**（`huahai-iot-admin` 等照常重启；不改网页、小程序、nginx）。次序反了页面也不会错：没执行 155 的库不许一次查这么多，首页自己退回分批查，只是慢；数据库日志里，每次取首页、每家开了“设备状态”的公司会多一条 `RESOURCE_NOT_FOUND`（保险大屏每 60 秒取一次），不是故障。
+- **合并后、执行前，谁从 main 发布都会被拦**：发布脚本看到 `sql/` 有变化，要求 `--migrations-applied` 和 `--l2-approved`。
+- 和迁移 154（塘读数函数提速）互不依赖，先后随意。154 也还没执行的话两个一起做，备份和临时库只要一份。首页要快，两个都要。
+
+**第 1 步：取文件**（照 32.1 第 1 步，目录 `/data/import/insurer-home-<日期>`），摘要和本机算的一致才继续：
+
+```bash
+git archive --format=tar <发布提交> sql/baseline/next/155_overview_metric_limit.sql \
+  sql/baseline/next/rollback/155_overview_metric_limit_down.sql scripts/check_admin_startup.sh > insurer-home-<日期>.tar
+```
+
+**第 2 步：核对线上现状，备份，记契约。**
+
+```bash
+S=/data/import/insurer-home-<日期>
+def155() { pgdb "$1" -Atc "SELECT md5(pg_get_functiondef(oid)), proowner::regrole, proacl FROM pg_proc WHERE oid='farm.overview_iot_pre_collection_066(uuid[],uuid[],integer[])'::regprocedure"; }
+def155 huahai_iot
+#  必须是 7f735cef37b18709a592a08e5a308c3b|huahai_farm_iot_read_owner|{huahai_farm_iot_read_owner=X/huahai_farm_iot_read_owner}
+#  不是就停：线上这个函数被别的改动动过。开头是 d1797d8b 说明 155 已执行过
+B=/data/backups/huahai-insurer-home-$(date +%Y%m%d-%H%M%S)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-155.dump" \
+  && pgtoc < "$B/huahai_iot-before-155.dump" > "$B/huahai_iot-before-155.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-155.toc") 行目录"
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 第一列必须是 t，记下第二列
+bash "$S/scripts/check_admin_startup.sh" huahai_iot                                         # 记下输出
+```
+
+把备份完整路径记进部署记录。
+
+**第 3 步：临时库演练，并用真实数据比两种查法。** 先照 26.2 确认 `huahai_iot_restore_test` 不存在或没人连着；恢复时**不加** `--no-owner --no-acl`，约 20 分钟。`compare.sql` 对每家公司的全部塘和地块，把指标一次查完和每 12 项一批各查一遍，有读数的行差一条就报错，只在临时库跑：
+
+```bash
+cat > "$S/compare.sql" <<'SQL'
+DO $$
+DECLARE r record; ids uuid[]; codes int[]; whole jsonb; parts jsonb; t timestamptz; t1 interval; t2 interval; n int; diff int;
+BEGIN
+  SELECT array_agg(code ORDER BY code) INTO codes FROM (SELECT code FROM iot.metric_definitions ORDER BY code LIMIT 100) d;
+  RAISE NOTICE '登记的指标 % 项，比 % 项', (SELECT count(*) FROM iot.metric_definitions), cardinality(codes);
+  FOR r IN SELECT m.organization_id AS org, min(m.user_id::text) AS actor FROM farm.company_memberships m
+           WHERE m.status='ACTIVE' AND m.scope_mode='ALL_COMPANY' GROUP BY 1 ORDER BY 1 LOOP
+    PERFORM set_config('farm.actor_id', r.actor, true), set_config('farm.organization_id', r.org::text, true);
+    SELECT array_agg(unit_id ORDER BY unit_id) INTO ids FROM farm.production_units
+      WHERE organization_id=r.org AND farm.can_read_unit(unit_id);
+    CONTINUE WHEN ids IS NULL;
+    t := clock_timestamp(); whole := farm.overview_iot(ids, '{}', codes)->'readings'; t1 := clock_timestamp() - t;
+    t := clock_timestamp(); parts := '[]';
+    FOR i IN 0 .. (cardinality(codes) - 1) / 12 LOOP
+      parts := parts || (farm.overview_iot(ids, '{}', codes[i * 12 + 1 : i * 12 + 12])->'readings');
+    END LOOP;
+    t2 := clock_timestamp() - t;
+    WITH a AS (SELECT x FROM jsonb_array_elements(whole) x WHERE x->>'observed_at' IS NOT NULL),
+         b AS (SELECT x FROM jsonb_array_elements(parts) x WHERE x->>'observed_at' IS NOT NULL)
+    SELECT (SELECT count(*) FROM a), (SELECT count(*) FROM (TABLE a EXCEPT ALL TABLE b) d) + (SELECT count(*) FROM (TABLE b EXCEPT ALL TABLE a) d) INTO n, diff;
+    RAISE NOTICE '% % 口塘和地块 % 路有读数 不同 % 路 一次查 % 分批 %', r.org, cardinality(ids), n, diff, t1, t2;
+    IF diff > 0 THEN RAISE EXCEPTION '两种查法不一样'; END IF;
+  END LOOP;
+END $$;
+SQL
+T=huahai_iot_restore_test; UP="$S/sql/baseline/next/155_overview_metric_limit.sql"; DOWN="$S/sql/baseline/next/rollback/155_overview_metric_limit_down.sql"
+droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }
+created=; docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test' && created=1
+[ -n "$created" ] && ( docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' \
+    < "$B/huahai_iot-before-155.dump" || exit 1
+  pgdb $T -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+  pgdb $T -qc "ANALYZE" || exit 1
+  pgdb $T < "$UP" || exit 1
+  pgdb $T < "$UP" || exit 1                                                  # 可重复执行
+  pgdb $T < "$DOWN" || exit 1
+  def155 $T | grep -q '^7f735cef' || exit 1                                  # 退回原文
+  pgdb $T < "$UP" || exit 1
+  def155 $T || exit 1
+  pgdb $T < "$S/compare.sql" || exit 1                                       # 两种查法一样
+  pgdb $T -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+  bash "$S/scripts/check_admin_startup.sh" $T || exit 1
+) && echo 演练全部通过; [ -n "$created" ] && droptest && echo 临时库已删      # 写在同一行才一定会执行到；建库失败说明库已存在，不碰它
+```
+
+没有打印“演练全部通过”就停，回报。没有打印“临时库已删”就按 26.2 查它还在不在：里面是整份线上数据。两次契约必须都是 `t`、指纹相同，并和第 2 步记下的一样；启动核对除库名外和第 2 步一样。有盒子的公司“有读数”不该是 0 路，是 0 说明没比到东西。
+
+**第 4 步：用户同意后在生产执行**（单独粘贴这一段）：
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/155_overview_metric_limit.sql" || exit 1 ) && echo 生产执行完成
+```
+
+没有打印“生产执行完成”就停；锁等不到会整体回滚，什么都没改。执行后核对：
+
+```bash
+def155 huahai_iot                                                                           # 开头是 d1797d8b，后两列和第 2 步一样
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"    # 和第 2 步完全相同
+bash "$S/scripts/check_admin_startup.sh" huahai_iot                                         # 和第 2 步一样
+```
+
+**第 5 步：发后端**（照 `deploy.py` 的常规流程，带 `--migrations-applied --l2-approved`）。发完用保险公司的账号打开首页和保险大屏：塘数、预警数、离线数、每口塘的读数和发布前一样。
+
+**回退**：只退代码、只退迁移、两样都退都行，先后随意，数据不受影响。
+
+```bash
+python3 scripts/release/deploy.py rollback backend --name <短名> --date <发布日期>          # 退代码：先 dry-run，再加 --yes
+( pgdb huahai_iot < "$S/sql/baseline/next/rollback/155_overview_metric_limit_down.sql" || exit 1 ) && echo 已回退   # 退迁移，不用重启服务
+```
+
 ## 17. 锦鲤品相评分（迁移 048，2026-12-05，未上线）
 
 锦鲤公司给一张鱼照片发起评分，后台一个评分进程（单元 `huahai-farm-koi-scoring`，全平台只起一个）跨公司领取排队的任务，
