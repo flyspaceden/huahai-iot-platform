@@ -28,6 +28,7 @@ from test_screen_accounts_postgres import (  # noqa: E402,F401
     publish_revision,
     sms_computer,
 )
+from test_soil_entries_postgres import change  # noqa: E402
 from weather_scene import weather_metrics, weather_rows, weather_station  # noqa: E402,F401
 
 # 改动前的塘口快照顶层键（选塘口时结构一个字不变）
@@ -218,6 +219,10 @@ def test_screen_account_catalog_and_field_snapshot(scene, admin_app):  # noqa: F
         assert series.status_code == 404, series.text
 
 
+def cell(value, grade):
+    return {"value_text": value, "grade_short": grade}
+
+
 def test_directly_filled_soil_values_show_without_a_document(scene, admin_app):  # noqa: F811
     """直接填写的化验值：大屏地块画面照常显示，没有原件编号和版本；修改记录不出现。"""
     s = scene
@@ -235,6 +240,22 @@ def test_directly_filled_soil_values_show_without_a_document(scene, admin_app): 
         assert "history" not in nutrients
         [row] = [f for f in got["base_fields"] if f["unit_id"] == field]
         assert row["N"] == {"value_text": "96", "grade_short": "中等"} and row["K"] is None
+        assert nutrients["trend"] == [
+            {"sampled_on": "2026-12-18", "N": cell("96", "中等"), "P": cell("18.5", "中等"), "K": None}]
+
+        # 历次化验值：日期早的在前；同一天化验单优先、不拼数；停用的不算
+        fill = s.path(f"/units/{field}/soil-nutrient-entries")
+        for day, n in (("2026-04-10", "72.5"), ("2026-08-01", "50"), ("2026-11-05", "20")):
+            entry = data(s.client("超管").post(fill, json=command(
+                sampled_on=day, n_value=n, p_value=None, k_value=None, institution=None)))
+            if day == "2026-08-01":
+                off = change(entry, status="INACTIVE")
+                data(s.client("超管").patch(f"{fill}/{entry['entry_id']}", json=off))
+        soil_lab(s, field, sample_date="2026-11-05", results=[R("有效磷", "4")])
+        trend = data(snap(pc, s, field))["nutrients"]["trend"]
+        assert [row["sampled_on"] for row in trend] == ["2026-04-10", "2026-11-05", "2026-12-18"]
+        assert trend[0]["N"] == cell("72.5", "偏低")
+        assert (trend[1]["N"], trend[1]["P"]) == (None, cell("4", "缺乏"))
 
 
 def test_member_with_one_field_sees_only_it(scene, admin_app):  # noqa: F811

@@ -45,6 +45,11 @@ export function fieldSnapshotFixture(unit = fieldIds.a) {
         nutrient('P', '磷', '有效磷', '4', 5, '五级缺乏', '3–5 为缺乏'),
         nutrient('K', '钾', '速效钾', '80', 4, '四级偏低', '50–100 为偏低'),
       ],
+      // 历次化验，日期早的在前；春天那次没化验钾
+      trend: [
+        { sampled_on: '2026-04-10', N: { value_text: '72.5', grade_short: '偏低' }, P: { value_text: '6', grade_short: '偏低' }, K: null },
+        { sampled_on: '2026-11-05', N: { value_text: '96', grade_short: '中等' }, P: { value_text: '4', grade_short: '缺乏' }, K: { value_text: '80', grade_short: '偏低' } },
+      ],
     },
     base_fields: [
       { unit_id: fieldIds.a, name: '荔枝一区', crop_name: '荔枝', selected: true, N: { value_text: '96', grade_short: '中等' }, P: { value_text: '4', grade_short: '缺乏' }, K: { value_text: '80', grade_short: '偏低' } },

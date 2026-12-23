@@ -3,7 +3,8 @@
 // 右栏：基地地图（沿用塘口大屏的地图面板）→ 预警与处置（沿用塘口大屏的预警块）。
 // 用户 12-08 定：气象挪到左栏，1440×900 下右栏地图有足够高度、本地块预警不点开也能看到（塘口画面不动）。
 // 只读；没有施肥建议。数据缺失写“无数据”“还没有化验数据”“本基地没有配气象站”，不显示 0。
-// 2026-12-19 用户定：探头和气象站各格都能点开看走势，和塘口的走势图一样（FieldTrendPanel）；化验值不是持续监测，不能点。
+// 2026-12-19 用户定：探头和气象站各格都能点开看走势，和塘口的走势图一样（FieldTrendPanel）。
+// 2026-12-24 用户定：氮磷钾卡片也能点开，看历次化验值（ScreenNutrientTrend）。
 import { useState, type ReactNode } from 'react'
 import ScreenTrend from './ScreenTrend'
 import type { ScreenPondFrame } from './screenPondData'
@@ -13,7 +14,7 @@ import { agoText, observedTile } from './insurerScreen/WeatherObserved'
 import { toneOf, unitText } from './insurerScreen/model'
 import { screenAlertPlace, screenAlertStateLabel } from './CommandScreenPanels'
 import type { PondAlert } from './pondAlertTypes'
-import { gradeShort, nutrientConclusion, type BaseFieldValue, type FieldReading, type ScreenFieldSnapshot } from './screenFieldData'
+import { gradeShort, NUTRIENT_CODES, nutrientConclusion, type BaseFieldValue, type FieldReading, type NutrientCode, type ScreenFieldSnapshot } from './screenFieldData'
 import './screen-field.css'
 
 const GRADE_OF: Record<string, number> = { 丰富: 1, 较丰富: 2, 中等: 3, 偏低: 4, 缺乏: 5, 极缺: 6 }
@@ -43,8 +44,8 @@ function readingTile(item: FieldReading, now: number) {
 }
 
 /** 读数格子：能看走势时是按钮，点开走势窗口。 */
-function Tile({ open, empty, children, label }: { open?: () => void; empty: boolean; children: ReactNode; label: string }) {
-  const className = (empty ? 'sf-tile is-empty' : 'sf-tile') + (open ? ' sf-tile--open' : '')
+function Tile({ open, empty, children, label, tone = '' }: { open?: () => void; empty: boolean; children: ReactNode; label: string; tone?: string }) {
+  const className = (empty ? 'sf-tile is-empty' : 'sf-tile') + (open ? ' sf-tile--open' : '') + tone
   return open ? <button type="button" className={className} aria-label={'查看' + label + '走势'} onClick={open}>{children}</button>
     : <div className={className}>{children}</div>
 }
@@ -73,7 +74,9 @@ function Readings({ field, pending, onOpenTrend }: { field: ScreenFieldSnapshot 
   </Block>
 }
 
-function Nutrients({ field, pending, onOpenReport }: { field: ScreenFieldSnapshot | null; pending: string; onOpenReport: (documentId: string) => void }) {
+export const dataName = (code: NutrientCode) => ({ N: '碱解氮', P: '有效磷', K: '速效钾' })[code]
+
+function Nutrients({ field, pending, onOpenReport, onOpenTrend }: { field: ScreenFieldSnapshot | null; pending: string; onOpenReport: (documentId: string) => void; onOpenTrend?: (focus: string) => void }) {
   const data = field?.nutrients
   const message = field ? blockMessage(field.module_status.nutrients, '化验数据') : ''
   const conclusion = data?.available ? nutrientConclusion(data.items) : ''
@@ -87,24 +90,25 @@ function Nutrients({ field, pending, onOpenReport }: { field: ScreenFieldSnapsho
           <small>{[date, data.institution].filter(Boolean).join(' · ')}</small>
           {data.document_id && <button type="button" className="sf-link" onClick={() => onOpenReport(data.document_id!)}>查看化验单</button>}
         </div>
-        <div className="sf-tiles sf-tiles--three">{(['N', 'P', 'K'] as const).map(code => {
+        <div className="sf-tiles sf-tiles--three">{NUTRIENT_CODES.map(code => {
           const item = data.items.find(entry => entry.code === code)
           const value = item?.value_text ?? ''
           const short = item && value ? gradeShort(item) : ''
           const tone = value ? toneOf(item?.grade ?? GRADE_OF[short] ?? null) : 'muted'
-          return <div key={code} className={`sf-tile sf-nutrient is-${tone}`}>
-            <small>{item?.name || { N: '碱解氮', P: '有效磷', K: '速效钾' }[code]}</small>
+          const open = onOpenTrend && data.trend?.some(sample => sample[code]) ? () => onOpenTrend('nutrient:' + code) : undefined
+          return <Tile key={code} empty={false} tone={` sf-nutrient is-${tone}`} label={dataName(code)} open={open}>
+            <small>{item?.name || dataName(code)}</small>
             <span className="sf-value"><b>{value || '未化验'}</b>{value && unitText(item?.unit) && <small>{unitText(item?.unit)}</small>}</span>
             {short ? <span className="sf-grade"><i aria-hidden="true" />{short}</span> : <span className="sf-grade is-none">—</span>}
             {value && item?.range_text && <small className="sf-note">{item.range_text}</small>}
-          </div>
+          </Tile>
         })}</div>
         {conclusion && <p className="sf-conclusion"><b>结论：</b>{conclusion}</p>}
       </>}
   </Block>
 }
 
-function BaseValue({ value }: { value: BaseFieldValue }) {
+export function BaseValue({ value }: { value: BaseFieldValue }) {
   if (!value) return <span className="sf-none">未化验</span>
   return <span className="sf-cell">{value.value_text}<span className={`sf-chip is-${toneOfShort(value.grade_short)}`}>{value.grade_short}</span></span>
 }
@@ -173,7 +177,7 @@ export default function ScreenFieldView({ field, unitName, stationName, testOnly
       <div className="sf-column">
         <Readings field={field} pending={pending} onOpenTrend={onOpenTrend} />
         <Weather field={field} pending={pending} onOpenTrend={onOpenTrend} />
-        <Nutrients field={field} pending={pending} onOpenReport={onOpenReport} />
+        <Nutrients field={field} pending={pending} onOpenReport={onOpenReport} onOpenTrend={onOpenTrend} />
         <BaseFields field={field} pending={pending} />
       </div>
       <div className="sf-column">

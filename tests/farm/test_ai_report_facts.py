@@ -172,13 +172,13 @@ class Store:
         return "TRUE", []
 
     def one(self, sql, params=()):
-        if "farm.soil_nutrient_entries" in sql:  # 没有直接填写的化验值（真库用例另有）
-            return None
         assert "ai_report_context" in sql
         return {"value": self.context}
 
     def all(self, sql, params=()):
         self.calls.append(sql)
+        if "farm.soil_nutrient_entries" in sql:  # 没有直接填写的化验值（真库用例另有）
+            return []
         # 化验单查询带的可见性条件里也有 farm.production_units，要排在前面认
         if "FROM farm.lab_document_samples" in sql:
             if "unit_id=ANY" in sql:  # 没填采样日期的份数

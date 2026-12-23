@@ -10,8 +10,10 @@ type Row = Record<string, unknown>
 export type FieldReadingState = 'AVAILABLE' | 'STALE' | 'NO_DATA' | 'NOT_PUBLISHED'
 export type FieldReading = { code: number; label: string; value_text: string | null; unit: string | null; observed_at: string | null; state: FieldReadingState }
 export type NutrientItem = { code: 'N' | 'P' | 'K'; element: string; name: string; value_text: string | null; unit: string | null; grade: number | null; grade_label: string | null; range_text?: string | null }
-export type FieldNutrients = { available: boolean; sampled_on?: string | null; institution?: string | null; document_id?: string | null; version?: number | null; stale?: boolean; basis?: string | null; items: NutrientItem[] }
+export type FieldNutrients = { available: boolean; sampled_on?: string | null; institution?: string | null; document_id?: string | null; version?: number | null; stale?: boolean; basis?: string | null; items: NutrientItem[]; trend?: NutrientSample[] }
 export type BaseFieldValue = { value_text: string; grade_short: string } | null
+/** 一次化验的三项；大屏没开趋势栏目或没有带日期的化验时，快照里的 trend 是空的。 */
+export type NutrientSample = { sampled_on: string; N: BaseFieldValue; P: BaseFieldValue; K: BaseFieldValue }
 export type BaseFieldRow = { unit_id: string; name: string; crop_name: string | null; selected: boolean; N: BaseFieldValue; P: BaseFieldValue; K: BaseFieldValue }
 export type FieldWeather = { configured: boolean; station_name?: string | null; items: ObservedItem[]; error?: boolean }
 /** 预警项与塘口快照的预警项同一结构；基地天气预警不挂单元（unit_id 为空）。 */
@@ -27,7 +29,8 @@ const instant = (value: unknown) => typeof value === 'string' && Number.isFinite
 const optionalText = (value: unknown) => value === null || value === undefined || typeof value === 'string'
 const invalid = (): never => { throw new Error('SCREEN_POND_RESPONSE_INVALID') }
 const READING_STATES = ['AVAILABLE', 'STALE', 'NO_DATA', 'NOT_PUBLISHED']
-const NUTRIENT_CODES = ['N', 'P', 'K'] as const
+export const NUTRIENT_CODES = ['N', 'P', 'K'] as const
+export type NutrientCode = typeof NUTRIENT_CODES[number]
 
 function reading(value: unknown): value is FieldReading {
   return row(value) && Number.isInteger(value.code) && typeof value.label === 'string' && optionalText(value.value_text) && optionalText(value.unit) &&
@@ -43,6 +46,9 @@ const baseValue = (value: unknown) => value === null || value === undefined || r
 function baseField(value: unknown): value is BaseFieldRow {
   return row(value) && screenPondUuid(value.unit_id) && typeof value.name === 'string' && optionalText(value.crop_name) && typeof value.selected === 'boolean' && NUTRIENT_CODES.every(code => baseValue(value[code]))
 }
+function nutrientSample(value: unknown): value is NutrientSample {
+  return row(value) && typeof value.sampled_on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.sampled_on) && instant(value.sampled_on) && NUTRIENT_CODES.every(code => baseValue(value[code]))
+}
 function observedItem(value: unknown): value is ObservedItem {
   return row(value) && typeof value.code === 'string' && typeof value.label === 'string' && optionalText(value.value_text) && optionalText(value.unit) && ['AVAILABLE', 'STALE', 'NO_DATA'].includes(String(value.state))
 }
@@ -56,7 +62,8 @@ export function parseScreenFieldSnapshot(raw: unknown, catalog: ScreenPondCatalo
   if (!Array.isArray(data.readings) || data.readings.length > 20 || !data.readings.every(reading)) return invalid()
   const nutrients = data.nutrients
   if (!row(nutrients) || typeof nutrients.available !== 'boolean' || !Array.isArray(nutrients.items) || nutrients.items.length > 3 || !nutrients.items.every(nutrientItem) ||
-    !optionalText(nutrients.sampled_on) || !optionalText(nutrients.institution) || !(nutrients.document_id === null || nutrients.document_id === undefined || screenPondUuid(nutrients.document_id))) return invalid()
+    !optionalText(nutrients.sampled_on) || !optionalText(nutrients.institution) || !(nutrients.document_id === null || nutrients.document_id === undefined || screenPondUuid(nutrients.document_id)) ||
+    !(nutrients.trend === undefined || Array.isArray(nutrients.trend) && nutrients.trend.length <= 60 && nutrients.trend.every(nutrientSample))) return invalid()
   if (!Array.isArray(data.base_fields) || data.base_fields.length > 12 || !data.base_fields.every(baseField)) return invalid()
   const more = data.base_fields_more ?? 0
   if (!Number.isSafeInteger(more) || Number(more) < 0) return invalid()

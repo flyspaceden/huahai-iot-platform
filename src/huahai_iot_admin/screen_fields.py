@@ -167,8 +167,23 @@ def _lab_visible(tx):
     return quality_reports.lab_visibility_sql(tx, "d")
 
 
-def _nutrients(tx, unit_id, visibility, today: date) -> dict:
-    """三期结构 B：每项多 range_text，document_id 旁多 version；不带资产编号和方向性提示。"""
+def _cells(found_items) -> dict:
+    """一次化验的三项：{"N": {"value_text", "grade_short"} | None, …}。"""
+    values = {item["code"]: item for item in found_items if item.get("value_text") is not None}
+    return {
+        code: {
+            "value_text": values[code]["value_text"],
+            "grade_short": soil_nutrients.grade_short(values[code]["grade"]),
+        }
+        if code in values
+        else None
+        for code in soil_nutrients.CODES
+    }
+
+
+def _nutrients(tx, unit_id, visibility, today: date, trends: bool) -> dict:
+    """三期结构 B：每项多 range_text，document_id 旁多 version；不带资产编号和方向性提示。
+    大屏开了趋势栏目时多 trend：历次化验值，日期早的在前（点开卡片看走势，2026-12-24）。"""
     if visibility is None:
         return dict(EMPTY_NUTRIENTS, items=[])
     found = soil_nutrient_reads.latest(tx, unit_id, visibility=visibility, today=today)
@@ -196,6 +211,12 @@ def _nutrients(tx, unit_id, visibility, today: date) -> dict:
             }
             for item in found["items"]
         ],
+        "trend": [
+            {"sampled_on": row["sampled_on"].isoformat(), **_cells(soil_nutrients.items(row["picked"]))}
+            for row in soil_nutrient_reads.trend(tx, unit_id, visibility=visibility)
+        ]
+        if trends
+        else [],
     }
 
 
@@ -211,24 +232,13 @@ def _base_fields(tx, rows, unit_id, visibility, today: date):
             if visibility is not None
             else EMPTY_NUTRIENTS
         )
-        values = {
-            item["code"]: item for item in found.get("items", []) if item.get("value_text") is not None
-        }
         out.append(
             {
                 "unit_id": str(row["unit_id"]),
                 "name": row["name"],
                 "crop_name": crop["name"] if crop else None,
                 "selected": str(row["unit_id"]) == str(unit_id),
-                **{
-                    code: {
-                        "value_text": values[code]["value_text"],
-                        "grade_short": soil_nutrients.grade_short(values[code]["grade"]),
-                    }
-                    if code in values
-                    else None
-                    for code in soil_nutrients.CODES
-                },
+                **_cells(found.get("items", [])),
             }
         )
     return out, more
@@ -303,7 +313,7 @@ def build(tx, station, config, scope, rows, unit, permissions) -> dict:
         "crop": field_profiles.crop_of(tx, unit_id),
         "as_of": _beijing(now),
         "readings": readings,
-        "nutrients": _nutrients(tx, unit_id, visibility, today),
+        "nutrients": _nutrients(tx, unit_id, visibility, today, "trends" in config["modules"]),
         "base_fields": base_fields,
         "base_fields_more": more,
         "weather": weather,

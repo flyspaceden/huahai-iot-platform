@@ -13,6 +13,8 @@ from .repository import fail
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 CANDIDATES = 50
+# 大屏走势最多画最近这么多次化验
+TREND_LIMIT = 24
 EMPTY = {"available": False, "items": []}
 
 # 采样日期：sample_date；没有取 sampled_at 的北京日期；再没有取 report_date（格式不对的当作没填）
@@ -32,11 +34,8 @@ def _year_before(day: date) -> date:
         return day.replace(year=day.year - 1, day=28)
 
 
-def latest(
-    tx, unit_id, *, visibility=None, within=None, as_of: date | None = None, today: date | None = None
-):
-    """结构 B。visibility：公司侧可见性 (sql, args)，别名 d；within：保险侧授权单元，资料的 unit_ids
-    须全在里面；as_of：只看采样日期不晚于它的（采样日期未填的不算）。"""
+def _lab_samples(tx, unit_id, *, visibility=None, within=None, as_of: date | None = None):
+    """在用化验单里认得出氮磷钾的样本，采样日期新的在前、没日期的在最后。条件见 latest。"""
     where, args = [], []
     if visibility is not None:
         sql, extra = visibility
@@ -65,14 +64,20 @@ def latest(
         ORDER BY sampled_on DESC NULLS LAST,updated_at DESC,document_id,sample_id LIMIT {CANDIDATES}""",
         (tx.org, unit_id, *args),
     )
-    found = None
     for row in rows:
         results = row["results"] if isinstance(row["results"], list) else []
         picked = soil_nutrients.pick(results)
         if picked:
             institution = row["institution"] if isinstance(row["institution"], str) else None
-            found = {**row, "institution": institution, "picked": picked}
-            break
+            yield {**row, "institution": institution, "picked": picked}
+
+
+def latest(
+    tx, unit_id, *, visibility=None, within=None, as_of: date | None = None, today: date | None = None
+):
+    """结构 B。visibility：公司侧可见性 (sql, args)，别名 d；within：保险侧授权单元，资料的 unit_ids
+    须全在里面；as_of：只看采样日期不晚于它的（采样日期未填的不算）。"""
+    found = next(_lab_samples(tx, unit_id, visibility=visibility, within=within, as_of=as_of), None)
     entry = soil_nutrient_entries.latest_entry(
         tx, unit_id, visibility=visibility, within=within, as_of=as_of
     )
@@ -93,6 +98,20 @@ def latest(
         "basis": soil_nutrients.BASIS,
         "items": soil_nutrients.items(found["picked"]),
     }
+
+
+def trend(tx, unit_id, *, visibility=None) -> list[dict]:
+    """历次化验值，采样日期早的在前，最多最近 TREND_LIMIT 次：[{"sampled_on", "picked"}]。
+    一天一次，规则同 latest：同一天化验单优先，不拼数；没有采样日期的化验单不算。"""
+    days: dict[date, dict] = {}
+    for row in soil_nutrient_entries.active_entries(tx, unit_id, visibility=visibility, limit=CANDIDATES):
+        days.setdefault(row["sampled_on"], row["picked"])
+    labs: dict[date, dict] = {}
+    for row in _lab_samples(tx, unit_id, visibility=visibility):
+        if row["sampled_on"]:
+            labs.setdefault(row["sampled_on"], row["picked"])
+    days.update(labs)
+    return [{"sampled_on": day, "picked": days[day]} for day in sorted(days)[-TREND_LIMIT:]]
 
 
 def undated_count(tx, unit_ids, *, visibility=None) -> int:
