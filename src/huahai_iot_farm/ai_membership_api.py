@@ -96,8 +96,10 @@ def _tenant(tx) -> str:
 def _company_units(tx, unit_ids: list[str] | None = None) -> list[dict]:
     """这家公司 ACTIVE 的塘和地块；给了 unit_ids 时只取其中这些。"""
     sql = (
-        "SELECT u.unit_id::text AS unit_id,u.name,u.unit_type,u.area_value,u.area_unit "
-        "FROM farm.production_units u WHERE u.organization_id=%s AND u.status='ACTIVE' "
+        "SELECT u.unit_id::text AS unit_id,u.name,s.name AS station_name,u.unit_type,"
+        "u.area_value,u.area_unit "
+        "FROM farm.production_units u LEFT JOIN iot.stations s ON s.station_id=u.station_id "
+        "WHERE u.organization_id=%s AND u.status='ACTIVE' "
         "AND u.unit_type=ANY(%s)"
     )
     params: list = [tx.org, list(UNIT_TYPES)]
@@ -168,6 +170,7 @@ def objects(tx, service) -> dict:
         entitled_until = (billed or {}).get("entitled_until")
         row = {
             "unit_id": unit_id, "name": unit["name"], "unit_type": unit["unit_type"], "verified": False,
+            "station_name": unit["station_name"],  # 两个基地都有“1号塘”时靠它分清
             "category_code": None, "category_name": None,
             "area_value": None if unit["area_value"] is None else str(unit["area_value"]),
             "area_unit": unit["area_unit"], "units": None, "monthly_fen": None,

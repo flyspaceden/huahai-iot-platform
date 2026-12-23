@@ -25,7 +25,10 @@ def test_lists_only_that_company_units(scene):  # noqa: F811
     assert {unit["unit_id"] for unit in units} == expected
     assert {unit["unit_type"] for unit in units} == {"POND"}
     assert {unit["business_type"] for unit in units} == {"AQUACULTURE"}
-    fields = {"unit_id", "name", "unit_type", "area_value", "area_unit", "status", "business_type"}
+    fields = {
+        "unit_id", "name", "station_name", "unit_type", "area_value", "area_unit", "status", "business_type",
+    }
     assert set(units[0]) == fields
+    assert all(unit["station_name"] for unit in units)
     # 别的公司编号：行级安全只放这家，读不到上面任何一口塘
     assert list_company_units(_runtime, str(uuid4())) == []

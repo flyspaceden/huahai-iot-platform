@@ -508,6 +508,7 @@ def public_report(tx, row):
             "time_zone",
             "latest_version",
             "pending_update",
+            "created_at",
             "updated_at",
         )
     }

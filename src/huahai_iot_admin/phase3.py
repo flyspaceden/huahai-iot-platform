@@ -145,6 +145,10 @@ def _attachment_json(item: InspectionAttachmentRecord) -> dict[str, object]:
     }
 
 
+_ALERT_STATES = {"OPEN": 0, "ACKNOWLEDGED": 1}
+_ALERT_LEVELS = {"CRITICAL": 0, "HIGH": 1, "WARNING": 2, "MEDIUM": 2, "LOW": 3, "INFO": 3}
+
+
 def _alert_json(item: AlertRecord) -> dict[str, object]:
     return {
         "alert_id": item.alert_id,
@@ -164,6 +168,15 @@ def _alert_json(item: AlertRecord) -> dict[str, object]:
         "disposition_evidence_ref": item.disposition_evidence_ref,
         "version": item.version,
     }
+
+
+def _alert_order(item: AlertRecord) -> tuple[int, float, str]:
+    """没确认的在前、确认了没处理的其次，这两类按严重程度；处理完的排最后，最近处理的在前。"""
+    state = _ALERT_STATES.get(str(_enum(item.status)), 2)
+    handled = item.resolved_at or item.suppressed_at
+    if state == 2:
+        return state, -handled.timestamp() if handled else 0.0, item.alert_id
+    return state, _ALERT_LEVELS.get(item.severity, 9), item.alert_id
 
 
 def install_phase3_routes(
@@ -836,22 +849,44 @@ def install_phase3_routes(
         principal=authenticated_dependency,
         limit: int = Query(50, ge=1, le=200),
         cursor: str | None = Query(None, max_length=256),
+        offset: int | None = Query(None, ge=0, le=10_000_000),
+        station_id: str | None = Query(None, max_length=128),
+        severity: str | None = Query(None, max_length=64),
+        status: str | None = Query(None, max_length=32),
+        q: str | None = Query(None, max_length=64),
     ):
-        candidates = repo.list_alerts()
+        # severity 可以给几个，用逗号隔开；给了 offset 就按页码取，总数在响应头 X-Total-Count
+        if offset is not None and cursor:
+            raise api_error(422, "VALIDATION_FAILED", "Use either offset or cursor.")
+        wanted, levels = (q or "").strip().casefold(), set(severity.split(",")) if severity else None
+        candidates = [
+            item
+            for item in repo.list_alerts()
+            if (station_id is None or item.station_id == station_id)
+            and (levels is None or item.severity in levels)
+            and (status is None or _enum(item.status) == status)
+            and any(wanted in text.casefold() for text in (item.message, item.alert_code, item.alert_id))
+        ]
         stations = {identifier: repo.get_station(identifier) for identifier in {item.station_id for item in candidates}}
         visible = [
             item
             for item in candidates
             if (station := stations[item.station_id]) and can_access_station(principal.user, station)
         ]
-        return page(
-            request,
-            visible,
-            key=lambda item: item.alert_id,
-            cursor=cursor,
-            limit=limit,
-            serializer=_alert_json,
-        )
+        if offset is None:
+            # 库里把两类事件各自排好再接起来，不是整体有序；按编号重排，游标翻页才不会漏
+            return page(
+                request,
+                sorted(visible, key=lambda item: item.alert_id),
+                key=lambda item: item.alert_id,
+                cursor=cursor,
+                limit=limit,
+                serializer=_alert_json,
+            )
+        visible.sort(key=_alert_order)
+        response = success(request, [_alert_json(item) for item in visible[offset : offset + limit]])
+        response.headers["X-Total-Count"] = str(len(visible))
+        return response
 
     def alert_station(alert_id: str) -> tuple[AlertRecord, StationRecord]:
         item = repo.get_alert(alert_id)
