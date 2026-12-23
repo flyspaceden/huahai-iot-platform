@@ -162,7 +162,7 @@ it('FarmWorkspace 批次入口使用专用详情且只读一次相同追溯响�
   }))
   render(<FarmWorkspace />)
   openCompany(company)
-  fireEvent.click(await screen.findByRole('button', { name: '批次与作业' }))
+  fireEvent.click(await screen.findByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '批次追溯' }))
   const list = await screen.findByRole('region', { name: '批次追溯' })
   fireEvent.click(await within(list).findByRole('button', { name: '查看详情' }))
   expect(await screen.findByRole('region', { name: '批次概况' })).toBeVisible()

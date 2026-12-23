@@ -59,6 +59,10 @@ function useEverything(client: FarmClient, path: string, refresh: number) {
   return { rows: mine.rows, trouble: mine.failed ? { failed: mine.failed, retry: () => { setState({ path, rows: null, failed: '' }); setRound(value => value + 1) } } : {} }
 }
 
+/** 一页里几张大表分标签看，一次只看一张；和 FarmPanel 配着用，id 前缀要一样。 */
+export function FarmTabs<T extends string>({ id, label, tabs, shown, disabled, onPick }: { id: string; label: string; tabs: ReadonlyArray<readonly [T, string]>; shown: T; disabled: boolean; onPick: (key: T) => void }) {
+  return <nav className="farm-tabs" aria-label={label}>{tabs.map(([key, text]) => <button key={key} type="button" id={id + '-tab-' + key} aria-controls={id + '-view-' + key} disabled={disabled} aria-current={shown === key ? 'page' : undefined} className={shown === key ? 'active' : ''} onClick={() => onPick(key)}>{text}</button>)}</nav>
+}
 /** 点到过的分类才去读，读过的留着；没点开的不白读。 */
 export function FarmPanel({ active, children, ...rest }: { active: boolean; id: string; 'aria-labelledby': string; children: ReactNode }) {
   const seen = useRef(active); if (active) seen.current = true
@@ -92,7 +96,7 @@ export function FarmEvents(props: ListProps) {
     filters: { event_type: { all: '全部作业', options: choose(eventTypes) }, unit_id: unitFilter(data, names), review_status: stateFilter, time: anyTime() },
     sorts: { occurred_at: { label: '发生时间', first: 'desc' }, unit_name: { label: unitWord(data) }, event_type: { label: '作业' } }, sort: { key: 'occurred_at', dir: 'desc' },
   })
-  return <Section title="逐次作业"><ListFrame list={list} label="作业" search="塘名、备注" empty="还没有作业记录"><Table label="逐次作业" columns={eventColumns(props)} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
+  return <Section title="逐次作业" heading={false}><ListFrame list={list} label="作业" search="塘名、备注" empty="还没有作业记录"><Table label="逐次作业" columns={eventColumns(props)} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
 }
 /** 概览只放最近 10 条，要找别的去“批次与作业”。 */
 export function RecentEvents({ onAll, ...props }: ListProps & { onAll: () => void }) {
@@ -124,7 +128,7 @@ export function FarmBatches({ client, data, names, refresh, onOpen }: ListProps)
     { key: 'status', title: '状态', width: 110, render: row => { const code = row.lifecycle_issue_state === 'CLOSURE_CONFLICT' ? 'CONFLICT' : str(row.status), [label, tone] = Object.hasOwn(batchStates, code) ? batchStates[code] : ['状态待核对', 'neutral' as Tone]; return <Pill tone={tone}>{label}</Pill> } },
     opener(onOpen),
   ]
-  return <Section title="批次追溯"><ListFrame list={list} label="批次" unit="批" search="批次号、品种" empty="还没有批次"><Table label="批次追溯" columns={columns} rows={list.rows} rowKey="batch_id" list={list} /></ListFrame></Section>
+  return <Section title="批次追溯" heading={false}><ListFrame list={list} label="批次" unit="批" search="批次号、品种" empty="还没有批次"><Table label="批次追溯" columns={columns} rows={list.rows} rowKey="batch_id" list={list} /></ListFrame></Section>
 }
 
 // ———————————————— 仓库 ————————————————
@@ -282,11 +286,11 @@ export function ReviewQueue({ client, data, names, refresh, onOpen }: ListProps)
     { key: 'state', title: '状态', width: 110, render: row => <RecordState row={row} /> },
     opener(onOpen),
   ]
-  return <Section title="待事后复核"><ListFrame list={list} label="待复核记录" search="塘名、提交人" empty="没有等着复核的记录"><Table label="待事后复核" columns={columns} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
+  return <Section title="待事后复核" heading={false}><ListFrame list={list} label="待复核记录" search="塘名、提交人" empty="没有等着复核的记录"><Table label="待事后复核" columns={columns} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
 }
 const materialReasons = ['WAREHOUSE_BALANCE_NEGATIVE', 'MATERIAL_USE_EXCEEDS_ISSUE', 'ALLOCATION_EXCEEDS_ISSUE', 'MATERIAL_USE_EXCEEDS_ALLOCATION']
 const reasons = ['UNIT_BALANCE_NEGATIVE', 'TRANSFER_QUANTITY_MISMATCH', 'CYCLE_CLOSED_WITH_RECORDED_BALANCE', 'REVERSED_SOURCE_BALANCE_NEGATIVE', ...materialReasons, 'SOURCE_BINDING_CHANGED', 'FEED_BEFORE_ISSUE', 'FEED_BEFORE_ALLOCATION', 'EVENT_BEFORE_CYCLE_START', 'EVENT_AFTER_CYCLE_END', 'CYCLE_START_AFTER_END', 'CYCLE_DATE_OVERLAP', 'INITIAL_SOURCE_VOIDED_WITH_DOWNSTREAM_FACTS', 'INITIAL_STOCK_SOURCE_REMOVED_WITH_FACTS', 'INITIAL_TRANSFER_SOURCE_REMOVED_WITH_FACTS', 'DOWNSTREAM_LINEAGE_SOURCE_CHANGED', 'LATE_DESTINATION_REOPENED', 'CLOSE_BASIS_REVOKED', 'CLOSURE_CONFLICT']
-export function Discrepancies({ client, data, names, refresh, onOpen }: ListProps) {
+export function Discrepancies({ client, data, names, refresh, onOpen, heading = true }: ListProps & { heading?: boolean }) {
   const company = data.organization.organization_id
   const list = useServerList({
     id: 'farm.discrepancies', scope: company, refresh, message: farmError, load: farmPage<Row>(client, client.organizationPath(company, '/discrepancies')), initial: { filters: { status: 'OPEN' } },
@@ -303,7 +307,7 @@ export function Discrepancies({ client, data, names, refresh, onOpen }: ListProp
     { key: 'status', title: '状态', width: 120, render: row => <Pill tone={row.status === 'OPEN' ? 'warn' : row.status === 'RESOLVED' ? 'ok' : 'neutral'}>{row.status === 'OPEN' ? '没解决' : row.status === 'RESOLVED' ? '已解决' : '状态待核对'}</Pill> },
     opener(onOpen),
   ]
-  return <Section title="账实差异"><ListFrame list={shown} label="账实差异" always empty={asOpened ? '没有要解决的差异' : '还没有账实差异'}><Table label="账实差异" columns={columns} rows={list.rows} rowKey={row => str(row.discrepancy_id) || str(row.record_id)} list={list} /></ListFrame></Section>
+  return <Section title="账实差异" heading={heading}><ListFrame list={shown} label="账实差异" always empty={asOpened ? '没有要解决的差异' : '还没有账实差异'}><Table label="账实差异" columns={columns} rows={list.rows} rowKey={row => str(row.discrepancy_id) || str(row.record_id)} list={list} /></ListFrame></Section>
 }
 
 // ———————————————— 任务 ————————————————
@@ -377,7 +381,7 @@ export function UnitRecords({ data, names, onDaily, onCycles }: { data: FarmBoot
     { key: 'name', title: word, minWidth: 150, render: row => str(row.name) || '名称未填写' }, ...base,
     { key: '_actions', title: '操作', width: 260, render: row => <div className="farm-row-actions"><Button size="sm" aria-label={'日汇总：' + str(row.name)} onClick={() => onDaily(row)}>日汇总</Button><Button size="sm" aria-label={'塘期与结束状态：' + str(row.name)} onClick={() => onCycles(row)}>塘期与结束状态</Button></div> },
   ]
-  return <Section title="日汇总与塘期"><ListFrame list={list} label={word} unit="个" search="名称、编号" empty={'还没有' + word}><Table label="日汇总与塘期" columns={columns} rows={list.rows} rowKey="unit_id" list={list} /></ListFrame></Section>
+  return <Section title="日汇总与塘期" heading={false}><ListFrame list={list} label={word} unit="个" search="名称、编号" empty={'还没有' + word}><Table label="日汇总与塘期" columns={columns} rows={list.rows} rowKey="unit_id" list={list} /></ListFrame></Section>
 }
 /** 左边基地和管理组，点一组右边只列这组；每个单元一行，常用的一个操作直接点，其余收进“更多”。 */
 type RowAct = MenuItem | false | null

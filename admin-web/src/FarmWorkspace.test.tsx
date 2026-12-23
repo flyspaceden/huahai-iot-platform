@@ -44,7 +44,7 @@ it.each(['permission', 'unit', 'actor', 'bootstrap403'].flatMap(loss => ['late',
     }
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总与塘期' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   if (phase === 'shown') await screen.findByRole('table', { name: '按日作业汇总' })
   else await waitFor(() => expect(release).toBeTypeOf('function'))
   changed = true
@@ -70,7 +70,7 @@ it.each([403, 404])('P9日汇总权限：再读时返回%s就清掉已显示的�
     if (path.includes('/units/pond/daily-totals')) return denied ? data({ reason_code: status === 403 ? 'SCOPE_FORBIDDEN' : 'RESOURCE_NOT_FOUND', message: '目标塘当前不可访问' }, status) : data({ items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: false, next_cursor: null })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总与塘期' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   await screen.findByRole('table', { name: '按日作业汇总' })
   denied = true
   fireEvent.click(screen.getByRole('button', { name: /^日汇总：/, hidden: true }))
@@ -90,7 +90,7 @@ it('P9日汇总权限：再读时断网，已显示的日汇总还在，可以�
     }
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总与塘期' }))
   const open = () => fireEvent.click(screen.getByRole('button', { name: /^日汇总：/, hidden: true }))
   open(); await screen.findByRole('cell', { name: '2026-11-08' })
   open(); expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0)
@@ -107,7 +107,7 @@ it('P9日汇总权限：仍授权的停用/已清塘目录不撤回历史页', a
     if (path.includes('/units/pond/daily-totals')) return new Promise<Response>(resolve => { release = resolve })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总与塘期' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   await waitFor(() => expect(release).toBeTypeOf('function'))
   inactive = true
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await Promise.resolve() })
@@ -128,7 +128,7 @@ it.each(['leave', 'company'])('P9日汇总权限：%s后迟到结果不打开旧
     if (path.includes('/units/pond/daily-totals')) return new Promise<Response>(resolve => { release = resolve })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总与塘期' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   await waitFor(() => expect(release).toBeTypeOf('function'))
   if (action === 'leave') fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))
   else openCompany(other)
@@ -178,7 +178,7 @@ it('P9只读展示：日汇总一次读全，在网页里新的在前、分页�
     if (path.includes('/units/pond/daily-totals')) { paths.push(path); return data({ items, has_more: false, next_cursor: null }) }
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总与塘期' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   const dialog = within(await screen.findByRole('dialog'))
   const rows = within(await dialog.findByRole('table', { name: '按日作业汇总' })).getAllByRole('row')
   expect(rows).toHaveLength(21); expect(rows[1]).toHaveTextContent('2026-11-08')
@@ -1168,7 +1168,7 @@ it.each([['IN', '转入'], ['OUT', '转出'], ['OBSERVATION', '观察'], ['UNREC
     return original(path, init)
   }))
   await selectCompany()
-  fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
+  fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总与塘期' }))
   expect(within(screen.getByRole('table', { name: '日汇总与塘期' })).getByText('IN', { exact: true })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   const dialog = await screen.findByRole('dialog')
