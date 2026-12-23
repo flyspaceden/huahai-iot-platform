@@ -28,7 +28,7 @@
 
 ## 当前线上（2026-12-09 08:06 CST）
 
-> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-23 08:35 CST 线上是：后端 main `719cfb8a`、release `farm-20261222-camera-ai`，网页 main `4b02004e`、入口 `index-Dh4TD8ky.js`。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
+> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-23 09:35 CST 线上是：后端 main `719cfb8a`、release `farm-20261222-camera-ai`，网页 main `bd80e3f8`、入口 `index-CA95rSpU.js`。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
 
 | 部分 | 当前版本 |
 |---|---|
@@ -117,6 +117,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 2026-12-23 | 后台窄窗口里地块名不再竖排，摄像头表格最右一列不再被截（PR #55，只有网页样式） | 网页 `bd80e3f8`；后端不变 | — | 不变 | `index-Dh4TD8ky.js` → `index-CA95rSpU.js` | 不变 | `deploy.py rollback web --name admin-narrow-web --date 20261223` |
 | 2026-12-23 | 后台窄窗口里基地列表的名称不再压到旁边一列（PR #53，只有网页样式） | 网页 `4b02004e`；后端不变 | — | 不变 | `index-E-ev4bHk.js` → `index-Dh4TD8ky.js` | 不变 | `deploy.py rollback web --name base-list-narrow-web --date 20261223` |
 | 2026-12-23 | 果园摄像头第 2 期：AI 看照片和存证（新任务 `huahai-farm-camera-ai` 已装，**AI 两个开关都关着**）；一起带上拍单识别认千位逗号的修复 | `719cfb8a` / `farm-20261222-camera-ai` | 153 | 中继、边缘各 +4 行（3 条 GET 和注释） | `index-CUslMFPK.js` → `index-E-ev4bHk.js` | 不变 | 先 `systemctl disable --now huahai-farm-camera-ai`，再 `deploy.py rollback web --name camera-ai-web --date 20261222`、`rollback backend --name camera-ai --date 20261222`；153 已写入每日摘要，退不掉，留着对旧代码无害 |
 | 2026-12-22 | 设备进出库第一步（进货、库存、出库；拍单识别没开）。07:17 第一次上线因函数重名后台停约 3 分钟、已撤回，改名后 09:26–09:30 重新上线 | `e6f322d1` / `farm-20261221-device-stock-2` | 151 | 中继、边缘各加 `/stock/` 29 行和一段传文件的 location | `index-rd1piaOO.js` → `index-CUslMFPK.js` | 不涉及 | `deploy.py rollback web --name device-stock-web`、`rollback backend --name device-stock-2`（都加 `--date 20261221 --yes`）；nginx 留着；151 只有台账全空才退得了，见 `DEPLOYMENT.md` 34.5 |
