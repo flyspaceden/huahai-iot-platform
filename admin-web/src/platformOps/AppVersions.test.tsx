@@ -29,3 +29,14 @@ it('点没升级的盒子：打开盒子页，同时换到那家公司', async (
   expect(changed).toHaveBeenCalledTimes(1)
   window.removeEventListener('popstate', changed)
 })
+
+it('没升级的很多：格子里只列几台，点开看全部，能搜', async () => {
+  const [row] = gatewayVersions()
+  api.read.mockResolvedValue([{ ...row, behind: Array.from({ length: 30 }, (_, index) => ({ ...row.behind[0], gateway_id: `g${index}`, name: `${index + 1} 号盒子` })) }])
+  render(<AppVersions />)
+  fireEvent.click(await screen.findByRole('button', { name: 'ED1 V2 没升级：看全部 30 台' }))
+  const drawer = within(await screen.findByRole('dialog', { name: 'ED1 V2 没升级' }))
+  expect(drawer.getAllByRole('button', { name: /号盒子$/ })).toHaveLength(20)
+  fireEvent.change(drawer.getByLabelText('搜索盒子'), { target: { value: '27 号' } })
+  expect(drawer.getAllByRole('button', { name: /号盒子$/ })).toHaveLength(1)
+})

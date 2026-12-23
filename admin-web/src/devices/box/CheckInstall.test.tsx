@@ -21,7 +21,7 @@ beforeEach(() => {
   request.mockReset().mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
     if (method === 'POST') { writes.push({ path, body: body! }); return { change_id: 'new' } }
     const url = new URL(path, 'http://x'), at = url.pathname.replace('/collection', '')
-    if (at === '/changes') return { items: [change(3, { review_status: 'PENDING', allowed_actions: ['REVIEW'] }), change(2, { reason: '别的盒子', expected: [other] })], has_more: false, next_cursor: null }
+    if (at === '/changes') return { items: [change(3, { review_status: 'PENDING', allowed_actions: ['REVIEW'] }), change(2, { reason: '别的盒子', expected: [other] })].filter(item => item.expected.some(value => value.id === url.searchParams.get('gateway_id'))), has_more: false, next_cursor: null }
     if (at === '/changes/change-1') return transfer
     if (at.endsWith('/pending-readings')) return { items: [{ event_id: 'e', gateway_id: ids.box, channel_id: 'c', observed_at: '2026-12-02T02:00:00Z', metric_code: 2, metric_name: null, unit: 'mg/L', value_text: '6.1', source_type: 'DEVICE' }], has_more: false, next_cursor: null }
     if (at.startsWith('/equipment/sensors/')) return { discrepancy: { change_ids: ['change-1'] } }
@@ -47,7 +47,7 @@ const click = async (name: string | RegExp) => fireEvent.click(await screen.find
 const reason = () => fireEvent.change(screen.getByLabelText('原因'), { target: { value: '核对过了' } })
 const save = (name = '保存') => fireEvent.click(screen.getByRole('button', { name }))
 
-it('对不上的排在最前，别的盒子的不列；待核对读数列出来', async () => {
+it('对不上的排在最前，只向接口要这台盒子的；待核对读数列出来', async () => {
   open()
   const rows = within(await screen.findByRole('region', { name: '安装记录' })).getAllByRole('listitem')
   expect(rows).toHaveLength(2)
@@ -111,9 +111,27 @@ it('有一条对不上的看不到：别的照常显示；翻页时登记变了�
   open()
   expect(await screen.findByText(/有对不上的记录你看不到/)).toBeVisible()
   expect(screen.getByText('换地方')).toBeVisible()
-  await click('看更多')
+  fireEvent.click(within(screen.getByRole('region', { name: '水质探头待核对的读数' })).getByRole('button', { name: '下一页' }))
   expect(await screen.findByText('7.2 mg/L')).toBeVisible()
   expect(screen.queryByText('6.1 mg/L')).toBeNull()
+})
+
+it('安装记录翻页；存完还在原来那一页', async () => {
+  const respond = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body) => {
+    if (!path.startsWith('/collection/changes?')) return respond(path, method, body)
+    return path.includes('cursor=next') ? { items: [change(4, { reason: '更早的一条', review_status: 'PENDING', allowed_actions: ['REVIEW'] })], has_more: false, next_cursor: null } : { items: [change(3)], has_more: true, next_cursor: 'next' }
+  })
+  open()
+  const region = within(await screen.findByRole('region', { name: '安装记录' }))
+  fireEvent.click(await region.findByRole('button', { name: '下一页' }))
+  expect(await region.findByText('更早的一条')).toBeVisible()
+  expect(region.queryByText('对不上')).toBeNull()
+  await click(/^复核换地方/)
+  reason(); save()
+  await screen.findByText('复核已存下')
+  expect(region.getByText('更早的一条')).toBeVisible()
+  expect(region.getByText('第 2 页')).toBeInTheDocument()
 })
 
 it('更正换盒：只列同一个基地的盒子；去向没改只更正时间，改了就带两边的设置版本', async () => {

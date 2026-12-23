@@ -3,13 +3,13 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../../api/farm'
 import { collectionInstant, collectionWall } from '../../collectionTime'
 import { useUnsavedGuard } from '../../companySelection'
-import { Button, Drawer, ErrorState, Loading, NumberField, Pill, Select, Textarea, TextField } from '../../design'
+import { Button, Drawer, ListFrame, NumberField, Pill, Select, Textarea, TextField, useServerList } from '../../design'
 import { plainError } from '../../pondBoard/api'
 import { probeReferenceName } from '../../probeReference'
 import { notFound, reasonOf, useCommand } from '../../useCommand'
 import { canDo, type BoxDetail, type DeviceAccess, type DeviceAction, type Expected, type ProbeDetail } from '../devices.api'
 import { unitText } from '../../insurerScreen/model'
-import { checkApi, type Candidate, type Change, type CheckAction, type Options, type PendingReading } from './checkInstall.api'
+import { checkApi, type Candidate, type Change, type CheckAction, type Options, type Page, type PendingReading } from './checkInstall.api'
 import { busCount, busLabel, when } from './Line'
 
 const KINDS: Record<string, string> = { DEPLOY: '换地方', RETIRE: '拆回或报废', REGISTER: '登记探头', TRANSFER: '探头换盒子', REMOVE: '取下探头', CONTROL_PAUSE: '暂停控制', CONTROL_RECONFIRM: '重新确认控制' }
@@ -23,17 +23,19 @@ type Props = { client: FarmClient; org: string; detail: BoxDetail; access: Devic
 type Work = { action: 'REGISTER'; change?: undefined } | { action: Exclude<CheckAction, 'REGISTER'>; change: Change }
 
 export default function CheckInstall({ client, org, detail, access, onClose, onChanged }: Props) {
-  const [work, setWork] = useState<Work | null>(null), [locked, setLocked] = useState(false), [notice, setNotice] = useState('')
+  const [work, setWork] = useState<Work | null>(null), [locked, setLocked] = useState(false), [notice, setNotice] = useState(''), [round, setRound] = useState(0)
   const doubtful = detail.probes.filter(probe => probe.needs_review)
   const open = (next: Work) => { setNotice(''); setWork(next) }
   return <Drawer open title={work ? TITLES[work.action] : '核对安装记录'} description={detail.box.name} onClose={onClose} closeDisabled={locked} closeOnScrim={false}>
-    {work ? <ChangeForm key={work.action + (work.change?.change_id ?? '')} client={client} org={org} detail={detail} action={work.action} change={work.change} onLocked={setLocked}
-      onCancel={() => setWork(null)} onDone={() => { setNotice(DONE[work.action]); setWork(null); onChanged() }} /> : <div className="box-check">
+    {work && <ChangeForm key={work.action + (work.change?.change_id ?? '')} client={client} org={org} detail={detail} action={work.action} change={work.change} onLocked={setLocked}
+      onCancel={() => setWork(null)} onDone={() => { setNotice(DONE[work.action]); setWork(null); setRound(value => value + 1); onChanged() }} />}
+    {/* 填表时列表留着不卸掉：存完、取消都回到原来那一页 */}
+    <div className="box-check" hidden={!!work}>
       {notice && <p role="status" className="box-notice">{notice}</p>}
-      {canDo(access, org, 'REGISTER') && <Unregistered client={client} org={org} detail={detail} onRegister={() => open({ action: 'REGISTER' })} />}
-      <Changes client={client} org={org} detail={detail} doubtful={doubtful} allowed={(change, action, need) => change.allowed_actions.includes(action) && canDo(access, org, need)} onOpen={(action, change) => open({ action, change })} />
-      {access.farm.has('iot.telemetry.read') && doubtful.map(probe => <PendingReadings key={probe.device_id} client={client} org={org} probe={probe} />)}
-    </div>}
+      {canDo(access, org, 'REGISTER') && <Unregistered key={round} client={client} org={org} detail={detail} onRegister={() => open({ action: 'REGISTER' })} />}
+      <Changes client={client} org={org} detail={detail} doubtful={doubtful} round={round} allowed={(change, action, need) => change.allowed_actions.includes(action) && canDo(access, org, need)} onOpen={(action, change) => open({ action, change })} />
+      {access.farm.has('iot.telemetry.read') && doubtful.map(probe => <PendingReadings key={probe.device_id} client={client} org={org} probe={probe} round={round} />)}
+    </div>
   </Drawer>
 }
 
@@ -60,84 +62,85 @@ function Unregistered({ client, org, detail, onRegister }: Pick<Props, 'client' 
 }
 const candidateText = (item: Candidate, count: number) => [item.name, busLabel(item.bus_id, count), `地址 ${item.modbus_address}`].filter(Boolean).join('，')
 
-function Changes({ client, org, detail, doubtful, allowed, onOpen }: Pick<Props, 'client' | 'org' | 'detail'> & {
+/** 只有游标的列表。翻页时登记变了、旧的翻页位置不能用：从第一页重读。 */
+function useCursorList<T>({ id, scope, refresh, failed, fetch }: { id: string; scope: string; refresh: string; failed: string; fetch: (limit: number, cursor?: string) => Promise<Page<T>> }) {
+  const restart = useRef(() => {})
+  const list = useServerList<Page<T>>({
+    id, scope, refresh, cursorOnly: true, message: reason => plainError(reason, failed),
+    load: ({ limit, cursor }) => fetch(limit, cursor).catch(reason => { if (cursor && reasonOf(reason) === 'CURSOR_INVALID') restart.current(); throw reason }),
+  })
+  restart.current = () => list.setPage(1)
+  // 没有搜索和筛选：不出工具条
+  return { ...list, all: 0 }
+}
+
+type Doubts = { rows: Change[]; /** 有对不上的看不到 */ hidden: boolean }
+function Changes({ client, org, detail, doubtful, round, allowed, onOpen }: Pick<Props, 'client' | 'org' | 'detail'> & {
   doubtful: ProbeDetail[]
+  /** 存过东西就加一，重读眼前这一页。 */
+  round: number
   allowed: (change: Change, action: CheckAction, need: DeviceAction) => boolean
   onOpen: (action: Exclude<CheckAction, 'REGISTER'>, change: Change) => void
 }) {
-  const [rows, setRows] = useState<Change[] | null>(null), [conflicts, setConflicts] = useState<string[]>([]), [hidden, setHidden] = useState(false)
-  const [cursor, setCursor] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const gatewayId = detail.box.gateway_id, probes = doubtful.map(probe => probe.device_id).join()
-  const ticket = useRef(0)
-  // 接口按公司列，这里只留和这台盒子有关的；换盒子的记录两台盒子都算
-  const load = useCallback(async (from = '') => {
-    const mine = ++ticket.current
-    setBusy(true); setError('')
-    let unseen = false
-    try {
-      const [page, ids] = await Promise.all([checkApi.changes(client, org, from), from ? Promise.resolve<string[]>([]) : Promise.all(probes.split(',').filter(Boolean).map(probe => checkApi.conflicts(client, org, probe).catch((reason): string[] => {
+  const [doubts, setDoubts] = useState<Doubts | null>(null), [problem, setProblem] = useState(''), [attempt, setAttempt] = useState(0)
+  const list = useCursorList<Change>({
+    id: 'devices.changes', scope: `${org}|${gatewayId}`, refresh: `${round}|${probes}`, failed: '安装记录没有读出来。',
+    fetch: (limit, cursor) => checkApi.changes(client, org, gatewayId, limit, cursor),
+  })
+  // 对不上的那几条可能很早，直接按编号读，排在最前
+  useEffect(() => {
+    let live = true
+    setProblem('')
+    const read = async (): Promise<Doubts> => {
+      let hidden = false
+      const ids = await Promise.all(probes.split(',').filter(Boolean).map(probe => checkApi.conflicts(client, org, probe).catch((reason): string[] => {
         // 只管一个基地的人看不到别的基地来的探头：少标几条，记录照样列
         if (!notFound(reason)) throw reason
-        unseen = true
+        hidden = true
         return []
-      }))).then(all => [...new Set(all.flat())])])
-      // 对不上的那几条可能很早，直接按编号读
-      const found = await Promise.all(ids.filter(id => !page.items.some(item => item.change_id === id)).map(id => checkApi.change(client, org, id).catch(reason => {
-        // 牵涉看不到的塘：只少这一条
-        if (notFound(reason)) return null
-        throw reason
       })))
-      const extra = found.filter(item => item !== null)
-      if (mine !== ticket.current) return
-      const fresh = [...extra, ...page.items.filter(item => ids.includes(item.change_id) || item.expected.some(value => value.kind === 'GATEWAY' && value.id === gatewayId))]
-      setRows(old => [...from && old || [], ...fresh.filter(item => !from || !old?.some(value => value.change_id === item.change_id))])
-      if (!from) { setConflicts(ids); setHidden(unseen || extra.length < found.length) }
-      setCursor(page.has_more ? page.next_cursor ?? '' : '')
-    } catch (reason) { if (mine !== ticket.current) return; if (from && reasonOf(reason) === 'CURSOR_INVALID') void load(); else setError(plainError(reason, '安装记录没有读出来。')) } finally { if (mine === ticket.current) setBusy(false) }
-  }, [client, org, gatewayId, probes])
-  useEffect(() => { void load(); return () => { ticket.current += 1 } }, [load])
-  if (!rows) return error ? <ErrorState message={error} onRetry={() => { void load() }} /> : <Loading />
-  const doubt = (change: Change) => conflicts.includes(change.change_id)
-  const sorted = [...rows].sort((a, b) => Number(doubt(b)) - Number(doubt(a)))
+      const rows = await Promise.all([...new Set(ids.flat())].map(id => checkApi.change(client, org, id).catch(reason => {
+        // 牵涉看不到的塘：只少这一条
+        if (!notFound(reason)) throw reason
+        hidden = true
+        return null
+      })))
+      return { rows: rows.filter(row => row !== null), hidden }
+    }
+    read().then(value => { if (live) setDoubts(value) }, reason => { if (live) setProblem(plainError(reason, '安装记录没有读出来。')) })
+    return () => { live = false }
+  }, [client, org, probes, round, attempt])
+  const pinned = doubts?.rows ?? [], isDoubt = (change: Change) => pinned.some(item => item.change_id === change.change_id)
+  const rows = [...(list.page === 1 ? pinned : []), ...list.rows.filter(change => !isDoubt(change))]
+  const shown = problem ? { ...list, failed: problem, retry: () => { setAttempt(value => value + 1); list.reload() } }
+    : list.failed ? list : !doubts ? { ...list, state: 'loading' as const } : list.state === 'empty' && rows.length ? { ...list, state: 'ready' as const } : list
   return <section aria-label="安装记录">
     <header><h3>安装记录</h3></header>
-    {hidden && <p className="box-error">有对不上的记录你看不到，请联系公司负责人。</p>}
-    {sorted.length > 0 && <ul className="box-changes">{sorted.map(change => {
+    {doubts?.hidden && <p className="box-error">有对不上的记录你看不到，请联系公司负责人。</p>}
+    {!(doubts?.hidden && shown.state === 'empty') && <ListFrame list={shown} label="安装记录" empty="还没有安装记录"><ul className="box-changes">{rows.map(change => {
       const voided = change.operation === 'VOID', review = REVIEWS[change.review_status]
       return <li key={change.change_id}>
-        <div><strong>{kindText(change)}</strong>{doubt(change) ? <Pill tone="warn">对不上</Pill> : voided ? <Pill>已撤销</Pill> : review && <Pill tone={change.review_status === 'VERIFIED' ? 'ok' : 'warn'}>{review}</Pill>}</div>
+        <div><strong>{kindText(change)}</strong>{isDoubt(change) ? <Pill tone="warn">对不上</Pill> : voided ? <Pill>已撤销</Pill> : review && <Pill tone={change.review_status === 'VERIFIED' ? 'ok' : 'warn'}>{review}</Pill>}</div>
         <span className="devices-muted ds-num">{when(change.occurred_at)}</span>
         {change.reason && <p>{change.reason}</p>}
         <div className="box-changes__actions">{ACTIONS.filter(([action, , need]) => allowed(change, action, need)).map(([action, label]) => <Button key={action} size="sm" aria-label={`${label}${kindText(change)} ${when(change.occurred_at)}`} onClick={() => onOpen(action, change)}>{label}</Button>)}</div>
       </li>
-    })}</ul>}
-    {!sorted.length && !cursor && !hidden && <p className="box-empty">还没有安装记录</p>}
-    {error && <p role="alert" className="box-error">{error}</p>}
-    {cursor && <Button variant="text" loading={busy} onClick={() => { void load(cursor) }}>看更早的</Button>}
+    })}</ul></ListFrame>}
   </section>
 }
 
 /** 最近 31 天里来源对不上、没有算进任何一口塘的读数。 */
-function PendingReadings({ client, org, probe }: Pick<Props, 'client' | 'org'> & { probe: ProbeDetail }) {
-  const [rows, setRows] = useState<PendingReading[] | null>(null), [cursor, setCursor] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
+function PendingReadings({ client, org, probe, round }: Pick<Props, 'client' | 'org'> & { probe: ProbeDetail; round: number }) {
   const [range] = useState(() => { const now = Date.now(); return { time_from: new Date(now - 31 * 86400_000).toISOString(), time_to: new Date(now).toISOString() } })
-  const ticket = useRef(0)
-  const load = useCallback(async (from = '') => {
-    const mine = ++ticket.current
-    setBusy(true); setError('')
-    try {
-      const page = await checkApi.pending(client, org, probe.device_id, range, from)
-      if (mine !== ticket.current) return
-      setRows(old => [...from && old || [], ...page.items]); setCursor(page.has_more ? page.next_cursor ?? '' : '')
-    } catch (reason) { if (mine !== ticket.current) return; if (from && reasonOf(reason) === 'CURSOR_INVALID') void load(); else setError(plainError(reason, '待核对的读数没有读出来。')) } finally { if (mine === ticket.current) setBusy(false) }
-  }, [client, org, probe.device_id, range])
-  useEffect(() => { void load(); return () => { ticket.current += 1 } }, [load])
+  const list = useCursorList<PendingReading>({
+    id: 'devices.pendingReadings', scope: `${org}|${probe.device_id}`, refresh: String(round), failed: '待核对的读数没有读出来。',
+    fetch: (limit, cursor) => checkApi.pending(client, org, probe.device_id, range, limit, cursor),
+  })
   const name = (row: PendingReading) => probeReferenceName(row.metric_code, row.source_type) ?? row.metric_name ?? probe.channels.find(channel => channel.metric_code === row.metric_code)?.label ?? `指标 ${row.metric_code}`
   return <section aria-label={`${probe.name}待核对的读数`}>
     <header><h3>{probe.name}待核对的读数</h3></header>
-    {rows ? rows.length ? <ul className="box-log">{rows.map(row => <li key={`${row.event_id}:${row.gateway_id}:${row.channel_id}`}><time className="ds-num devices-muted" dateTime={row.observed_at}>{when(row.observed_at)}</time><span>{name(row)}</span><b className="ds-num">{row.value_text === null ? '—' : `${row.value_text} ${unitText(row.unit)}`.trim()}</b></li>)}</ul> : <p className="box-empty">最近 31 天没有</p> : !error && <Loading />}
-    {error && <p role="alert" className="box-error">{error}<Button size="sm" onClick={() => { void load(rows ? cursor : '') }}>重新读取</Button></p>}
-    {cursor && !error && <Button variant="text" loading={busy} onClick={() => { void load(cursor) }}>看更多</Button>}
+    <ListFrame list={list} label={`${probe.name}待核对的读数`} empty="最近 31 天没有"><ul className="box-log">{list.rows.map(row => <li key={`${row.event_id}:${row.gateway_id}:${row.channel_id}`}><time className="ds-num devices-muted" dateTime={row.observed_at}>{when(row.observed_at)}</time><span>{name(row)}</span><b className="ds-num">{row.value_text === null ? '—' : `${row.value_text} ${unitText(row.unit)}`.trim()}</b></li>)}</ul></ListFrame>
   </section>
 }
 

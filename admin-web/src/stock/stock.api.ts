@@ -118,6 +118,20 @@ async function list<T extends { items: unknown[] }>(path: string): Promise<T> {
 const post = <T,>(path: string, body: Record<string, unknown>, key: string) => explained(current().write<T>(path, 'POST', body, key))
 const patch = <T,>(path: string, body: Record<string, unknown>, key: string) => explained(current().write<T>(path, 'PATCH', body, key))
 
+/** 按页给的接口一直读到最后一页：搜索、排序、合计要用全部。 */
+async function everyPage<T>(load: (after: string) => Promise<Page<T>>): Promise<T[]> {
+  const items: T[] = [], cursors = new Set<string>()
+  for (let after = '';;) {
+    const page = await load(after)
+    items.push(...page.items)
+    if (!page.next) return items
+    if (cursors.has(page.next)) throw new Error('STOCK_RESPONSE_INVALID')
+    cursors.add(page.next)
+    after = page.next
+  }
+}
+const ALL = 500
+
 export type DeviceFilter = { model_id?: string; state?: string; organization_id?: string; q?: string; after?: string; limit?: number }
 export const stockApi = {
   models: () => list<Models>('/stock/models'),
@@ -126,17 +140,20 @@ export const stockApi = {
   adjustPart: (id: string, body: { delta: string; reason: string }, key: string) => post<Model>(`/stock/models/${seg(id)}/adjustments`, body, key),
 
   devices: (filter: DeviceFilter) => list<Page<Device>>('/stock/devices' + query(filter)),
+  allDevices: () => everyPage(after => stockApi.devices({ after, limit: ALL })),
   device: (code: string) => read<DeviceDetail>(`/stock/devices/${seg(code)}`),
   updateDevice: (code: string, body: { factory_serial: string | null; expected_version: number }, key: string) => patch<DeviceDetail>(`/stock/devices/${seg(code)}`, body, key),
   deviceState: (code: string, body: { action: DeviceAction; reason: string; expected_version: number }, key: string) => post<DeviceDetail>(`/stock/devices/${seg(code)}/state`, body, key),
 
-  receipts: (after?: string, contract_no?: string) => list<Page<ReceiptRow>>('/stock/receipts' + query({ after, contract_no })),
+  receipts: (after?: string, contract_no?: string, limit?: number) => list<Page<ReceiptRow>>('/stock/receipts' + query({ after, contract_no, limit })),
+  allReceipts: () => everyPage(after => stockApi.receipts(after, '', ALL)),
   receipt: (id: string) => read<Receipt>(`/stock/receipts/${seg(id)}`),
   createReceipt: (body: ReceiptInput, key: string) => post<Receipt>('/stock/receipts', body, key),
   updateReceipt: (id: string, body: SlipPatch & { expected_version: number }, key: string) => patch<Receipt>(`/stock/receipts/${seg(id)}`, body, key),
   voidReceipt: (id: string, body: { reason: string; expected_version: number }, key: string) => post<Receipt>(`/stock/receipts/${seg(id)}/void`, body, key),
 
-  shipments: (after?: string, contract_no?: string) => list<Page<ShipmentRow>>('/stock/shipments' + query({ after, contract_no })),
+  shipments: (after?: string, contract_no?: string, limit?: number) => list<Page<ShipmentRow>>('/stock/shipments' + query({ after, contract_no, limit })),
+  allShipments: () => everyPage(after => stockApi.shipments(after, '', ALL)),
   shipment: (id: string) => read<Shipment>(`/stock/shipments/${seg(id)}`),
   createShipment: (body: ShipmentInput, key: string) => post<Shipment>('/stock/shipments', body, key),
   updateShipment: (id: string, body: SlipPatch & { expected_version: number }, key: string) => patch<Shipment>(`/stock/shipments/${seg(id)}`, body, key),

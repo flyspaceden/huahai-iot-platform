@@ -1,6 +1,6 @@
 // 核对页的明细：每行一个型号、数量、单价；新型号和套装在行里当场填；不计入库存的单独列在下面。
-import { useState, type ReactNode } from 'react'
-import { Button, Dialog, IconButton, NumberField, Select, Textarea, TextField } from '../design'
+import { useRef, useState, type ReactNode } from 'react'
+import { Button, Dialog, IconButton, NumberField, PAGE_SIZES, Pagination, Select, Textarea, TextField } from '../design'
 import { blankLine, editLine, suggestModel, unitOf, usable, type Issue, type Line, type ModelDraft } from './match'
 import { moneyText, quantityText } from './money'
 import { useCommand } from '../useCommand'
@@ -22,8 +22,21 @@ function sourceText(line: Line): string {
   return source ? [source.name || '（品名看不清）', source.quantity !== null && quantityText(source.quantity) + (source.unit ?? ''), source.amount && moneyText(source.amount)].filter(Boolean).join('　') : ''
 }
 
-export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPage, onModel, extra }: {
-  purpose: Purpose; lines: Line[]; models: Model[]; issues: Issue[]
+/** 明细分页。lines 在表单手里，翻页不会丢掉填了一半的；reveal 翻到某一行所在的页，那一行刚加上也行。 */
+export type LinePages = { keys: string[]; page: number; size: number; sizes: readonly number[]; reveal: (key: string) => void; turn: (page: number) => void; resize: (size: number) => void }
+export function useLinePages(lines: Line[]): LinePages {
+  const [at, setAt] = useState<string | number>(1), [wanted, setSize] = useState(PAGE_SIZES[0]), last = useRef(1)
+  const keys = lines.filter(line => line.target.type !== 'SKIP').map(line => line.key), found = typeof at === 'string' ? keys.indexOf(at) : -1
+  // 超过 7 页翻页条会带上“跳到第几页”，那是个表单，不能放进核对页的表单里：行很多时不给小的那几档
+  const enough = PAGE_SIZES.filter(item => keys.length <= item * 7), sizes = enough.length ? enough : [Math.ceil(keys.length / 7)], size = sizes.includes(wanted) ? wanted : sizes[0]
+  // 那一行去掉了：留在原来的页
+  const page = Math.min(Math.max(1, Math.ceil(keys.length / size)), typeof at === 'number' ? at : found >= 0 ? Math.floor(found / size) + 1 : last.current)
+  last.current = page
+  return { keys, page, size, sizes, reveal: setAt, turn: setAt, resize: next => { setAt(keys[(page - 1) * size] ?? 1); setSize(next) } }
+}
+
+export function LineEditor({ purpose, lines, pages, models, issues, onChange, onFocusPage, onModel, extra }: {
+  purpose: Purpose; lines: Line[]; pages: LinePages; models: Model[]; issues: Issue[]
   onChange: (change: (lines: Line[]) => Line[]) => void
   /** 光标到了某一行：原图换到那一页。 */
   onFocusPage?: (pageNo: number) => void
@@ -34,7 +47,10 @@ export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPa
 }) {
   const edit = (line: Line, change: Partial<Line>, field: string) => onChange(all => editLine(all, line.key, change, field))
   const [making, setMaking] = useState<((model: Model) => void) | null>(null)
-  const counted = lines.filter(line => line.target.type !== 'SKIP'), skipped = lines.filter(line => line.target.type === 'SKIP')
+  const root = useRef<HTMLDivElement>(null), { page, size } = pages
+  const turn = (next: number) => { pages.turn(next); root.current?.scrollIntoView?.({ block: 'start' }) }
+  const add = () => { const line = blankLine(); onChange(all => [...all, line]); pages.reveal(line.key) }
+  const counted = lines.filter(line => line.target.type !== 'SKIP'), shown = counted.slice((page - 1) * size, page * size), skipped = lines.filter(line => line.target.type === 'SKIP')
   const choose = (line: Line, value: string) => edit(line, {
     target: value === 'NEW' ? { type: 'NEW', model: suggestModel(line.source) }
       : value === 'BUNDLE' ? { type: 'BUNDLE', items: [{ model_id: '', quantity: '1' }] }
@@ -42,14 +58,14 @@ export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPa
     pinned: [], excluded: [], replaces: {}, unpaired: [],
   }, 'target')
 
-  return <div className="stock-lines">
+  return <div className="stock-lines" ref={root}>
     {['pages', 'lines'].map(path => issues.find(issue => issue.path === path)).map(issue => issue && <p key={issue.path} className="stock-notice" data-tone="warn">{issue.text}</p>)}
-    {issues.filter(issue => issue.path === 'count').map(issue => <p key={issue.path} className="stock-notice" data-tone="warn" data-check="stop" tabIndex={-1}>{issue.text}</p>)}
-    {counted.map(line => {
+    {issues.filter(issue => issue.path === 'count').map(issue => <p key={issue.path} className="stock-notice" data-tone="warn" data-path={issue.path} data-check="stop" tabIndex={-1}>{issue.text}</p>)}
+    {shown.map(line => {
       const { target } = line, model = target.type === 'MODEL' ? models.find(item => item.model_id === target.model_id) : undefined
       const kind = target.type === 'NEW' ? target.model.kind : model?.kind, unit = target.type === 'BUNDLE' ? '套' : target.type === 'NEW' ? target.model.unit : model?.unit ?? line.source?.unit ?? ''
       const raw = sourceText(line)
-      return <article key={line.key} className="stock-line" aria-label={line.source?.name || model?.name || '一行明细'} onFocus={() => { if (line.source) onFocusPage?.(line.source.page_no) }}>
+      return <article key={line.key} data-line={line.key} className="stock-line" aria-label={line.source?.name || model?.name || '一行明细'} onFocus={() => { if (line.source) onFocusPage?.(line.source.page_no) }}>
         {raw && <p className="stock-line__raw">{raw}</p>}
         <div className="stock-line__main">
           <Check path={`${line.key}.target`} issues={issues}>{hint => <Select label="型号" placeholder="请选择" hint={hint} value={target.type === 'MODEL' ? target.model_id : target.type === 'UNSET' ? '' : target.type}
@@ -82,10 +98,11 @@ export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPa
         {extra?.(line)}
       </article>
     })}
-    <div><Button onClick={() => onChange(all => [...all, blankLine()])}>加一行</Button></div>
+    <Pagination className="stock-pager" label="明细" unit="行" page={page} pageSize={size} total={counted.length} sizes={pages.sizes} onPage={turn} onPageSize={pages.resize} />
+    <div><Button onClick={add}>加一行</Button></div>
     {skipped.length > 0 && <section className="stock-skipped" aria-label="没有计入库存">
       <h3>没有计入库存</h3>
-      <ul>{skipped.map(line => <li key={line.key}><span>{sourceText(line)}</span><Button size="sm" onClick={() => edit(line, { target: { type: 'UNSET' } }, 'target')}>计入</Button></li>)}</ul>
+      <ul>{skipped.map(line => <li key={line.key}><span>{sourceText(line)}</span><Button size="sm" onClick={() => { edit(line, { target: { type: 'UNSET' } }, 'target'); pages.reveal(line.key) }}>计入</Button></li>)}</ul>
     </section>}
     {making && <NewModelDialog onClose={() => setMaking(null)} onMade={model => { setMaking(null); making(model) }} />}
   </div>

@@ -36,7 +36,7 @@ beforeEach(() => {
       orders = orders.map(order => ({ ...order, status: 'DONE', resolution: body!.resolution, closed_at: '2026-12-16T03:00:00Z', version: 2 }))
       return orders[0]
     }
-    if (path.includes('/device-work-orders')) return { items: orders.filter(order => (order.status === 'DONE') === path.includes('status=DONE')), scope: 'COMPANY' }
+    if (path.includes('/device-work-orders')) { const from = Number(new URL(path, 'http://x').searchParams.get('offset')); return { items: orders.slice(from, from + 200), total: orders.length, scope: 'COMPANY' } }
     return /\/device-board\/[^?]/.test(path) ? boxDetail() : deviceBoard([boxRow('NORMAL'), probe])
   })
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(request as never)
@@ -47,7 +47,7 @@ it.each([['修好了', 'FIXED'], ['检查没问题', 'NO_FAULT']])('%s：只记�
   await finish(boxOrder, label)
   expect(sent()).toHaveLength(1)
   expect(sent()[0][2]).toMatchObject({ action: 'COMPLETE', resolution, expected_version: 1 })
-  expect(await screen.findByRole('region', { name: '处理过的' })).toHaveTextContent(label)
+  expect(await screen.findByText(label)).toBeVisible()
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
@@ -91,7 +91,7 @@ it.each([['报废', 'devices', null], ['换了新的', 'add-probe', ids.box]])('
 
 it('没有后续权限的只关单', async () => {
   await finish(probeOrder, '报废', deviceAccess([], ['collection.read', 'collection.deploy']))
-  expect(await screen.findByRole('region', { name: '处理过的' })).toHaveTextContent('报废')
+  expect(await screen.findByText('报废')).toBeVisible()
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
@@ -101,4 +101,15 @@ it('从维修单打开盒子：记着是从维修单来的', async () => {
   expect([param('workspace'), param('device_id'), param('device_view')]).toEqual(['device', ids.box, 'orders'])
   openDevice(null)
   expect([param('workspace'), param('device_view')]).toEqual(['devices', 'orders'])
+})
+
+it('超过 200 张也全读到；分待修和处理过的，能搜塘和问题，能翻页', async () => {
+  orders = [workOrder(), ...Array.from({ length: 230 }, (_, index) => workOrder({ order_id: 'done-' + index, title: `老问题${index + 1}`, status: 'DONE', resolution: 'FIXED', closed_at: new Date(Date.UTC(2026, 10, 30) - index * 3_600_000).toISOString() }))]
+  render(<WorkOrders client={new FarmClient()} org={ids.org} access={equipmentAccess()} />)
+  expect(await screen.findByRole('radio', { name: /^处理过的/ })).toHaveTextContent('230')
+  expect(screen.getAllByRole('listitem')).toHaveLength(20)
+  expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('指示灯不亮')
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索维修单' }), { target: { value: '1号塘 老问题230' } })
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  expect(screen.getByRole('listitem')).toHaveTextContent('老问题230')
 })

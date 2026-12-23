@@ -5,7 +5,7 @@ import { TextField, NumberField } from '../design'
 import { shanghaiToday } from '../labDocumentCategory'
 import { useCommand } from '../useCommand'
 import { useFreshDocument } from './freshDocument'
-import { Check, LineEditor } from './LineEditor'
+import { Check, LineEditor, useLinePages } from './LineEditor'
 import { blankLine, codeCount, findIssues, learned, LIMITS, linesFrom, linesOf, receiptLines, remaining, reviewTotal, settleModel, type Header, type Line } from './match'
 import { readMoney } from './money'
 import { ReviewFrame } from './ReviewFrame'
@@ -25,6 +25,7 @@ export function ReceiptForm({ doc: opened, from, stock, viewer, onFocusPage, onD
     const rest = from && doc ? remaining(all, doc.used_by.filter(slip => slip.status === 'ACTIVE').flatMap(slip => slip.lines), models) : all
     return rest.length || read ? rest : [blankLine()]
   })
+  const pages = useLinePages(lines)
   const [day, setDay] = useState(() => redo ? from.received_on : shanghaiToday()), [note, setNote] = useState(redo ? from.note ?? '' : ''), [touched, setTouched] = useState(false), [problem, setProblem] = useState('')
   const command = useCommand()
   useUnsavedGuard(!!doc || redo || touched)
@@ -57,7 +58,7 @@ export function ReceiptForm({ doc: opened, from, stock, viewer, onFocusPage, onD
     }, key))
     if (saved) onDone(saved)
   }
-  return <ReviewFrame document={doc} viewer={viewer} issues={issues} total={sum.total} complete={sum.complete} submitLabel={codes ? `确认进货，生成 ${codes} 个编号` : '确认进货'}
+  return <ReviewFrame document={doc} viewer={viewer} issues={issues} pages={pages} total={sum.total} complete={sum.complete} submitLabel={codes ? `确认进货，生成 ${codes} 个编号` : '确认进货'}
     busy={command.busy || checking} uncertain={command.uncertain} error={command.error || problem} onSubmit={() => { void submit() }}>
     <div className="stock-head">
       <Check path="party" issues={issues}>{hint => <TextField label="供应商" maxLength={128} hint={hint} value={header.party} onChange={event => put({ party: event.target.value }, 'party')} />}</Check>
@@ -65,7 +66,7 @@ export function ReceiptForm({ doc: opened, from, stock, viewer, onFocusPage, onD
       <TextField label="进货日期" type="date" required value={day} onChange={event => { setTouched(true); setDay(event.target.value) }} />
       <Check path="total_amount" issues={issues}>{hint => <NumberField label="合同总金额" unit="元" hint={hint} value={header.total_amount} onChange={event => put({ total_amount: event.target.value }, 'total_amount')} />}</Check>
     </div>
-    <LineEditor purpose="RECEIPT" lines={lines} models={models} issues={issues} onFocusPage={onFocusPage} onChange={change => { setTouched(true); setLines(change) }} onModel={model => setModels(old => [...old, model])} />
+    <LineEditor purpose="RECEIPT" lines={lines} pages={pages} models={models} issues={issues} onFocusPage={onFocusPage} onChange={change => { setTouched(true); setLines(change) }} onModel={model => setModels(old => [...old, model])} />
     <TextField label="备注" maxLength={500} value={note} onChange={event => { setTouched(true); setNote(event.target.value) }} />
   </ReviewFrame>
 }

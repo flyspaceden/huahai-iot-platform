@@ -120,6 +120,8 @@ export type WorkOrder = {
   resolution_note?: string | null
 }
 
+type OrderPage = { items: WorkOrder[]; total: number; scope: 'COMPANY' | 'PONDS' }
+
 /* —— 取下、换盒、换新盒子 —— */
 /** pending_reason：登记好了，这台盒子的设置还没存上的原因。 */
 export type BoxChange = { change_id: string | null; boxes: Array<{ gateway_id: string; saved: boolean; pending_reason: string | null }> }
@@ -237,8 +239,18 @@ export const devicesApi = {
   board: (client: FarmClient, org: string, scrapped = false) => read<DeviceBoard>(client, org, '/device-board' + (scrapped ? '?include_scrapped=true' : '')),
   box: (client: FarmClient, org: string, gatewayId: string) => read<BoxDetail>(client, org, '/device-board/' + id(gatewayId)),
 
-  orders: (client: FarmClient, org: string, status: 'ACTIVE' | 'DONE', limit?: number) =>
-    read<{ items: WorkOrder[]; scope: 'COMPANY' | 'PONDS' }>(client, org, '/device-work-orders?status=' + status + (limit ? '&limit=' + limit : '')),
+  /** 没处理完的有几张：只要总数，不取内容。 */
+  openOrders: async (client: FarmClient, org: string) => (await read<OrderPage>(client, org, '/device-work-orders?status=ACTIVE&limit=1&offset=0')).total,
+  /** 全部维修单：没处理完的在前，处理过的按关单时间倒序。接口一次最多 200 张，读到总数为止。 */
+  orders: async (client: FarmClient, org: string) => {
+    const found = new Map<string, WorkOrder>()
+    for (let offset = 0; ;) {
+      const page = await read<OrderPage>(client, org, '/device-work-orders?limit=200&offset=' + offset)
+      page.items.forEach(order => found.set(order.order_id, order))
+      offset += page.items.length
+      if (!page.items.length || offset >= (page.total ?? 0)) return [...found.values()]
+    }
+  },
   report: (client: FarmClient, org: string, body: { device_kind: 'GATEWAY' | 'SENSOR'; device_id: string; title: string; detail?: string }, key: string) =>
     send<WorkOrder>(client, org, '/device-work-orders', key, body),
   completeOrder: (client: FarmClient, org: string, order: { order_id: string; version: number }, resolution: Resolution, key: string) =>
@@ -293,9 +305,10 @@ export const devicesApi = {
   settleModelRequest: (requestId: string, body: ModelRequestSettlement, key: string) =>
     checked(adminApi.mutate<ModelRequest>('/device-platform/sensor-model-requests/' + id(requestId), 'PATCH', body, { idempotencyKey: key }), value => typeof value.request_id === 'string'),
   gatewayVersions: () => adminApi.read<GatewayVersions[]>('/device-platform/gateway-versions'),
-  platformGateways: ({ q, problem, cursor }: { q?: string; /** 只看没装完的和离线的 */ problem?: boolean; cursor?: string } = {}) => {
-    const query = new URLSearchParams({ ...(q ? { q } : {}), ...(problem ? { problem: 'true' } : {}), ...(cursor ? { cursor } : {}) })
-    return adminApi.read<{ items: PlatformGateway[]; next_cursor: string | null }>('/device-platform/gateways' + (query.size ? '?' + query : ''))
+  /** problem：true 只看没装完的和离线的，false 看全部；不给时后端没搜就按 true、搜了就按 false。 */
+  platformGateways: ({ q, problem, cursor, limit, signal }: { q?: string; problem?: boolean; cursor?: string; limit?: number; signal?: AbortSignal } = {}) => {
+    const query = new URLSearchParams({ ...(q ? { q } : {}), ...(problem === undefined ? {} : { problem: String(problem) }), ...(limit ? { limit: String(limit) } : {}), ...(cursor ? { cursor } : {}) })
+    return adminApi.read<{ items: PlatformGateway[]; next_cursor: string | null }>('/device-platform/gateways' + (query.size ? '?' + query : ''), ...(signal ? [signal] : []))
   },
   platformAction: (gatewayId: string, body: PlatformActionBody, key: string) =>
     checked(adminApi.mutate<PlatformActionResult>(`/device-platform/gateways/${id(gatewayId)}/actions`, 'POST', body, { version: body.version, idempotencyKey: key }), value => Array.isArray(value.gateway?.actions)),

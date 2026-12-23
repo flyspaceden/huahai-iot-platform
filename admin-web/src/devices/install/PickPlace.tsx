@@ -1,11 +1,12 @@
-// 放在哪：按基地列出在用的塘和地块，最后一项是直接装在基地上。只有一个基地时直接展开，多个时点开再读。
+// 放在哪：按基地列出在用的塘和地块，最后一项是直接装在基地上。只有一个基地时直接展开，多个时点开再读；塘很多时能搜，搜的时候各基地都读出来找。
 import { useEffect, useState } from 'react'
 import type { AdminPond } from '../../AdminPondContext'
 import type { FarmClient } from '../../api/farm'
-import { Button, EmptyState, ErrorState, Loading } from '../../design'
+import { Button, compareValues, EmptyState, ErrorState, Loading } from '../../design'
 import { devicesApi } from '../devices.api'
 import { notFound, placesApi, type Base, type BaseDetail, type Unit } from '../../places/places.api'
 import type { Station } from '../../types'
+import { MANY, matches, PickSearch } from '../PickList'
 import './install.css'
 
 /** 装在哪口塘、哪块地；形状就是塘上下文要的。 */
@@ -46,7 +47,7 @@ export async function findPlace(client: FarmClient, org: string, unitId: string,
 
 /** stationId：先展开这个基地；within：只列这个基地；onBase：可以选直接装在基地上（要管整个基地）。 */
 export function PickPlace({ client, org, stationId, within = false, onPick, onBase }: { client: FarmClient; org: string; stationId?: string | null; within?: boolean; onPick: (place: InstallPlace) => void; onBase?: (stationId: string) => void }) {
-  const [bases, setBases] = useState<Base[] | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
+  const [bases, setBases] = useState<Base[] | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0), [query, setQuery] = useState('')
   useEffect(() => {
     let live = true
     setFailed(false)
@@ -59,11 +60,14 @@ export function PickPlace({ client, org, stationId, within = false, onPick, onBa
   if (failed) return <ErrorState title="基地没有读出来" compact onRetry={() => setAttempt(value => value + 1)} />
   if (!bases) return <Loading compact />
   if (!bases.length) return <EmptyState title="还没有塘或地块" compact action={<a className="ds-btn ds-btn--primary" href={'/?' + new URLSearchParams({ workspace: 'stations', company_id: org })}><span className="ds-btn__label">去建塘或地块</span></a>} />
-  return <div className="add-box-bases">{bases.map(base => <BaseUnits key={base.station_id} client={client} org={org} base={base} only={bases.length === 1} near={base.station_id === stationId} onPick={onPick} onBase={onBase} />)}</div>
+  const all = <div className="add-box-bases">{bases.map(base => <BaseUnits key={base.station_id} client={client} org={org} base={base} query={query.trim()} only={bases.length === 1} near={base.station_id === stationId} onPick={onPick} onBase={onBase} />)}
+    {query.trim() && <p role="status" className="add-box-none pick-list__none">没有找到</p>}</div>
+  if (bases.length <= MANY && bases.reduce((sum, base) => sum + base.pond_count + base.field_count, 0) <= MANY) return all
+  return <div className="pick-list"><PickSearch label={bases.length > 1 ? '塘、地块、基地' : '塘或地块'} value={query} onChange={setQuery} /><div className="pick-list__scroll">{all}</div></div>
 }
 
-function BaseUnits({ client, org, base, only, near, onPick, onBase }: { client: FarmClient; org: string; base: Base; only: boolean; near: boolean; onPick: (place: InstallPlace) => void; onBase?: (stationId: string) => void }) {
-  const [open, setOpen] = useState(only || near), [detail, setDetail] = useState<BaseDetail | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
+function BaseUnits({ client, org, base, query, only, near, onPick, onBase }: { client: FarmClient; org: string; base: Base; query: string; only: boolean; near: boolean; onPick: (place: InstallPlace) => void; onBase?: (stationId: string) => void }) {
+  const [picked, setOpen] = useState(only || near), open = picked || !!query, [detail, setDetail] = useState<BaseDetail | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!open) return
     let live = true
@@ -71,10 +75,14 @@ function BaseUnits({ client, org, base, only, near, onPick, onBase }: { client: 
     placesApi.base(client, org, base.station_id).then(result => { if (live) setDetail(result) }, () => { if (live) setFailed(true) })
     return () => { live = false }
   }, [client, org, base.station_id, open, attempt])
-  const units = detail?.units.filter(unit => unit.status === 'ACTIVE'), canBase = !!onBase && !!detail?.whole_station
+  // 搜的是基地名时，这个基地的全列
+  const hit = (...texts: Array<string | null>) => !query || matches(query, [base.name, ...texts])
+  const units = detail?.units.filter(unit => unit.status === 'ACTIVE' && hit(unit.name, unit.code)).sort((a, b) => compareValues(a.name || a.code, b.name || b.code, 'asc'))
+  const canBase = !!onBase && !!detail?.whole_station && hit(ON_BASE)
+  if (query && units && !failed && !units.length && !canBase) return null
   return <section>
     {only ? <h2 className="add-box-base">{base.name}</h2>
-      : <Button variant="text" aria-expanded={open} onClick={() => setOpen(value => !value)}>{base.name}</Button>}
+      : <Button variant="text" aria-expanded={open} disabled={!!query} onClick={() => setOpen(value => !value)}>{base.name}</Button>}
     {open && (failed ? <ErrorState title="塘和地块没有读出来" compact onRetry={() => setAttempt(value => value + 1)} />
       : !detail || !units ? <Loading compact />
         : !units.length && !canBase ? <p className="add-box-none">没有在用的塘或地块</p>

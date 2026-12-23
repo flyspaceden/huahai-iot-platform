@@ -108,6 +108,15 @@ it('从设备页进来：一个基地直接展开，多个基地点开再读', a
   fireEvent.click(other)
   expect(await button('2 号塘')).toBeVisible()
 })
+it('塘很多时能搜：没点开的基地也找得到', async () => {
+  oneBase = false
+  const many = [base(ids.station, '甲基地', Array.from({ length: 14 }, (_, index) => unit('m' + index, `甲${index + 1} 号塘`))), base(ids.otherStation, '乙基地', [unit(ids.otherUnit, '2 号塘')])]
+  request.mockImplementation(async (path: string) => path === '/bases' ? { items: many } : many.find(item => path.endsWith(item.station_id)))
+  open('')
+  fireEvent.change(await screen.findByRole('searchbox'), { target: { value: '乙基地 2号' } })
+  expect(await button('2 号塘')).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('button', { name: '甲基地' })).toBeNull())
+})
 it('直接装在基地上：选“基地气象站”，登记带着基地那个编号；刷新还在；装好去加气象站', async () => {
   const first = open('&template=WEATHER')
   fireEvent.click(await button('基地气象站'))

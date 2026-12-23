@@ -1,17 +1,20 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { forgetLists } from '../design/useListView'
 import StockPage from './StockPage'
 import { createDemoStockTransport, setStockTransport, stockApi, type StockTransport } from './stock.api'
 
 let writes: Array<{ path: string; body: Record<string, unknown>; key: string }>, fail: ((path: string) => unknown) | null
-beforeEach(() => {
-  const demo = createDemoStockTransport()
-  writes = []; fail = null
+const start = (bulk: boolean) => {
+  const demo = createDemoStockTransport({ bulk })
   const transport: StockTransport = {
     ...demo,
     write: async (path, method, body, key) => { writes.push({ path, body, key }); const reason = fail?.(path); if (reason) throw reason; return demo.write(path, method, body, key) },
     file: async () => new Blob(['x']),
   }
   setStockTransport(transport)
+}
+beforeEach(() => {
+  writes = []; fail = null; forgetLists(); start(false)
   vi.stubGlobal('scrollTo', vi.fn())
   URL.createObjectURL = vi.fn(() => 'blob:page'); URL.revokeObjectURL = vi.fn()
 })
@@ -52,7 +55,7 @@ it('进货核对：打开就填好，光标在第一处要看的地方；选新�
 it('出库：选型号和台数，系统挑好设备；设备刚被别人出库时说明白，不离开页面', async () => {
   await openTab('出库')
   fireEvent.click(await screen.findByRole('button', { name: '手工填' }))
-  fireEvent.change(await screen.findByLabelText('收货方'), { target: { value: 'COMPANY:demo-b' } })
+  fireEvent.click(await screen.findByRole('button', { name: '示例果园' }))
   fireEvent.click(screen.getByRole('button', { name: '加一行' }))
   fireEvent.change(screen.getByLabelText('型号'), { target: { value: 'm-ed2' } })
   fireEvent.change(screen.getByLabelText('数量'), { target: { value: '2' } })
@@ -79,7 +82,7 @@ it('作废后重录：带出原来那张单的收货方、合同、价钱和设�
   fireEvent.click(within(screen.getByRole('alertdialog', { name: /^作废/ })).getByRole('button', { name: '作废' }))
   fireEvent.click(await screen.findByRole('button', { name: '重录' }))
   // 收货方、方式、合同编号、总金额都带过来，设备还是原来那几台
-  expect(await screen.findByLabelText('收货方')).toHaveValue('COMPANY:demo-a')
+  expect(await screen.findByRole('group', { name: '收货方' })).toHaveTextContent('示例水产养殖有限公司')
   expect(screen.getByLabelText('方式')).toHaveValue('CONTRACT')
   expect(screen.getByLabelText('合同总金额')).toHaveValue('8000.00')
   const send = await screen.findByRole('button', { name: '确认出库 4 台' })
@@ -143,4 +146,59 @@ it('进货的一套里有没建过的型号：当场新建', async () => {
   fireEvent.click(made.getByRole('button', { name: '建好' }))
   await waitFor(() => expect(soil.getByLabelText('一套里有')).toHaveDisplayValue('浊度探头'))
   expect(screen.getByRole('button', { name: '确认进货，生成 50 个编号' })).toBeInTheDocument()
+})
+
+it('库存很多：点型号只看这一种，搜编号，设备一页 20 台', async () => {
+  start(true)
+  render(<StockPage />)
+  const rows = await screen.findByRole('region', { name: '设备' })
+  await waitFor(() => expect(within(rows).getAllByRole('listitem')).toHaveLength(20))
+  fireEvent.change(screen.getByLabelText('搜索型号'), { target: { value: '土壤探头' } })
+  fireEvent.click(screen.getByRole('button', { name: '土壤探头' }))
+  expect(within(rows).getByLabelText('型号')).toHaveValue('m-soil')
+  fireEvent.change(within(rows).getByLabelText('搜索设备'), { target: { value: '2612-0030' } })
+  expect(within(rows).getAllByRole('listitem')).toHaveLength(1)
+  expect(within(rows).getByRole('button', { name: 'T2612-0030' })).toBeInTheDocument()
+})
+
+it('单子很多：最新的在前，能按台数排；一张单几百台只列一页，打印的是全部', async () => {
+  start(true)
+  await openTab('进货')
+  const numbers = () => screen.getAllByRole('button', { name: /^JH-/ }).map(item => item.textContent)
+  await screen.findByRole('button', { name: 'JH-20261202-01' })
+  expect(numbers()).toHaveLength(20)
+  expect(numbers()[0]).toBe('JH-20261202-01')
+  const bar = within(screen.getByRole('group', { name: '进货单筛选' }))
+  await waitFor(() => expect(within(bar.getByLabelText('排序')).getByText('按台数')).toBeInTheDocument())
+  fireEvent.change(bar.getByLabelText('排序'), { target: { value: 'units' } })
+  fireEvent.click(screen.getByRole('button', { name: numbers()[0]! }))
+  const drawer = within(await screen.findByRole('dialog', { name: /^JH-/ }))
+  await drawer.findByLabelText('搜索编号')
+  expect(drawer.getAllByRole('button', { name: /^[BTC]2601-/ })).toHaveLength(100)
+  fireEvent.click(drawer.getByRole('button', { name: '打印标签' }))
+  expect(await screen.findByRole('dialog', { name: '打印标签 264 张' })).toBeInTheDocument()
+})
+
+it('核对几十行：分页，“下一处”跨页带过去，翻页不丢填了的；有没填好的不能确认', async () => {
+  start(true)
+  await openTab('进货')
+  fireEvent.change(await screen.findByLabelText('搜索单据'), { target: { value: '长单' } })
+  fireEvent.click(screen.getByRole('button', { name: '去核对' }))
+  await screen.findByLabelText('供应商')
+  // 第 14 行在第 2 页，打开就带到那里
+  const first = within(screen.getByRole('article', { name: '没见过的设备 14' }))
+  expect(first.getByLabelText('型号')).toHaveFocus()
+  fireEvent.change(first.getByLabelText('数量'), { target: { value: '7' } })
+  const next = () => fireEvent.click(screen.getByRole('button', { name: '下一处' }))
+  // 数量改了，和单据上的金额对不上：先到这一行的单价，再到第 3 页
+  next()
+  expect(first.getByLabelText('单价')).toHaveFocus()
+  next()
+  expect(within(screen.getByRole('article', { name: '没见过的设备 28' })).getByLabelText('型号')).toHaveFocus()
+  expect(screen.queryByRole('article', { name: '没见过的设备 14' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /^确认进货/ }))
+  const back = within(screen.getByRole('article', { name: '没见过的设备 14' }))
+  expect(back.getByLabelText('型号')).toHaveFocus()
+  expect(back.getByLabelText('数量')).toHaveValue('7')
+  expect(writes).toEqual([])
 })
