@@ -1,12 +1,12 @@
 // 提醒设置：左边塘口/地块列表（开了几项、几人接收、探头问题），右边该单元提醒项 + 接收人 + 发送测试提醒；顶部“公司默认值”。
 // AlertPondSettings 也被塘详情抽屉的“提醒”页签单独使用（单塘模式）。
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FarmClient } from '../api/farm'
-import { Button, Card, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx } from '../design'
+import { Button, Card, Dialog, EmptyState, ErrorState, ListBar, Loading, PageHeader, Pill, Select, compareValues, cx, useListView, type ListView } from '../design'
 import type { Member } from '../peopleBoard/api'
 import { peopleApi } from '../peopleBoard/people.api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { useUnsavedGuard } from '../companySelection'
+import { confirmLeave, useUnsavedGuard } from '../companySelection'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
 import LevelEditor, { rowsChanged, rowsFrom, rowsToSubmit, validateRows, type LevelRow } from './LevelEditor'
 import {
@@ -231,8 +231,10 @@ export function TestSendCard({ client, org, channels }: { client: FarmClient; or
 
 // ---------------------------------------------------------------- 单塘设置
 
-export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }: {
+export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved, onDirty }: {
   client: FarmClient; org: string; unitId: string; canConfigure: boolean; onSaved?: () => void
+  /** 提醒项改了还没保存：左侧列表据此标出来。 */
+  onDirty?: (dirty: boolean) => void
 }) {
   // 我的通知方式（含服务号是否开通）：接收人列表和测试提醒共用一次读取
   const channels = useMyChannels(client, org)
@@ -248,7 +250,9 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
   const [overwrite, setOverwrite] = useState(false)
   const [saving, setSaving] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  useUnsavedGuard(saving || Boolean(settings && rowsChanged(rows, settings.items)))
+  const dirty = Boolean(settings && rowsChanged(rows, settings.items))
+  useUnsavedGuard(saving || dirty)
+  useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false) }, [dirty, onDirty])
 
   const apply = useCallback((next: UnitAlertSettings) => {
     setSettings(next)
@@ -356,14 +360,19 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
 
 // ---------------------------------------------------------------- 页面
 
-function PondList({ units, selected, onSelect }: { units: SettingsUnit[]; selected: string; onSelect: (id: string) => void }) {
+/** 左侧选塘：一栏里自己滚动，搜到、筛到的直接列出来，不翻页；筛选不会换掉右边正在改的那一口。 */
+function PondList({ list, selected, dirty, onSelect }: { list: ListView<SettingsUnit>; selected: string; dirty: boolean; onSelect: (id: string) => void }) {
   return (
+    <div className="alert-settings__side">
+    <ListBar list={list} label="塘口和地块" search="塘口、地块名" unit="个" />
+    {!list.matched.length && <EmptyState compact title="没有符合条件的塘口或地块" />}
     <ul className="alert-pond-list" aria-label="塘口和地块列表">
-      {units.map(unit => (
+      {list.matched.map(unit => (
         <li key={unit.unit_id}>
           <button type="button" className={cx('alert-pond-list__item', unit.unit_id === selected && 'is-active')} aria-current={unit.unit_id === selected ? 'true' : undefined}
             onClick={() => onSelect(unit.unit_id)}>
             <span className="alert-pond-list__name">{unit.name}</span>
+            {dirty && unit.unit_id === selected && <Pill tone="warn">还没保存</Pill>}
             {unit.station_name && <span className="alert-pond-list__meta">{unit.station_name}</span>}
             <span className="alert-pond-list__meta">已开 {unit.enabled_count} 项 · {unit.recipient_count} 人接收</span>
             {unit.problems.map(problem => <span key={problem} className="alert-pond-list__problem">{problem}</span>)}
@@ -371,6 +380,7 @@ function PondList({ units, selected, onSelect }: { units: SettingsUnit[]; select
         </li>
       ))}
     </ul>
+    </div>
   )
 }
 
@@ -382,6 +392,7 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
   const [selected, setSelected] = useState('')
   const [defaultsOpen, setDefaultsOpen] = useState(false)
   const [refresh, setRefresh] = useState(0)
+  const [dirty, setDirty] = useState(false)
   const canRead = permissions.has('iot.alerts.read')
   const canConfigure = permissions.has('iot.alerts.configure')
 
@@ -392,14 +403,30 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
     alertsApi.overview(client, org)
       .then(value => {
         if (!alive) return
-        setLoaded({ org, units: value.units })
-        setSelected(current => (value.units.some(u => u.unit_id === current) ? current : value.units[0]?.unit_id ?? ''))
+        // 接口按内部编号排，看着是乱的：同一基地的放一起，再按名称
+        const sorted = [...value.units].sort((a, b) => compareValues(a.station_name, b.station_name, 'asc') || compareValues(a.name, b.name, 'asc'))
+        setLoaded({ org, units: sorted })
+        setSelected(current => (sorted.some(u => u.unit_id === current) ? current : sorted[0]?.unit_id ?? ''))
       })
       .catch(reason => { if (alive) setListError(alertError(reason, '塘口和地块列表没有读取成功。')) })
     return () => { alive = false }
   }, [client, org, canRead, refresh])
   const units = loaded && loaded.org === org ? loaded.units : null
   const current = units?.find(u => u.unit_id === selected)
+  const stationCount = useMemo(() => new Set(units?.map(u => u.station_name)).size, [units])
+  const list = useListView(units, {
+    id: 'alerts.settings', scope: org,
+    text: unit => [unit.name, unit.code],
+    filters: {
+      ...(stationCount > 1 ? { station: { all: '全部基地', of: (unit: SettingsUnit) => unit.station_name } } : {}),
+      state: {
+        all: '全部情况', of: (unit: SettingsUnit) => [unit.problems.length ? 'problem' : '', unit.enabled_count ? '' : 'off'],
+        options: [{ value: 'problem', label: '有问题' }, { value: 'off', label: '没开提醒' }],
+      },
+    },
+  })
+  // 右边改了没保存：换一口之前先问，选“取消”就留在原来那口
+  const choose = (id: string) => { if (id !== selected && confirmLeave('切换')) setSelected(id) }
   return (
     <section className="board alerts-page">
       <PageHeader title="提醒设置" description="每口塘、每块地设置哪些指标要提醒、提醒线多少、提醒谁；新塘开启提醒时按公司默认值预填，地块没自设时按国家标准判断。"
@@ -408,16 +435,18 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
       {!org && !error && <Loading label="正在读取公司…" />}
       {org && !canRead && <EmptyState title="没有查看预警的权限" description="请联系公司负责人开通“预警”权限。" />}
       {org && canRead && (
-        listError ? <ErrorState title="没有读取成功" message={listError} onRetry={() => setRefresh(n => n + 1)} />
+        !units && listError ? <ErrorState title="没有读取成功" message={listError} onRetry={() => setRefresh(n => n + 1)} />
           : !units ? <Loading label="正在读取塘口和地块…" />
             : !units.length ? <EmptyState title="还没有可以设置的塘口或地块" description="请先在“基地”里建好塘口或地块，或请公司负责人给你分配。" />
               : (
                 <div className="alert-settings">
-                  <PondList units={units} selected={selected} onSelect={setSelected} />
+                  <PondList list={list} selected={selected} dirty={dirty} onSelect={choose} />
                   <div className="alert-settings__panel">
+                    {/* 保存后重读列表没读到：右边正在改的不动 */}
+                    {listError && <ErrorState title="左侧列表没有刷新成功" message={listError} onRetry={() => setRefresh(n => n + 1)} compact />}
                     {/* 窄屏（≤1100）不放长长的列表，改成下拉选择，问题提示显示在下方 */}
                     <div className="alert-settings__picker">
-                      <Select label="选择塘口/地块" value={selected} onChange={event => setSelected(event.target.value)}
+                      <Select label="选择塘口/地块" value={selected} onChange={event => choose(event.target.value)}
                         options={units.map(u => ({ value: u.unit_id, label: u.problems.length ? `${u.name}（${u.problems.length} 个问题）` : u.name }))} />
                       {current && current.problems.length > 0 && (
                         <ul className="alert-settings__problems" aria-label="当前单元的问题">
@@ -430,7 +459,7 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
                     )}
                     {current && (
                       <AlertPondSettings key={`${org}:${selected}`} client={client} org={org} unitId={selected} canConfigure={canConfigure}
-                        onSaved={() => setRefresh(n => n + 1)} />
+                        onSaved={() => setRefresh(n => n + 1)} onDirty={setDirty} />
                     )}
                   </div>
                 </div>

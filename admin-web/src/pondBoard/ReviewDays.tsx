@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FarmClient } from '../api/farm'
-import { Button, Card, Checkbox, EmptyState, ErrorState, Loading, Pill } from '../design'
+import { Button, Card, Checkbox, ErrorState, ListFrame, Pill, Segmented, compareValues, useListView } from '../design'
 import { plainError, pondApi, type ReviewDay, type ReviewRecord } from './api'
 import { kindNames } from './PondDetailDrawer'
 import { shortTime } from './time'
@@ -12,22 +12,51 @@ function amount(r: ReviewRecord) {
 
 interface Props { client: FarmClient; org: string; stationId?: string; onChanged: () => void }
 
+/** 看多久以内的：接口最多往前给 62 天。 */
+const ranges = [7, 30, 62].map(days => ({ value: String(days), label: `近 ${days} 天` }))
+const keyOf = (group: ReviewDay) => group.unit_id + group.date
+
 export default function ReviewDays({ client, org, stationId, onChanged }: Props) {
-  const [items, setItems] = useState<ReviewDay[] | null>(null)
+  const [days, setDays] = useState('7')
+  const place = `${org}|${stationId ?? ''}`, about = `${place}|${days}`
+  const [loaded, setLoaded] = useState<{ about: string; items: ReviewDay[] } | null>(null)
+  const items = loaded?.about === about ? loaded.items : null
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const [includeFlagged, setIncludeFlagged] = useState<Record<string, boolean>>({})
 
+  const asked = useRef(0)
   const load = useCallback(async () => {
+    const turn = ++asked.current
     setError('')
-    try { setItems((await pondApi.reviewDays(client, org, stationId)).items) }
-    catch (reason) { setError(plainError(reason, '待确认记录没有读取成功。')) }
-  }, [client, org, stationId])
+    try {
+      const result = await pondApi.reviewDays(client, org, stationId, Number(days))
+      if (turn === asked.current) setLoaded({ about, items: result.items })
+    } catch (reason) { if (turn === asked.current) setError(plainError(reason, '待确认记录没有读取成功。')) }
+  }, [client, org, stationId, days, about])
   useEffect(() => { void load() }, [load])
 
+  // 一口塘一天是一组，按组翻页：确认的就是这一组里看到的全部，不会拆到两页
+  const groups = useMemo(() => items && [...items].sort((a, b) => compareValues(a.unit_name, b.unit_name, 'asc')), [items])
+  const names = useMemo(() => new Map(items?.map(group => [group.unit_id, group.unit_name ?? '未命名塘'])), [items])
+  const dates = useMemo(() => [...new Set(items?.map(group => group.date))].sort().reverse().map(date => ({ value: date, label: date })), [items])
+  const list = useListView(groups, {
+    id: 'pondBoard.review', scope: place, size: 10,
+    filters: {
+      unit: { all: '全部塘', of: group => group.unit_id, text: id => names.get(id) ?? '未命名塘' },
+      date: { all: '全部日期', of: group => group.date, options: dates },
+    },
+    sorts: {
+      date: { label: '日期', of: group => group.date, first: 'desc' },
+      flagged: { label: '需要留意的条数', of: group => group.flagged_count, first: 'desc' },
+      unit: { label: '塘名', of: group => group.unit_name },
+    },
+    sort: { key: 'date', dir: 'desc' },
+  })
+
   async function confirm(group: ReviewDay, records: ReviewRecord[]) {
-    const key = group.unit_id + group.date
+    const key = keyOf(group)
     setBusy(key)
     setNotice('')
     setError('')
@@ -45,15 +74,15 @@ export default function ReviewDays({ client, org, stationId, onChanged }: Props)
   }
 
   if (error && !items) return <ErrorState title="没有读取成功" message={error} onRetry={() => void load()} compact />
-  if (!items) return <Loading label="正在读取待确认记录…" />
   return (
     <section className="board-panel" aria-label="待确认记录">
       {notice && <p className="board-notice" role="status">{notice}</p>}
       {error && <p className="board-error" role="alert">{error}</p>}
-      {!items.length && <EmptyState title="没有需要确认的记录" description="最近 7 天没有需要你确认的记录。" />}
+      <ListFrame list={list} label="待确认记录" unit="组" sortable always empty={`最近 ${days} 天没有需要你确认的记录`}
+        tools={<Segmented label="看多久以内的" value={days} onChange={setDays} options={ranges} />}>
       <ul className="board-review">
-        {items.map(group => {
-          const key = group.unit_id + group.date
+        {list.rows.map(group => {
+          const key = keyOf(group)
           const normal = group.records.filter(r => !r.flags.length)
           const flagged = group.records.filter(r => r.flags.length)
           const chosen = includeFlagged[key] ? group.records : normal
@@ -87,6 +116,7 @@ export default function ReviewDays({ client, org, stationId, onChanged }: Props)
           )
         })}
       </ul>
+      </ListFrame>
     </section>
   )
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Checkbox, ErrorState, Loading, PageHeader, Select, Tabs, Toolbar, tabPanelProps } from '../design'
 import { plainError, pondApi, type PondCard } from './api'
 import FeedReconcile from './FeedReconcile'
@@ -44,7 +44,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
   const [stationId, setStationId] = useState('')
   const [mine, setMine] = useState(false)
   const [tab, setTab] = useState<Tab>('ponds')
-  const [cards, setCards] = useState<PondCard[] | null>(null)
+  const [loaded, setLoaded] = useState<{ place: string; items: PondCard[] } | null>(null)
   const [notice, setNotice] = useState('')
   const [quick, setQuick] = useState<{ pond: PondCard; kind: QuickKind } | null>(null)
   const [opened, setOpened] = useState<PondCard | null>(null)
@@ -52,13 +52,18 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
   const [alerts, setAlerts] = useState<PondAlertSummary>({})
   const canSeeAlerts = permissions.has('iot.alerts.read')
 
+  // 卡片连同它属于哪家公司、哪个基地一起存：换了以后，上一处的塘一眼都不露
+  const place = `${org}|${stationId}`
+  const cards = loaded?.place === place ? loaded.items : null
+  const asked = useRef(0)
   const loadCards = useCallback(async () => {
     if (!org) return
+    const turn = ++asked.current
     try {
       const result = await pondApi.cards(client, org, { station_id: stationId || undefined, mine })
-      setCards(result.items)
+      if (turn === asked.current) setLoaded({ place: `${org}|${stationId}`, items: result.items })
     } catch (reason) {
-      setError(plainError(reason, '塘的情况没有读取成功。'))
+      if (turn === asked.current) setError(plainError(reason, '塘的情况没有读取成功。'))
     }
   }, [client, org, stationId, mine])
   useEffect(() => { void loadCards() }, [loadCards, refreshKey])
@@ -137,10 +142,10 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
           {notice && <p className="board-notice" role="status">{notice}</p>}
           <div className="board-panel" {...(tabs.length > 1 ? tabPanelProps('pond-board', tab) : {})}>
             {tab === 'ponds' && (cards
-              ? <PondCards items={cards} alerts={alerts} canRecord={canRecord} onRecord={(pond, kind) => setQuick({ pond, kind })} onOpen={setOpened} />
-              : <Loading label="正在读取塘…" />)}
+              ? <PondCards items={cards} scope={place} alerts={alerts} canRecord={canRecord} onRecord={(pond, kind) => setQuick({ pond, kind })} onOpen={setOpened} />
+              : !error && <Loading label="正在读取塘…" />)}
             {tab === 'review' && canReview && <ReviewDays client={client} org={org} stationId={stationId || undefined} onChanged={() => setRefreshKey(k => k + 1)} />}
-            {tab === 'feed' && canReconcile && <FeedReconcile client={client} org={org} onChanged={() => setRefreshKey(k => k + 1)} />}
+            {tab === 'feed' && canReconcile && <FeedReconcile client={client} org={org} stationId={stationId || undefined} onChanged={() => setRefreshKey(k => k + 1)} />}
           </div>
         </>
       )}

@@ -8,7 +8,7 @@ const check = (day: string, state: string, bad_files: number, broken_day: string
 function client(canView: boolean, canEdit = false) {
   const routes: Record<string, unknown> = {
     '/units/u1/cameras': { ...SECTION, can_edit: canEdit, can_view_evidence: canView },
-    '/camera-evidence?limit=30': { items: [row('2026-12-20', 'a'), row('2026-12-19', 'b'), row('2026-12-18', 'c')], next_before: null },
+    '/camera-evidence?limit=20': { items: [row('2026-12-20', 'a'), row('2026-12-19', 'b'), row('2026-12-18', 'c')], next_before: null },
     '/camera-evidence/2026-12-20': check('2026-12-20', 'MATCH', 0),
     '/camera-evidence/2026-12-19': check('2026-12-19', 'CHANGED', 2),
     '/camera-evidence/2026-12-18': check('2026-12-18', 'CHAIN_BROKEN', 0, '2026-12-19'),

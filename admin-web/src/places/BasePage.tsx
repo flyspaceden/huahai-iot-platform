@@ -1,8 +1,8 @@
-// 基地页：抬头和更多菜单，塘、地块、气象站、摄像头四段。每次改完重读这个基地。
+// 基地页：抬头和更多菜单，塘和地块（一张列表）、气象站、摄像头三段。每次改完重读这个基地。
 import { Component, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { AdminPage } from '../AdminSidebar'
 import type { FarmClient } from '../api/farm'
-import { Button, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../design'
+import { Button, Drawer, EmptyState, ErrorState, ListFrame, Loading, PageHeader, Pill, useListView } from '../design'
 import { readingText } from '../devices/box/Line'
 import { actionLabel, canDo, openAccessCheck, openDevice, openInstall, useDeviceAccess, type DeviceAction } from '../devices/devices.api'
 import { stateTone } from '../devices/stateTone'
@@ -14,8 +14,10 @@ import StationWeatherSources from '../StationWeatherSources'
 import BaseDrawer from './BaseDrawer'
 import { RangeDrawer, StopBaseDialog } from './BaseSettings'
 import GroupsDrawer from './GroupsDrawer'
+import { matches } from '../devices/PickList'
 import { baseAddress, notFound, openBase, placesApi, TRY_AGAIN, useCommand, type BaseDetail, type Unit, type UnitBox, type WeatherStation } from './places.api'
 import SoilEntriesDrawer from './SoilEntriesDrawer'
+import Stopped from './Stopped'
 import UnitDrawer, { areaText } from './UnitDrawer'
 
 const BaseCameras = lazy(() => import('../fieldCameras/BaseCameras'))
@@ -109,7 +111,8 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const weather = base.weather_stations
   // 单独装在基地上的盒子：气象站已经列出来、又没事要做的，不再单列一行
   const alone = (base.station_boxes ?? []).filter(box => box.attention || !weather?.some(item => item.gateway_id === box.gateway_id))
-  const unitRow = (unit: Unit) => <UnitRow key={unit.unit_id} unit={unit} group={groups.length > 1 ? base.groups.find(group => group.group_id === unit.group_id)?.name : undefined}
+  const groupName = (unit: Unit) => groups.length > 1 ? base.groups.find(group => group.group_id === unit.group_id)?.name : undefined
+  const unitRow = (unit: Unit) => <UnitRow key={unit.unit_id} unit={unit} group={groupName(unit)}
     box={box => <BoxLine key={box.gateway_id} unit={unit} box={box} named={unit.boxes!.length > 1} page={boxPage(box.gateway_id)} stationId={stationId} can={action => unit.status === 'ACTIVE' && can(action)} onTroubleshoot={() => openAccessCheck(box)} />}
     addBox={can('ADD_BOX') && unit.status === 'ACTIVE' ? link('add-box', { station_id: stationId, unit_id: unit.unit_id }) : undefined}>
     {unit.unit_type === 'FIELD' && unit.status === 'ACTIVE' && permissions.has('lab.edit') && <Button variant="text" size="sm" aria-label={`${unit.name}化验值`} onClick={() => setPanel({ soil: unit })}>化验值</Button>}
@@ -130,8 +133,8 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       <h2>这个基地先建什么？</h2>
       <div>{(['POND', 'FIELD'] as const).map(kind => <button type="button" key={kind} onClick={() => setPanel({ create: kind })}><KindIcon kind={kind} />{KINDS[kind].title}</button>)}</div>
     </div> : <EmptyState title="还没有塘和地块" />)}
-    {kinds.map(kind => <UnitSection key={kind} title={KINDS[kind].title} units={units[kind]} row={unitRow}
-      action={canCreate && <Button onClick={() => setPanel({ create: kind })}>{KINDS[kind].create}</Button>} />)}
+    {kinds.length > 0 && <Units stationId={stationId} kinds={kinds} units={kinds.flatMap(kind => units[kind])} groupName={groupName} row={unitRow}
+      actions={canCreate && kinds.map(kind => <Button key={kind} onClick={() => setPanel({ create: kind })}>{KINDS[kind].create}</Button>)} />}
     {weather && (weather.length > 0 || alone.length > 0 || base.weather_sources > 0) && <section className="places-section" aria-label="气象站">
       <header><h2>气象站</h2></header>
       {base.weather_full && canSeeWeather && <p className="places-notice"><span>气象来源已满 30 个，新加的没算进去</span><Button variant="text" size="sm" aria-label="设置气象站" onClick={() => setPanel('weather')}>设置</Button></p>}
@@ -173,16 +176,40 @@ function WeatherSources({ client, company, station, name, permissions, isOwner }
   return <StationWeatherSources fixedStation client={client} company={company} stations={stations} permissions={codes} isOwner={isOwner} />
 }
 
-function UnitSection({ title, units, row, action }: { title: string; units: Unit[]; row: (unit: Unit) => ReactNode; action: ReactNode }) {
-  const [showStopped, setShowStopped] = useState(false)
-  const active = units.filter(unit => unit.status === 'ACTIVE'), stopped = units.filter(unit => unit.status !== 'ACTIVE')
+/** 换算成平方米再比；没填、单位认不出的排在最后。 */
+const SQUARE_METRES: Record<string, number> = { 亩: 10000 / 15, 公顷: 10000, 平方米: 1 }
+const areaOf = (unit: Unit) => unit.area_value ? Number(unit.area_value) * (SQUARE_METRES[unit.area_unit ?? ''] ?? Number.NaN) : null
+const STATES = [{ value: 'NEED', label: '要处理' }, { value: 'GOOD', label: '正常' }, { value: 'NONE', label: '没有设备' }]
+const stateOf = ({ boxes }: Unit) => boxes && (!boxes.length ? 'NONE' : boxes.some(box => box.attention) ? 'NEED' : 'GOOD')
+
+/** units：这个基地全部的塘和地块，塘在前、各按名称排好。 */
+function Units({ stationId, kinds, units, groupName, row, actions }: { stationId: string; kinds: Kind[]; units: Unit[]; groupName: (unit: Unit) => string | undefined; row: (unit: Unit) => ReactNode; actions: ReactNode }) {
+  const both = kinds.length > 1, title = kinds.map(kind => KINDS[kind].title).join('和')
+  const texts = (unit: Unit) => [unit.name, unit.code, unit.raising, unit.crop_name, groupName(unit)]
+  const list = useListView(units.filter(unit => unit.status === 'ACTIVE'), {
+    id: 'bases.units', scope: stationId, natural: both ? '塘在前，按名称' : '按名称',
+    text: texts,
+    filters: {
+      ...(both ? { kind: { all: '全部', label: '塘或地块', kind: 'chips' as const, of: (unit: Unit) => unit.unit_type, options: kinds.map(kind => ({ value: kind, label: KINDS[kind].title })) } } : {}),
+      // 看不到设备的人没有这一项
+      ...(units.some(unit => unit.boxes) ? { state: { all: '全部状态', of: stateOf, options: STATES } } : {}),
+    },
+    sorts: { area: { label: '面积', of: areaOf, first: 'desc' } },
+  })
+  // 刚建的可能排在后面几页：翻到它那一页
+  const known = useRef(new Set(units.map(unit => unit.unit_id)))
+  useEffect(() => {
+    const added = units.find(unit => !known.current.has(unit.unit_id))
+    units.forEach(unit => known.current.add(unit.unit_id))
+    if (added) list.reveal(unit => unit.unit_id === added.unit_id)
+  }, [units]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 停用的跟着同一个搜索框和“塘 / 地块”
+  const kind = list.filters.find(filter => filter.key === 'kind')?.value
+  const stopped = units.filter(unit => unit.status !== 'ACTIVE' && (!kind || unit.unit_type === kind) && matches(list.query.trim(), texts(unit)))
   return <section className="places-section" aria-label={title}>
-    <header><h2>{title}</h2>{action}</header>
-    {active.length > 0 && <ul className="places-rows">{active.map(row)}</ul>}
-    {stopped.length > 0 && <div className="places-stopped">
-      <Button variant="text" aria-expanded={showStopped} onClick={() => setShowStopped(value => !value)}>{`${showStopped ? '收起' : '看'}已停用的（${stopped.length}）`}</Button>
-      {showStopped && <ul className="places-rows">{stopped.map(row)}</ul>}
-    </div>}
+    <header><h2>{title}</h2>{actions && <div className="places-section__actions">{actions}</div>}</header>
+    {list.all! > 0 && <ListFrame list={list} label={title} unit="个" search="名称、养的品种" sortable><ul className="places-rows">{list.rows.map(row)}</ul></ListFrame>}
+    <Stopped id="bases.units.stopped" scope={stationId} name="已停用的" unit="个" items={stopped}>{items => items.map(row)}</Stopped>
   </section>
 }
 

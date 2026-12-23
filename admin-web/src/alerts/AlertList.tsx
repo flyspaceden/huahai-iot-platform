@@ -1,13 +1,14 @@
 // 预警列表：顶部三个计数（进行中 / 处理中 / 今日已恢复）+ 分段切换；每行严重度色条 + 塘口/地块·指标（天气预警为“基地（全基地）·灾害”） + 当前值/阈值 + 持续 + 状态 + 主按钮。
 // 点开右侧抽屉看详情与处理。每 60 秒自动刷新（标签页隐藏时暂停）。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, EmptyState, ErrorState, KPI, KPIGrid, Loading, PageHeader, Pill, Segmented, Select, ToastProvider, Toolbar } from '../design'
-import { shortTime } from '../pondBoard/time'
+import { Button, EmptyState, ErrorState, KPI, KPIGrid, ListFrame, Loading, PageHeader, Pill, Segmented, ToastProvider, useServerList, type ServerQuery } from '../design'
+import { farmPage } from '../farmList'
+import { recordTime, shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import AlertDrawer from './AlertDrawer'
 import {
   alertError, alertHeading, alertsApi, durationText, isDenied, notifyAlertsChanged, rowTone, severityLabel, stateText, valueText,
-  type AlertCounts, type AlertKind, type AlertRow, type AlertStatus,
+  type AlertCounts, type AlertPage, type AlertRow, type AlertStatus,
 } from './api'
 import '../board.css'
 import './alerts.css'
@@ -21,7 +22,6 @@ const emptyText: Record<AlertStatus, [string, string]> = {
   handling: ['没有正在处理的预警', '有人点了“我来处理”或填写了处理结果、数值还没恢复的预警会出现在这里。'],
   ended: ['还没有已结束的预警', '数值恢复正常或因修改提醒设置关闭的预警会出现在这里。'],
 }
-const rank = (row: AlertRow) => (row.severity === 'CRITICAL' ? 0 : 1)
 
 function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: () => void; onClaim: () => void; claiming: boolean }) {
   const tone = rowTone(row)
@@ -30,7 +30,7 @@ function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: 
   const meta = [
     // 天气预警的标题里已经有基地名
     row.kind === 'WEATHER' ? '' : row.station_name,
-    active ? `已持续 ${durationText(row.duration_minutes)}` : row.recovered_at ? `${shortTime(row.recovered_at)} 已恢复 · 持续 ${durationText(row.duration_minutes)}` : `持续 ${durationText(row.duration_minutes)}`,
+    active ? `已持续 ${durationText(row.duration_minutes)}` : row.recovered_at ? `${recordTime(row.recovered_at)} 已恢复 · 持续 ${durationText(row.duration_minutes)}` : `持续 ${durationText(row.duration_minutes)}`,
   ].filter(Boolean).join(' · ')
   return (
     <li className="alert-row" data-tone={tone}>
@@ -61,98 +61,72 @@ function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: 
 function AlertListPage({ local }: { local: boolean }) {
   const { client, org, bootstrap, error, permissions, reload } = useFarmCompany(local)
   const [status, setStatus] = useState<AlertStatus>('active')
-  const [unitId, setUnitId] = useState('')
-  const [kind, setKind] = useState<AlertKind | ''>('')
-  const [rows, setRows] = useState<AlertRow[] | null>(null)
-  const [counts, setCounts] = useState<AlertCounts | null>(null)
-  const [cursor, setCursor] = useState<string | null>(null)
-  const [listError, setListError] = useState('')
   const [actionError, setActionError] = useState('')
-  const [more, setMore] = useState(false)
   const [claiming, setClaiming] = useState('')
   const [opened, setOpened] = useState<AlertRow | null>(null)
   const [refresh, setRefresh] = useState(0)
-  const [stale, setStale] = useState('')          // 自动刷新失败 / 暂停时的提示
-  const request = useRef(0)                         // 整页读取的编号：新读取开始后，旧响应和进行中的“加载更多”作废
-  const pagesRef = useRef(1)                        // 已经读到第几页（加载过更多时，自动刷新只更新计数）
-  const lastOkRef = useRef('')                     // 最后一次读成功的时间
-  const deniedRef = useRef(false)                   // 401/403 后停止自动刷新，换公司或手动刷新再开始
-  const loadingRef = useRef(false)                  // 整页读取（切换状态/筛选/手动刷新）进行中：自动刷新这一轮跳过，不往加载中的列表上写计数或提示
+  const [stale, setStale] = useState('')          // 自动刷新没成功时的提示
+  const [denied, setDenied] = useState(false)     // 401/403 后停止自动刷新，换公司或手动刷新再开始
+  // 最近一次读成功的那一页：自动刷新没成功时接着显示它，并写明是几点读到的
+  const last = useRef<{ about: string; at: string; page: AlertPage } | null>(null)
+  // 换状态时带着已选的塘口、类型等条件；换公司不带
+  const carried = useRef<{ org: string; filters: Record<string, string> } | null>(null)
   const canRead = permissions.has('iot.alerts.read')
+  const stations = bootstrap?.stations ?? [], units = bootstrap?.units ?? []
+  const ended = status === 'ended'
 
-  const load = useCallback(async (quiet: boolean) => {
-    if (!org || !canRead) return
-    const params = { status, unit_id: unitId || undefined, kind }
-    if (quiet && loadingRef.current) return
-    if (quiet && pagesRef.current > 1) {
-      // 已加载更多：不整体替换（不会缩回第一页、不丢滚动位置），只更新顶部计数
-      const id = request.current
+  const list = useServerList({
+    id: 'alerts.list', scope: `${org}|${status}`, refresh, every: denied ? undefined : REFRESH_MS, off: !org || !canRead,
+    initial: carried.current?.org === org ? { filters: carried.current.filters } : undefined,
+    load: async (query: ServerQuery) => {
+      const { signal, ...asked } = query, about = JSON.stringify([org, status, asked])
+      // 默认顺序：没结束的严重在前（接口默认），已结束的最近结束在前
+      const sort = query.sort ?? (ended ? { key: 'ended_at', dir: 'desc' as const } : null)
       try {
-        const page = await alertsApi.list(client, org, params)
-        if (id === request.current) { setCounts(page.counts); setStale('已加载更多，列表暂停自动刷新；计数仍会更新，点“刷新”看最新列表。') }
+        const page = await farmPage<AlertRow>(client, client.organizationPath(org, `/alerts?status=${status}`))({ ...query, sort }) as AlertPage
+        if (!signal.aborted) { last.current = { about, at: new Date().toISOString(), page }; setStale(''); setDenied(false) }
+        return page
       } catch (reason) {
-        if (id !== request.current) return
-        if (isDenied(reason)) deniedRef.current = true
-        // 与整页自动刷新一致：计数没更新成功，明确告诉用户顶部计数和列表都是旧数据
-        setStale(`自动刷新没有成功（${alertError(reason, '请稍后再试')}），计数和列表是 ${lastOkRef.current ? shortTime(lastOkRef.current) : '之前'} 读到的数据；点“刷新”重新读取。`)
+        if (signal.aborted) throw reason
+        if (isDenied(reason)) setDenied(true)
+        if (last.current?.about !== about) { setStale(''); throw reason }
+        setStale(`自动刷新没有成功（${alertError(reason, '请稍后再试')}），计数和列表是 ${shortTime(last.current.at)} 读到的数据；点“刷新”重新读取。`)
+        return last.current.page
       }
-      return
-    }
-    const id = ++request.current
-    if (!quiet) {
-      // 切换状态/筛选或手动刷新：回到第一页，“已加载更多、暂停自动刷新”的状态立即解除，不等新结果回来
-      pagesRef.current = 1
-      loadingRef.current = true
-      setRows(null); setListError(''); setStale(''); deniedRef.current = false
-    }
-    try {
-      const page = await alertsApi.list(client, org, params)
-      if (id !== request.current) return
-      pagesRef.current = 1
-      loadingRef.current = false
-      lastOkRef.current = new Date().toISOString()
-      setRows([...page.items].sort((a, b) => rank(a) - rank(b)))
-      setCounts(page.counts)
-      setCursor(page.next_cursor)
-      setListError('')
-      setStale('')
-    } catch (reason) {
-      if (id !== request.current) return
-      if (!quiet) { loadingRef.current = false; setListError(alertError(reason, '预警列表没有读取成功。')); return }
-      if (isDenied(reason)) deniedRef.current = true
-      // 自动刷新失败：保留当前列表，但明确告诉用户这是旧数据
-      setStale(`自动刷新没有成功（${alertError(reason, '请稍后再试')}），下面是 ${lastOkRef.current ? shortTime(lastOkRef.current) : '之前'} 读到的数据。`)
-    }
-  }, [client, org, canRead, status, unitId, kind])
-  const loadRef = useRef(load)
-  loadRef.current = load
+    },
+    filters: {
+      ...(stations.length > 1 ? { station_id: { all: '全部基地', options: stations.map(s => ({ value: String(s.station_id), label: String(s.name) })) } } : {}),
+      ...(units.length > 1 ? { unit_id: { all: '全部塘口/地块', options: units.map(u => ({ value: String(u.unit_id), label: String(u.name) })) } } : {}),
+      kind: { all: '全部类型', options: [{ value: 'WATER', label: '水质/土壤' }, { value: 'WEATHER', label: '天气' }, { value: 'DEVICE', label: '设备离线' }] },
+      severity: { all: '全部级别', options: [{ value: 'CRITICAL', label: '严重' }, { value: 'WARNING', label: '预警' }] },
+      time: { all: '全部时间', label: '开始时间', kind: 'time' },
+    },
+    sorts: { opened_at: { label: '开始时间', first: 'desc' } },
+    natural: ended ? '最近结束的在前' : '严重的在前',
+    message: reason => alertError(reason, '预警列表没有读取成功。'),
+  })
+  // 换状态、换条件读取时，上面三个数先留着上一次的
+  const held = useRef<{ org: string; counts: AlertCounts } | null>(null)
+  if (list.data) held.current = { org, counts: (list.data as AlertPage).counts }
+  const counts = held.current?.org === org ? held.current.counts : null
 
-  useEffect(() => { void load(false) }, [load, refresh])
-  // 自动刷新：标签页隐藏时不读，回到前台立即读一次；401/403 后不再读（换公司或手动刷新恢复）
+  const reread = useCallback(() => setRefresh(n => n + 1), [])
+  // 手动刷新没读到就直接写没读到，不拿旧的顶上
+  const refreshNow = () => { last.current = null; reread() }
+  // 回到前台立即读一次；正在读、或没有权限时不读
+  const wake = useRef(() => undefined as void)
+  wake.current = () => { if (document.visibilityState !== 'hidden' && !denied && !list.busy && list.state !== 'loading') reread() }
   useEffect(() => {
-    if (!org || !canRead) return
-    const tick = () => { if (document.visibilityState !== 'hidden' && !deniedRef.current) void loadRef.current(true) }
-    const timer = window.setInterval(tick, REFRESH_MS)
-    document.addEventListener('visibilitychange', tick)
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
-  }, [org, canRead])
-  useEffect(() => { setUnitId(''); setRows(null); setCounts(null); setOpened(null); setStale(''); deniedRef.current = false; pagesRef.current = 1 }, [org])
+    const visible = () => wake.current()
+    document.addEventListener('visibilitychange', visible)
+    return () => document.removeEventListener('visibilitychange', visible)
+  }, [])
+  useEffect(() => { setOpened(null); setStale(''); setActionError(''); setDenied(false) }, [org])
 
-  async function loadMore() {
-    if (!org || !cursor) return
-    // 与整页读取共用编号：期间切换了状态/筛选/公司，这一页直接丢弃，不会接到新列表后面
-    const id = request.current
-    setMore(true)
-    try {
-      const page = await alertsApi.list(client, org, { status, unit_id: unitId || undefined, kind, cursor })
-      if (id !== request.current) return
-      pagesRef.current += 1
-      setRows(list => (list ? [...list, ...page.items.filter(item => !list.some(row => row.alert_id === item.alert_id))] : list))
-      setCounts(page.counts)
-      setCursor(page.next_cursor)
-    } catch (reason) {
-      if (id === request.current) setActionError(alertError(reason, '更多预警没有读取成功。'))
-    } finally { setMore(false) }
+  function show(next: AlertStatus) {
+    carried.current = { org, filters: Object.fromEntries(list.filters.map(filter => [filter.key, filter.value])) }
+    setStale('')
+    setStatus(next)
   }
 
   async function claim(row: AlertRow) {
@@ -168,29 +142,15 @@ function AlertListPage({ local }: { local: boolean }) {
       notifyAlertsChanged()
     } finally {
       setClaiming('')
-      // 用最新的读取函数（认领期间可能换了筛选），整页刷新回第一页
-      pagesRef.current = 1
-      void loadRef.current(true)
+      reread()   // 只重读眼前这一页
     }
   }
 
-  const units = bootstrap?.units ?? []
   const [emptyTitle, emptyDesc] = emptyText[status]
   return (
     <section className="board alerts-page">
       <PageHeader title="预警列表" description="水质、土壤越线，基地出现灾害性天气，或设备离线时会在这里出现；点“我来处理”认领，处理完填写措施。"
-        actions={org && canRead ? <Button onClick={() => setRefresh(n => n + 1)}>刷新</Button> : undefined} />
-      {org && canRead && (
-        <Toolbar label="筛选">
-          {units.length > 1 && (
-            <Select label="塘口/地块" value={unitId} onChange={e => setUnitId(e.target.value)}
-              options={[{ value: '', label: '全部' }, ...units.map(u => ({ value: String(u.unit_id), label: String(u.name) }))]} />
-          )}
-          <Select label="类型" value={kind} onChange={e => setKind(e.target.value as AlertKind | '')}
-            options={[{ value: '', label: '全部' }, { value: 'WATER', label: '水质/土壤' }, { value: 'WEATHER', label: '天气' }, { value: 'DEVICE', label: '设备离线' }]} />
-        </Toolbar>
-      )}
-
+        actions={org && canRead ? <Button onClick={refreshNow}>刷新</Button> : undefined} />
       {error && <ErrorState title="没有读取成功" message={error} onRetry={reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
       {org && !canRead && <EmptyState title="没有查看预警的权限" description="请联系公司负责人开通“预警”权限。" />}
@@ -202,29 +162,23 @@ function AlertListPage({ local }: { local: boolean }) {
             <KPI label="处理中" value={counts ? counts.handling : '—'} tone={counts?.handling ? 'warn' : undefined} hint="有人在处理，数值未恢复" />
             <KPI label="今日已恢复" value={counts ? counts.recovered_today : '—'} tone={counts?.recovered_today ? 'ok' : undefined} />
           </KPIGrid>
-          <Segmented label="预警状态" value={status} onChange={value => setStatus(value as AlertStatus)} options={statusOptions} />
+          <Segmented label="预警状态" value={status} onChange={value => show(value as AlertStatus)} options={statusOptions} />
           {actionError && <p className="alert-error" role="alert">{actionError}</p>}
           {stale && <p className="alert-muted" role="status">{stale}</p>}
-          {listError ? <ErrorState title="没有读取成功" message={listError} onRetry={() => setRefresh(n => n + 1)} />
-            : !rows ? <Loading label="正在读取预警…" />
-              : !rows.length ? <EmptyState title={emptyTitle} description={emptyDesc} />
-                : (
-                  <>
-                    <ul className="alert-list" aria-label="预警">
-                      {rows.map(row => (
-                        <AlertItem key={row.alert_id} row={row} claiming={claiming === row.alert_id}
-                          onOpen={() => { setActionError(''); setOpened(row) }} onClaim={() => void claim(row)} />
-                      ))}
-                    </ul>
-                    {cursor && <div className="alert-more"><Button loading={more} onClick={() => void loadMore()}>加载更多</Button></div>}
-                  </>
-                )}
+          <ListFrame list={list} label="预警" sortable empty={<EmptyState title={emptyTitle} description={emptyDesc} />}>
+            <ul className="alert-list" aria-label="预警">
+              {list.rows.map(row => (
+                <AlertItem key={row.alert_id} row={row} claiming={claiming === row.alert_id}
+                  onOpen={() => { setActionError(''); setOpened(row) }} onClaim={() => void claim(row)} />
+              ))}
+            </ul>
+          </ListFrame>
         </>
       )}
 
       {opened && org && (
         <AlertDrawer client={client} org={org} alert={opened} permissions={permissions}
-          onClose={() => setOpened(null)} onChanged={() => { pagesRef.current = 1; void loadRef.current(true) }} />
+          onClose={() => setOpened(null)} onChanged={reread} />
       )}
     </section>
   )

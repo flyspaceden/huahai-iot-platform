@@ -129,3 +129,10 @@
   .field-cameras-evidence td:nth-child(4) { display: flex; align-items: center; gap: var(--sp-12); }
   .field-cameras-evidence td:nth-child(4)::before { content: '摘要'; color: var(--muted); font-size: var(--fs-13); }
 }
+
+/* 长列表：外层网格靠左对齐，列表自己要占满；“跳到某一天”和工具条一样高 */
+:is(.field-cameras-history, .field-cameras-settings [role="tabpanel"]) > .ds-list { width: 100%; }
+.field-cameras-settings .ds-list__body > .field-cameras-row + .field-cameras-row { margin-top: var(--sp-12); }
+.field-cameras-jump { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.field-cameras-jump > label { display: inline-flex; align-items: center; gap: var(--sp-8); color: var(--muted); font-size: var(--fs-13); white-space: nowrap; }
+.field-cameras-jump input.ds-control { width: 150px; }

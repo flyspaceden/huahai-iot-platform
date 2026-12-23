@@ -47,7 +47,6 @@
 .alert-row__actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
 /* 未认领：“我来处理”在上、“查看”在下，两个按钮同宽 */
 .alert-row__actions > .ds-btn { width: 100%; }
-.alert-more { display: flex; justify-content: center; }
 
 /* —— 详情抽屉 —— */
 .alert-drawer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-20); min-width: 0; }
@@ -116,6 +115,9 @@
 .alert-settings { display: grid; grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr); align-items: start; gap: var(--sp-16); min-width: 0; }
 .alert-settings__panel { display: grid; gap: var(--sp-12); min-width: 0; }
 .alert-settings__title { margin: 0; color: var(--ink); font-size: var(--fs-20); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+/* 左侧一栏跟着窗口走、自己滚动：塘再多，右边的设置也不用往上找（64px = 顶栏 56 + 一点空） */
+.alert-settings__side { position: sticky; top: 64px; display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; max-height: calc(100dvh - 64px - var(--sp-16)); }
+.alert-settings__side > .alert-pond-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4); }
 .alert-pond-list { display: grid; gap: var(--sp-8); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .alerts-page .alert-pond-list__item {
   /* 全局 button 规则带 justify-content:center，这里显式铺满、靠左 */
@@ -156,7 +158,7 @@
   .alert-row { grid-template-columns: minmax(0, 1fr) minmax(0, 13rem); }
   .alert-row__state { justify-content: flex-start; }
   .alert-settings { grid-template-columns: minmax(0, 1fr); }
-  .alert-settings > .alert-pond-list { display: none; }
+  .alert-settings__side { display: none; }
   .alert-settings__picker { display: block; }
 }
 

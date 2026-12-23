@@ -486,6 +486,27 @@ it('塘按名称排，数字按大小；已停用的也一样', async () => {
   expect(screen.getAllByRole('listitem').map(item => item.querySelector('strong')!.textContent)).toEqual(['南1号塘', '南2号塘', '南10号塘', '北1号塘', '北2号塘'])
 })
 
+it('塘和地块很多：分页、按塘或地块和状态筛、按面积排；建好的翻到它那一页', async () => {
+  base.units = [...Array.from({ length: 24 }, (_, index) => unit(index + 1, { boxes: index === 22 ? [boxOn(1, { attention: true, state: 'OFFLINE', label: '离线' })] : [] })), plot({ unit_id: 'f1', area_value: '1', area_unit: '公顷' })]
+  await open()
+  const names = () => within(screen.getByRole('region', { name: '塘和地块' })).getAllByRole('listitem').map(item => item.querySelector('strong')!.textContent)
+  expect(names()).toHaveLength(20)
+  fireEvent.click(screen.getByRole('radio', { name: /^地块/ }))
+  expect(names()).toEqual(['一号地'])
+  fireEvent.click(screen.getByRole('radio', { name: /^全部/ }))
+  choose('状态', 'NEED')
+  expect(names()).toEqual(['23号塘'])
+  choose('状态', '')
+  // 1 公顷 = 15 亩，比 5 亩大
+  choose('排序', 'area')
+  expect(names()[0]).toBe('一号地')
+  choose('排序', '')
+  click('新建塘'); fill(/塘号/, '30'); click('保存')
+  await closed()
+  await waitFor(() => expect(names()).toContain('30号塘'))
+  expect(names()).not.toContain('1号塘')
+})
+
 it('没有看养殖记录的权限：不写“空塘”，停用时不说塘是空的', async () => {
   base.units = [unit(1, { raising: null, cycle_open: null })]
   await open()

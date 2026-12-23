@@ -1,5 +1,5 @@
 // 塘卡片预警角标：按游标读完全部页（不止前 200 条），并且定时 / 回到前台 / 预警变化后刷新。
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient } from '../api/farm'
 import { notifyAlertsChanged } from '../alerts/api'
 import { pondApi } from './api'
@@ -97,4 +97,84 @@ it('塘的情况没读到时点“重试”：只重读本页，饲料核销里�
   await waitFor(() => expect(screen.queryByText('没有读取成功')).toBeNull())
   expect(await screen.findByRole('combobox', { name: '用的是哪批饲料' })).toHaveValue('s1')
   expect(bootstraps).toBe(1)
+})
+
+const openTab = async (permissions: string[], name: string) => {
+  const paths: string[] = []
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+    paths.push(path)
+    if (path.endsWith('/bootstrap')) return { member: { permissions, is_reviewer: true }, units: [], stations: [{ station_id: 's1', name: '一号基地' }, { station_id: 's2', name: '二号基地' }] }
+    return { items: [] }
+  })
+  render(<PondBoardWorkspace />)
+  fireEvent.click(await screen.findByRole('tab', { name }))
+  return paths
+}
+
+it('饲料核销：按笔分页，一笔几种料不拆开；翻页、搜索后选好没提交的批号还在；换基地按基地读', async () => {
+  const line = (n: number, over = {}) => ({ record_id: `r${n}`, unit_id: 'u1', unit_name: '1号塘', occurred_at: new Date(Date.UTC(2026, 11, 1, n)).toISOString(), feed_name: n === 25 ? '虾料' : '草鱼料', quantity_kg: '5', ...over })
+  const unreconciled = vi.spyOn(pondApi, 'unreconciled').mockResolvedValue({ items: [line(1), line(1, { feed_name: '罗非料', quantity_kg: '3' }), ...Array.from({ length: 24 }, (_, i) => line(i + 2))], has_more: true } as never)
+  const sources = vi.spyOn(pondApi, 'feedSources').mockResolvedValue({ items: [{ source_id: 's1', feed_name: '草鱼料', lot_number: 'L1', occurred_at: '2026-12-15T02:00:00Z', source_quantity_kg: '50' }] } as never)
+  await openTab(['records.correct', 'inventory.read'], '饲料核销')
+  expect(await screen.findByText(/草鱼料 5 公斤、罗非料 3 公斤/)).toBeInTheDocument()
+  expect(screen.getByText('只显示最早的 25 笔，核销后会继续出现。')).toBeInTheDocument()
+  await screen.findAllByRole('option', { name: /L1/ })
+  const picks = () => screen.getAllByRole('combobox', { name: '用的是哪批饲料' })
+  expect(picks()).toHaveLength(20)
+  fireEvent.change(picks()[0], { target: { value: 's1' } })
+  fireEvent.click(screen.getByRole('button', { name: '第 2 页' }))
+  expect(picks()).toHaveLength(5)
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '虾料' } })
+  expect(picks()).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
+  expect(picks()[0]).toHaveValue('s1')
+  expect(sources).toHaveBeenCalledTimes(1)
+  fireEvent.change(screen.getByRole('combobox', { name: '基地' }), { target: { value: 's2' } })
+  await waitFor(() => expect(unreconciled).toHaveBeenLastCalledWith(expect.anything(), 'o', 's2'))
+})
+
+it('待确认：10 组一页、最近的在前，一组的记录都在同一页；可以往前看 62 天', async () => {
+  const day = (n: number) => `2026-12-${String(n).padStart(2, '0')}`
+  const record = (id: string) => ({ record_id: id, record_kind: 'FEED', revision_id: id, revision: 1, occurred_at: '2026-12-01T02:00:00Z', note: null, count: null, weight_kg: null, feed_kg: '5', flags: [] })
+  const reviewDays = vi.spyOn(pondApi, 'reviewDays').mockResolvedValue({ items: Array.from({ length: 12 }, (_, i) => ({ unit_id: 'u1', unit_name: '1号塘', date: day(i + 1), records: [record(`a${i}`), record(`b${i}`)], flagged_count: 0 })) })
+  await openTab(['records.review'], '待确认')
+  const buttons = await screen.findAllByRole('button', { name: '确认这 2 条' })
+  expect(buttons).toHaveLength(10)
+  expect(screen.getAllByRole('heading', { level: 3 })[0]).toHaveTextContent('1号塘 · 2026-12-12')
+  fireEvent.click(screen.getByRole('button', { name: '第 2 页' }))
+  expect(screen.getAllByRole('button', { name: '确认这 2 条' })).toHaveLength(2)
+  fireEvent.click(screen.getByRole('radio', { name: '近 62 天' }))
+  await waitFor(() => expect(reviewDays).toHaveBeenLastCalledWith(expect.anything(), 'o', undefined, 62))
+})
+
+it('塘卡片 20 张一页，能只看有待办的；塘详情的记录按页读，不重算上半部分', async () => {
+  const pond = (n: number) => ({ unit_id: `u${n}`, station_id: 's1', group_id: null, name: `${n}号塘`, code: null, responsible: n === 25, status: 'STOCKED',
+    cycle: { cycle_id: `c${n}`, species: '草鱼', opened_at: '2026-10-01T00:00:00Z', days: n, opening_balance: false, fish_per_jin: null, conflict: false, stock: { count: '10', weight_kg: null, basis: 'EXACT' }, unreconciled_feeds: n === 3 ? 2 : 0 },
+    today: { date: '2026-12-22', feed_kg: null, mortality_count: null, record_count: 0 } })
+  const paths: string[] = []
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+    paths.push(path)
+    if (path.endsWith('/bootstrap')) return { member: { permissions: [] }, units: [], stations: [] }
+    if (path.includes('/pond-board/units/')) return path.includes('offset=')
+      ? { items: Array.from({ length: 10 }, (_, i) => ({ record_id: `r${i}`, record_kind: 'FEED', occurred_at: '2025-12-01T02:00:00Z', feed_kg: '5', count: null, weight_kg: null, note: null })), total: 30, has_more: true, next_cursor: null }
+      : { ...pond(3), totals: null, timeline: [] }
+    return { date: '2026-12-22', items: Array.from({ length: 25 }, (_, i) => pond(i + 1)) }
+  })
+  render(<PondBoardWorkspace />)
+  const names = () => screen.getAllByRole('button', { name: /^查看/ }).map(button => button.getAttribute('title'))
+  await screen.findByRole('button', { name: '查看25号塘详情' })
+  expect(names()).toHaveLength(20)
+  expect(names().slice(0, 3)).toEqual(['25号塘', '1号塘', '2号塘'])
+  fireEvent.click(screen.getByRole('radio', { name: /^有预警或待办/ }))
+  expect(names()).toEqual(['3号塘'])
+  fireEvent.click(screen.getByRole('button', { name: '查看3号塘详情' }))
+  const drawer = await screen.findByRole('dialog')
+  expect(await within(drawer).findAllByText('2025-12-01 10:00')).toHaveLength(10)
+  fireEvent.click(within(drawer).getByRole('button', { name: '第 2 页' }))
+  await waitFor(() => expect(paths.at(-1)).toBe('/organizations/o/pond-board/units/u3?limit=10&offset=10'))
+  fireEvent.click(within(drawer).getByRole('radio', { name: '待核销' }))
+  await waitFor(() => expect(paths.at(-1)).toBe('/organizations/o/pond-board/units/u3?limit=10&offset=0&todo=reconcile'))
+  expect(paths.filter(path => path.endsWith('/pond-board/units/u3'))).toHaveLength(1)
 })

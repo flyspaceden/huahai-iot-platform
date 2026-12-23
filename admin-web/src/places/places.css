@@ -2,7 +2,6 @@
 .places { display: flex; flex-direction: column; max-width: 1376px; min-width: 0; margin: 0 auto; }
 .places-muted { color: var(--muted); }
 .places-back { align-self: flex-start; margin-bottom: var(--sp-4); }
-.places-search { width: 220px; }
 
 .places-rows { margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); list-style: none; }
 .places-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 160px minmax(0, 200px) 16px; align-items: center; gap: var(--sp-8) var(--sp-20); min-height: 68px; padding: var(--sp-12) var(--sp-20); border-top: 1px solid var(--line); }
@@ -27,7 +26,7 @@
   .places-row > svg { display: none; }
 }
 .places-stopped { display: grid; justify-items: start; gap: var(--sp-8); margin-top: var(--sp-24); }
-.places-stopped .places-rows { width: 100%; }
+.places-stopped > .ds-list { width: 100%; }
 
 .places-form { display: grid; gap: var(--sp-16); min-width: 0; }
 .places-region { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-8); }
@@ -42,7 +41,6 @@
 .places-drawer .station-location button { min-height: var(--control-sm); border: 1px solid var(--line-strong); border-radius: var(--r-6); background: var(--surface); color: var(--ink); cursor: pointer; }
 
 @media (max-width: 640px) {
-  .places-search { flex: 1 1 100%; width: 100%; }
   .places-region { grid-template-columns: minmax(0, 1fr); }
   .places-drawer .station-location button { min-width: var(--control-touch); min-height: var(--control-touch); }
 }
@@ -68,6 +66,7 @@
 
 .places-section + .places-section { margin-top: var(--sp-24); }
 .places-section > header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); margin-bottom: var(--sp-12); }
+.places-section__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-8); }
 .places-section .places-stopped { margin-top: var(--sp-12); }
 .places-weather { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); min-height: 60px; padding: var(--sp-8) var(--sp-20); }
 

@@ -3,7 +3,7 @@ import { FarmClient, FarmRequestError } from '../api/farm'
 import AdminSidebar from '../AdminSidebar'
 import AlertList from './AlertList'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
-import { AlertPondSettings, TestSendCard } from './AlertSettings'
+import AlertSettings, { AlertPondSettings, TestSendCard } from './AlertSettings'
 import { AdminRequestError } from '../api/http'
 import { alertError, alertTitle, groupTimeline, measureOptions, measureOptionsFor, metricName, myOaState, recipientOaState, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
 import { BADGE_FIRST_MS, useAlertBadge } from './useAlertBadge'
@@ -43,7 +43,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); window.history.repla
 it('renders counts and critical first', async () => {
   const warning = row({ alert_id: 'w', unit_name: '5号塘', metric_name: '水质 pH', unit: null, last_value: '9.3', opened_at: '2026-11-18T04:00:00Z' })
   const critical = row({ alert_id: 'c', unit_name: '3号塘', severity: 'CRITICAL', last_value: '2.8', threshold_text: '低于严重下限 3' })
-  mockFarm(path => (path.includes('/alerts?') ? { items: [warning, critical], counts: { active: 2, handling: 1, recovered_today: 5 }, next_cursor: null } : {}))
+  mockFarm(path => (path.includes('/alerts?') ? { items: [critical, warning], counts: { active: 2, handling: 1, recovered_today: 5 }, next_cursor: null } : {}))
   render(<AlertList />)
   const items = await screen.findAllByRole('listitem')
   expect(items[0]).toHaveTextContent('3号塘 · 溶解氧')
@@ -53,9 +53,11 @@ it('renders counts and critical first', async () => {
   expect(within(screen.getByRole('group', { name: '进行中' })).getByText('2')).toBeInTheDocument()
   expect(within(screen.getByRole('group', { name: '处理中' })).getByText('1')).toBeInTheDocument()
   expect(within(screen.getByRole('group', { name: '今日已恢复' })).getByText('5')).toBeInTheDocument()
+  // 严重的在前由接口排（默认顺序，不带 sort）
+  expect(FarmClient.prototype.request).toHaveBeenCalledWith('/organizations/o/alerts?status=active&limit=20&offset=0', 'GET', undefined, expect.any(AbortSignal))
   // 切到“已结束”时按 status=ended 重新读取
   fireEvent.click(screen.getByRole('radio', { name: '已结束' }))
-  await waitFor(() => expect(FarmClient.prototype.request).toHaveBeenCalledWith(expect.stringContaining('/alerts?status=ended'), ))
+  await waitFor(() => expect(FarmClient.prototype.request).toHaveBeenCalledWith(expect.stringContaining('/alerts?status=ended'), 'GET', undefined, expect.any(AbortSignal)))
 })
 
 it('claim conflict shows who', async () => {
@@ -443,45 +445,55 @@ it('badge polls the active count of the company in the address bar and pauses wh
 
 // ---------------------------------------------------------------- 修复第 1 轮
 
-it('load more is discarded when the status changes before it returns (I4)', async () => {
-  const ended = row({ alert_id: 'e1', condition: 'RECOVERED', display_state: 'RECOVERED', unit_name: '已结束塘' })
-  const active = row({ alert_id: 'n1', unit_name: '进行中塘' })
-  let releaseMore: (value: unknown) => void = () => undefined
-  mockFarm(path => {
-    if (path.includes('cursor=c2')) return new Promise(resolve => { releaseMore = resolve })
-    if (path.includes('status=ended')) return { items: [ended], counts: { active: 1, handling: 0, recovered_today: 1 }, next_cursor: 'c2' }
-    if (path.includes('/alerts?')) return { items: [active], counts: { active: 1, handling: 0, recovered_today: 1 }, next_cursor: null }
+/** 共 45 条预警，按页码给；active 可变，用来看计数有没有更新。 */
+const pagedAlerts = (path: string, active = 45) => {
+  const query = new URL(path, 'http://x').searchParams, offset = Number(query.get('offset')), limit = Number(query.get('limit'))
+  const items = Array.from({ length: Math.min(limit, 45 - offset) }, (_, i) => row({ alert_id: `p${offset + i + 1}`, unit_name: `${offset + i + 1}号塘` }))
+  return { items, total: 45, counts: { active, handling: 0, recovered_today: 0 }, next_cursor: null }
+}
+
+it('换状态时上一次的结果迟到不会盖住新列表，已选的条件带过去（I4）', async () => {
+  let releaseEnded: (value: unknown) => void = () => undefined
+  const calls = mockFarm(path => {
+    if (path.includes('status=ended')) return new Promise(resolve => { releaseEnded = resolve })
+    if (path.includes('/alerts?')) return { items: [row({ alert_id: 'n1', unit_name: '进行中塘' })], counts: { active: 1, handling: 0, recovered_today: 1 }, next_cursor: null }
     return {}
   })
   render(<AlertList />)
   await screen.findByText('进行中塘 · 溶解氧')
+  fireEvent.change(screen.getByRole('combobox', { name: '类型' }), { target: { value: 'WATER' } })
   fireEvent.click(screen.getByRole('radio', { name: '已结束' }))
-  await screen.findByText('已结束塘 · 溶解氧')
-  fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+  expect(screen.queryByText('进行中塘 · 溶解氧')).not.toBeInTheDocument()
+  // 已结束默认最近结束的在前，类型还是刚才选的
+  await waitFor(() => expect(calls.some(([path]) => /status=ended&limit=20&offset=0&sort=-ended_at&kind=WATER$/.test(path))).toBe(true))
+  // 新列表还在读：回到前台不再多发一次
+  const before = calls.length
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(calls.length).toBe(before)
   fireEvent.click(screen.getByRole('radio', { name: '进行中' }))
   await screen.findByText('进行中塘 · 溶解氧')
-  await act(async () => { releaseMore({ items: [row({ alert_id: 'old2', unit_name: '旧查询第二页' })], counts: { active: 9, handling: 9, recovered_today: 9 }, next_cursor: 'c3' }) })
-  expect(screen.queryByText('旧查询第二页 · 溶解氧')).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument()
+  await act(async () => { releaseEnded({ items: [row({ alert_id: 'old', unit_name: '迟到塘' })], counts: { active: 9, handling: 9, recovered_today: 9 }, next_cursor: null }) })
+  expect(screen.queryByText('迟到塘 · 溶解氧')).not.toBeInTheDocument()
   expect(within(screen.getByRole('group', { name: '进行中' })).getByText('1')).toBeInTheDocument()
 })
 
-it('auto refresh after load more keeps the loaded rows and only updates counts (M3)', async () => {
-  let active = 1
-  mockFarm(path => {
-    if (path.includes('cursor=c2')) return { items: [row({ alert_id: 'p2', unit_name: '第二页塘' })], counts: { active, handling: 0, recovered_today: 0 }, next_cursor: null }
-    if (path.includes('/alerts?')) return { items: [row({ alert_id: 'p1', unit_name: '第一页塘' })], counts: { active, handling: 0, recovered_today: 0 }, next_cursor: 'c2' }
-    return {}
-  })
+it('翻到第 2 页后自动刷新只重读这一页，计数跟着更新；没读到时列表留着并写明是旧数据（M3）', async () => {
+  let active = 45, fail = false
+  const calls = mockFarm(path => (path.includes('/alerts?') ? fail ? new FarmRequestError('HTTP_502', 'x', 502) : pagedAlerts(path, active) : {}))
   render(<AlertList />)
-  await screen.findByText('第一页塘 · 溶解氧')
-  fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
-  await screen.findByText('第二页塘 · 溶解氧')
+  await screen.findByText('1号塘 · 溶解氧')
+  fireEvent.click(screen.getByRole('button', { name: '第 2 页' }))
+  await screen.findByText('21号塘 · 溶解氧')
+  expect(screen.queryByText('1号塘 · 溶解氧')).not.toBeInTheDocument()
   active = 7
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
   await waitFor(() => expect(within(screen.getByRole('group', { name: '进行中' })).getByText('7')).toBeInTheDocument())
-  expect(screen.getByText('第二页塘 · 溶解氧')).toBeInTheDocument()
-  expect(screen.getByText(/列表暂停自动刷新/)).toBeInTheDocument()
+  expect(calls.at(-1)?.[0]).toBe('/organizations/o/alerts?status=active&limit=20&offset=20')
+  expect(screen.getByText('21号塘 · 溶解氧')).toBeInTheDocument()
+  fail = true
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(await screen.findByText(/自动刷新没有成功.*计数和列表是/)).toHaveAttribute('role', 'status')
+  expect(screen.getByText('21号塘 · 溶解氧')).toBeInTheDocument()
 })
 
 it('quiet refresh failure keeps the list and says the data is stale (M4)', async () => {
@@ -640,51 +652,31 @@ it('进入公司失败时通知顶栏与红点清掉上一家公司（M9）', as
 
 // ---------------------------------------------------------------- 遗留项（2026-11-20）
 
-it('已加载更多后自动刷新失败：给出“已过期”提示，列表保留', async () => {
-  let fail = false
+it('提醒设置：左侧能搜；改了没保存时标出来，换一口先问，取消就留下', async () => {
+  const unit = (id: string, name: string) => ({ unit_id: id, name, code: null, station_name: '示例基地', enabled_count: 1, recipient_count: 1, problems: [] })
   mockFarm(path => {
-    if (path.includes('cursor=c2')) return { items: [row({ alert_id: 'p2', unit_name: '第二页塘' })], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
-    if (path.includes('/alerts?')) return fail ? new FarmRequestError('HTTP_502', 'x', 502) : { items: [row({ alert_id: 'p1', unit_name: '第一页塘' })], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: 'c2' }
-    return {}
+    if (path.endsWith('/alert-settings')) return { units: [unit('u10', '10号塘'), ...[7, 6, 5, 4, 3, 2].map(n => unit(`u${n}`, `${n}号塘`))] }
+    if (path.endsWith('/alert-items')) return settings({})
+    if (path.includes('/members')) return { items: [], has_more: false, next_cursor: null }
+    return new FarmRequestError('HTTP_502', 'x', 502)
   })
-  render(<AlertList />)
-  await screen.findByText('第一页塘 · 溶解氧')
-  fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
-  await screen.findByText('第二页塘 · 溶解氧')
-  fail = true
-  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
-  expect(await screen.findByText(/自动刷新没有成功.*计数和列表是/)).toHaveAttribute('role', 'status')
-  expect(screen.getByText('第一页塘 · 溶解氧')).toBeInTheDocument()
-  expect(screen.getByText('第二页塘 · 溶解氧')).toBeInTheDocument()
-})
-
-it('换筛选时立即解除“加载更多后暂停自动刷新”，新列表读取中自动刷新不写提示', async () => {
-  let releaseEnded: (value: unknown) => void = () => undefined
-  const calls = mockFarm(path => {
-    if (path.includes('cursor=c2')) return { items: [row({ alert_id: 'p2', unit_name: '第二页塘' })], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
-    if (path.includes('status=ended')) return new Promise(resolve => { releaseEnded = resolve })
-    if (path.includes('/alerts?')) return { items: [row({ alert_id: 'p1', unit_name: '第一页塘' })], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: 'c2' }
-    return {}
-  })
-  render(<AlertList />)
-  await screen.findByText('第一页塘 · 溶解氧')
-  fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
-  await screen.findByText('第二页塘 · 溶解氧')
-  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
-  expect(await screen.findByText(/列表暂停自动刷新/)).toBeInTheDocument()
-  // 切到“已结束”：暂停提示马上消失；新列表还在读取时，自动刷新不发请求、不写提示
-  fireEvent.click(screen.getByRole('radio', { name: '已结束' }))
-  expect(screen.queryByText(/列表暂停自动刷新/)).not.toBeInTheDocument()
-  const before = calls.filter(([path]) => path.includes('/alerts?')).length
-  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
-  expect(calls.filter(([path]) => path.includes('/alerts?')).length).toBe(before)
-  expect(screen.queryByText(/列表暂停自动刷新/)).not.toBeInTheDocument()
-  await act(async () => { releaseEnded({ items: [row({ alert_id: 'e1', unit_name: '已结束塘', condition: 'RECOVERED', display_state: 'RECOVERED' })], counts: { active: 1, handling: 0, recovered_today: 1 }, next_cursor: null }) })
-  await screen.findByText('已结束塘 · 溶解氧')
-  // 新列表只有一页：自动刷新整体替换，不再显示暂停提示
-  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
-  await waitFor(() => expect(calls.filter(([path]) => path.includes('/alerts?')).length).toBe(before + 1))
-  expect(screen.queryByText(/列表暂停自动刷新/)).not.toBeInTheDocument()
+  render(<AlertSettings />)
+  const side = await screen.findByRole('list', { name: '塘口和地块列表' })
+  // 按名称排，默认打开第一口
+  expect(within(side).getAllByRole('button').map(button => button.textContent?.match(/^\d+号塘/)?.[0])).toEqual(['2号塘', '3号塘', '4号塘', '5号塘', '6号塘', '7号塘', '10号塘'])
+  fireEvent.change((await screen.findAllByLabelText('预警下限'))[0], { target: { value: '9' } })
+  expect(await within(side).findByText('还没保存')).toBeInTheDocument()
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  fireEvent.click(within(side).getByRole('button', { name: /^10号塘/ }))
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('heading', { name: '2号塘' })).toBeInTheDocument()
+  // 搜索只动左侧，不换掉正在改的那一口
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索塘口和地块' }), { target: { value: '10' } })
+  expect(within(side).getAllByRole('button')).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: '2号塘' })).toBeInTheDocument()
+  ask.mockReturnValue(true)
+  fireEvent.click(within(side).getByRole('button', { name: /^10号塘/ }))
+  expect(await screen.findByRole('heading', { name: '10号塘' })).toBeInTheDocument()
 })
 
 it('冲突提示说明“保留我的修改”会整体覆盖别人的修改，选择后保存按钮旁一直提示', async () => {

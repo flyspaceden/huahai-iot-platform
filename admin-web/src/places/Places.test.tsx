@@ -97,12 +97,16 @@ it('一行一个基地：地址、几口塘几块地、设备情况；点一行�
   expect(await row('果园基地')).toBeInTheDocument()
 })
 
-it('按名称和地址搜索；已停用的收在底部', async () => {
+it('按名称和地址搜索；已停用的收在底部，跟着一起搜；多了分页', async () => {
+  bases[orgA].push(...Array.from({ length: 20 }, (_, index) => base(7, `分场${index + 1}`, { station_id: 'more-' + index, city: '湛江市', district: '徐闻县' })))
   open()
   await row('东平基地')
   expect(screen.queryByRole('button', { name: '旧基地' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '看已停用的基地（1）' }))
   expect(await row('旧基地')).toHaveTextContent('已停用')
+  expect(screen.queryByRole('button', { name: '分场20' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  expect(await row('分场20')).toBeInTheDocument()
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索基地' }), { target: { value: '江城' } })
   expect(screen.getAllByRole('listitem')).toHaveLength(1)
   expect(await row('东平基地')).toBeInTheDocument()

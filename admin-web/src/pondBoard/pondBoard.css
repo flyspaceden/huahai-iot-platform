@@ -60,7 +60,7 @@
 .board-drawer .board-pond__stock { margin: 0; font-size: var(--fs-28); }
 .board-timeline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .board-timeline > li {
-  display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) fit-content(50%); align-items: baseline; gap: var(--sp-4) var(--sp-12);
+  display: grid; grid-template-columns: minmax(6.5rem, max-content) minmax(0, 1fr) fit-content(50%); align-items: baseline; gap: var(--sp-4) var(--sp-12);
   padding: var(--sp-8) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-14);
 }
 .board-timeline .board-time { color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; white-space: nowrap; }

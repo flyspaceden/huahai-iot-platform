@@ -31,6 +31,7 @@ it('plainError：后台错误与本地错误给出同样的中文提示，并去
   expect(plainError(new AdminRequestError('VERSION_CONFLICT', 'trace-2', 'x', 409))).toBe('这条记录刚被别人改过，已为你刷新，请再看一眼。')
   expect(plainError(new FarmRequestError('VERSION_CONFLICT', 'x', 409))).toBe('这条记录刚被别人改过，已为你刷新，请再看一眼。')
   expect(plainError(new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE'))).toBe('网络不稳定，没有保存成功。填写的内容还在，请稍后再点保存。')
+  expect(plainError(new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE'), '记录没有读取成功。')).toBe('网络不稳定，记录没有读取成功。')
   expect(plainError(new AdminRequestError('SCOPE_FORBIDDEN', undefined, undefined, 403))).toBe('你没有这项操作的权限，请联系公司负责人开通。')
   expect(plainError(new AdminRequestError('ADMIN_HTTP_401', undefined, undefined, 401))).toBe('登录已过期，请重新登录。')
   expect(plainError(new AdminRequestError('SOMETHING'), '没保存')).toBe('没保存')

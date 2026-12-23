@@ -50,7 +50,8 @@ export interface AlertRow {
   revision: number
 }
 export interface AlertCounts { active: number; handling: number; recovered_today: number }
-export interface AlertPage { items: AlertRow[]; counts: AlertCounts; next_cursor: string | null }
+/** total：按页码取时才有。 */
+export interface AlertPage { items: AlertRow[]; counts: AlertCounts; next_cursor: string | null; total?: number }
 
 export type LogKind = 'OPENED' | 'ESCALATED' | 'NOTIFIED' | 'NOTIFY_FAILED' | 'CLAIMED' | 'HANDLED' | 'NOTE' | 'RECOVERED' | 'CLOSED' | 'RULE_CHANGED'
 export interface AlertLog {

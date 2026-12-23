@@ -1,13 +1,15 @@
 // 基地页“摄像头”里一块地的内容：相机状态、今天各轮次、整季变化、照片墙；下方是登记和设置（有编辑权限）、存证（公司负责人）。
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { releaseFarmMediaUrl, type FarmClient } from '../api/farm'
 import { QueuedPhoto } from '../api/queuedMedia'
-import { Button, Dialog, EmptyState, ErrorState, Loading, Pill, Table, type TableColumn } from '../design'
+import { Button, Dialog, EmptyState, ErrorState, ListFrame, Loading, Pill, Table, useServerList, type TableColumn } from '../design'
 import { activeCameras, cameraApi, cameraError, cameraMediaQueue, KIND_LABEL, minuteText, useCameraMediaLoad, type Camera, type CameraApi, type CameraBox, type CameraPhoto, type CameraSection, type CameraView, type PhotoAdjustment, type PtzPosition, type Round, type RoundState } from './api'
 import { AiConclusion } from './AiConclusion'
 import { CameraSettings } from './CameraForms'
+import { DayJump, nextDay, useJumpable } from './DayJump'
 import { PtzPanel, ptzBlockedText } from './PtzPanel'
 import { SeasonLine } from './SeasonLine'
+import { useViewList } from './viewList'
 import './fieldCameras.css'
 
 const ROUND_LABEL: Record<RoundState, string> = { COMPLETE: '收齐', PARTIAL: '部分', NOT_RECEIVED: '没收到', WAITING: '等待中' }
@@ -60,51 +62,67 @@ function AdjustMark({ adjustment }: { adjustment: PhotoAdjustment }) {
   </div>
 }
 
+/** 比那天最后一刻早的照片：照片编号给最小的，下一天零点整的那张不算。 */
+const upTo = (day: string) => `${nextDay(day)}T00:00:00+08:00|00000000-0000-0000-0000-000000000000`
+
 /** 一个视角的大图和历史照片。 */
 function ViewHistory({ api, view }: { api: CameraApi; view: CameraView }) {
-  const [photos, setPhotos] = useState<CameraPhoto[]>([]), [before, setBefore] = useState<string | null>(null), [next, setNext] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true), [error, setError] = useState(''), [attempt, setAttempt] = useState(0)
-  const [current, setCurrent] = useState<{ asset_id: string; captured_at: string } | null>(view.latest)
-  const [adjustments, setAdjustments] = useState<PhotoAdjustment[]>([])
+  const [day, setDay] = useState('')
+  const [current, setCurrent] = useState<Pick<CameraPhoto, 'asset_id' | 'captured_at' | 'ai'> | null>(view.latest)
+  /** 每个翻页位置前面那张照片是哪个视角版本：分隔线要看相邻两张，跨页也一样。 */
+  const above = useRef(new Map<string, string>())
+  const list = useServerList({
+    id: 'cameras.photos', scope: `${view.view_id}|${day}`, cursorOnly: true, message: cameraError,
+    load: async ({ cursor, limit, signal }) => {
+      const page = await api.photos(view, cursor ?? (day ? upTo(day) : null), limit, signal), last = page.items.at(-1)
+      if (page.next_before && last) above.current.set(page.next_before, last.view_id)
+      // 最新一页的上面是现在的方向（调整后还没拍到照片时分隔线放最前）；跳到某天时不知道上面是哪张
+      return { items: page.items, next_cursor: page.next_before, adjustments: page.adjustments ?? [], above: cursor ? above.current.get(cursor) : day ? undefined : view.view_id }
+    },
+  })
+  const frame = useJumpable(list, day)
+  const photos = list.rows, adjustments = list.data?.adjustments ?? []
+  // 刚打开时的大图来自视角的 latest，不带结论：到照片列表里找同一张，找到就记着，翻页后还在
+  const same = photos.find(photo => photo.asset_id === current?.asset_id)
+  useEffect(() => { if (same) setCurrent(same) }, [same])
+  const ai = (same ?? current)?.ai
+  // 跳到某天：大图换成那天最后一张
+  const jumped = useRef('')
   useEffect(() => {
-    const abort = new AbortController()
-    setLoading(true); setError('')
-    api.photos(view, before, abort.signal).then(page => {
-      if (abort.signal.aborted) return
-      setPhotos(previous => [...previous, ...page.items.filter(item => !previous.some(old => old.photo_id === item.photo_id))])
-      setAdjustments(page.adjustments ?? []); setNext(page.next_before); setLoading(false)
-    }, reason => { if (!abort.signal.aborted) { setError(cameraError(reason)); setLoading(false) } })
-    return () => abort.abort()
-  }, [api, view, before, attempt])
-  // 刚打开时的大图来自视角的 latest，不带结论：到照片列表里找同一张
-  const ai = photos.find(photo => photo.asset_id === current?.asset_id)?.ai
+    if (jumped.current === day || !list.data) return
+    jumped.current = day
+    setCurrent(photos[0] ?? view.latest)
+  }, [day, list.data]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** 新的在前：上面一张归一次调整、这张不归同一次时，分隔线插在两张之间。 */
+  const markAt = (index: number) => {
+    const mark = adjustedAt(adjustments, index ? photos[index - 1].view_id : list.data?.above)
+    return mark && mark !== adjustedAt(adjustments, photos[index].view_id) ? <AdjustMark adjustment={mark} /> : null
+  }
   return <div className="field-cameras-history">
     {current && <figure><div className="field-cameras-full"><Photo first key={current.asset_id} api={api} assetId={current.asset_id} alt={`${view.name} ${minuteText(current.captured_at)}`} /></div><figcaption>{minuteText(current.captured_at)}</figcaption></figure>}
     {ai && <AiConclusion ai={ai} />}
-    <div className="field-cameras-strip">
-      {/* 调整后还没拍到照片：分隔线放在最前 */}
-      {!loading && !error && adjustedAt(adjustments, view.view_id) && adjustedAt(adjustments, view.view_id) !== adjustedAt(adjustments, photos[0]?.view_id) && <AdjustMark adjustment={adjustedAt(adjustments, view.view_id)!} />}
-      {photos.map((photo, index) => <Fragment key={photo.photo_id}>
-      {/* 新的在前：前一张归一次调整、这张不归同一次时，分隔线插在两张之间 */}
-      {index > 0 && adjustedAt(adjustments, photos[index - 1].view_id) && adjustedAt(adjustments, photos[index - 1].view_id) !== adjustedAt(adjustments, photo.view_id) && <AdjustMark adjustment={adjustedAt(adjustments, photos[index - 1].view_id)!} />}
-      <button type="button" className="field-cameras-tile" aria-pressed={photo.asset_id === current?.asset_id} onClick={() => setCurrent(photo)}>
-        <span className="field-cameras-thumb"><Photo api={api} assetId={photo.thumb_asset_id ?? photo.asset_id} alt="" /></span>
-        <span className="field-cameras-time">{minuteText(photo.captured_at)}{photo.kind === 'INTRUSION' && ' 夜间'}</span>
-      </button></Fragment>)}
-    </div>
-    {loading && <Loading compact label="正在读取照片…" />}
-    {error && <ErrorState compact title="照片没有读取成功" message={error} onRetry={() => setAttempt(value => value + 1)} />}
-    {!loading && !error && next && <Button onClick={() => setBefore(next)}>更早</Button>}
+    <ListFrame list={frame} label="照片" unit="张" tools={<DayJump day={day} onDay={setDay} />} empty={day ? '这天和更早都没有照片' : '还没有照片'}>
+      <div className="field-cameras-strip">
+        {photos.map((photo, index) => <Fragment key={photo.photo_id}>
+          {markAt(index)}
+          <button type="button" className="field-cameras-tile" aria-pressed={photo.asset_id === current?.asset_id} onClick={() => setCurrent(photo)}>
+            <span className="field-cameras-thumb"><Photo api={api} assetId={photo.thumb_asset_id ?? photo.asset_id} alt="" /></span>
+            <span className="field-cameras-time">{minuteText(photo.captured_at)}{photo.kind === 'INTRUSION' && ' 夜间'}</span>
+          </button>
+        </Fragment>)}
+      </div>
+    </ListFrame>
   </div>
 }
 
 /** canAdjust：能调球机（有编辑权限）；球机视角卡片下才有“调整”。 */
 function PhotoWall({ api, section, views, canAdjust, onSaved }: { api: CameraApi; section: CameraSection; views: CameraView[]; canAdjust: boolean; onSaved: () => void }) {
   const [open, setOpen] = useState<CameraView | null>(null), [adjusting, setAdjusting] = useState<CameraView | null>(null)
+  const list = useViewList('cameras.views', section.unit.unit_id, views)
   if (!views.length) return null
   return <>
-    <div className="field-cameras-wall">
-      {views.map(view => <div key={view.view_id} className="field-cameras-card">
+    <ListFrame list={list} label="视角" unit="个" search="视角名称" sortable><div className="field-cameras-wall">
+      {list.rows.map(view => <div key={view.view_id} className="field-cameras-card">
         <button type="button" className="field-cameras-tile" disabled={!view.latest} onClick={() => setOpen(view)}>
           <span className="field-cameras-thumb">{view.latest ? <Photo api={api} assetId={view.latest.thumb_asset_id ?? view.latest.asset_id} alt={view.name} /> : <span>还没有照片</span>}</span>
           <strong>{view.name}{!view.active && '（已停用）'}</strong>
@@ -115,7 +133,7 @@ function PhotoWall({ api, section, views, canAdjust, onSaved }: { api: CameraApi
           {ptzBlockedText(view) && <span>{ptzBlockedText(view)}</span>}
         </div>}
       </div>)}
-    </div>
+    </div></ListFrame>
     <Dialog open={!!open} onClose={() => setOpen(null)} title={open?.name ?? ''} size="md">{open && <ViewHistory api={api} view={open} />}</Dialog>
     {adjusting && <PtzPanel key={adjusting.view_id} api={api} view={adjusting} box={section.boxes.find(box => box.cameras.some(camera => camera.camera_id === adjusting.camera_id))} onClose={() => setAdjusting(null)} onSaved={onSaved} />}
   </>
