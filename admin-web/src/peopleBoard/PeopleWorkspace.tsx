@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button, Dialog, ErrorState, ListFrame, Loading, PageHeader, Pill, Table, Tabs, TextField, Truncate, useListView, type TableColumn } from '../design'
+import { Button, Dialog, ErrorState, ListFrame, Loading, PageHeader, Pill, Table, Tabs, TextField, Truncate, optionsByName, useListView, type TableColumn } from '../design'
 import PermissionAdjustDrawer, { type AdjustTarget } from '../roles/PermissionAdjustDrawer'
 import { ROLE_LABELS, ROLE_ORDER, SELECTABLE_ROLES, useRoleCatalog, type RoleCode } from '../roles/roles.api'
 import '../roles/roles.css'
@@ -131,7 +131,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
   const view = canManage ? tab : 'people' // 切到不能管人的公司时回到人员名单
   const roles = useMemo(() => assignable(auth), [auth])
   const { stations, units } = useMemo(() => scopeOptions(bootstrap, auth), [bootstrap, auth])
-  const allStations = useMemo(() => (bootstrap?.stations ?? []).filter(active).map(s => ({ value: text(s.station_id), label: text(s.name) || '未命名基地' })), [bootstrap])
+  const allStations = useMemo(() => optionsByName((bootstrap?.stations ?? []).filter(active).map(s => [text(s.station_id), text(s.name) || '未命名基地'])), [bootstrap])
   const allUnits = useMemo(() => scopeOptions(bootstrap, { ...auth, kind: 'SUPER_ADMIN' }).units, [bootstrap, auth])
   const duplicates = useMemo(() => possibleDuplicates(members ?? []), [members])
 

@@ -4,7 +4,7 @@ import { adminApi } from './api'
 import { mapSecurityAlert } from './api/http'
 import { baseLabel } from './baseLabels'
 import type { SecurityAlert, Station } from './types'
-import { Button, Drawer, ListFrame, PageHeader, Pill, Select, Table, TextField, Textarea, useServerList, type TableColumn } from './design'
+import { Button, Drawer, ListFrame, PageHeader, Pill, Select, Table, TextField, Textarea, optionsByName, useServerList, type TableColumn } from './design'
 import { statusTone } from './statusTone'
 import { TimeText } from './timeText'
 import { uiError } from './uiError'
@@ -55,7 +55,7 @@ export function AlertWorkspace({ alerts, stations = [], roles }: { /** 演示数
     },
     filters: {
       status: { all: '全部', label: '状态', kind: 'chips', options: Object.entries(states).map(([value, label]) => ({ value, label })) },
-      ...(names.size > 1 ? { station_id: { all: '全部基地', options: [...names].map(([value, label]) => ({ value, label })) } } : {}),
+      ...(names.size > 1 ? { station_id: { all: '全部基地', options: optionsByName(names) } } : {}),
       severity: { all: '全部程度', options: Object.entries(levels).map(([value, label]) => ({ value, label })) },
     },
     message: reason => uiError(reason, '安全事件暂时无法读取，请重试。'),

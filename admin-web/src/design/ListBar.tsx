@@ -105,7 +105,7 @@ export function ListBar({ list, label, search, unit = '条', sortable = false, a
             <input type="search" className="ds-control" aria-label={`搜索${label}`} placeholder={search} value={list.query} onKeyDown={keepForm} onChange={event => list.setQuery(event.target.value)} />
           </div>
         )}
-        {list.filters.map(filter => filter.kind === 'time'
+        {list.filters.map(filter => filter.idle ? null : filter.kind === 'time'
           ? <When key={filter.key} filter={filter} open={Boolean(days[filter.key])} setOpen={open => setDays(now => ({ ...now, [filter.key]: open }))} />
           : filter.kind === 'chips'
             ? <Segmented key={filter.key} label={filter.label} value={filter.value} onChange={filter.set} options={[{ value: '', label: filter.all, count: filter.count }, ...filter.options]} />

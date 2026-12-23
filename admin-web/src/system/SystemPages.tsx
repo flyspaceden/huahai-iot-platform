@@ -5,7 +5,7 @@ import { mapAuditEvent } from '../api/http'
 import { baseLabel } from '../baseLabels'
 import Identifier from '../Identifier'
 import { abbreviateIdentifier, isOpaqueIdentifier } from '../identifierText'
-import { Button, ListFrame, PageHeader, Pill, Table, timeValue, useListView, useServerList, type TableColumn } from '../design'
+import { Button, ListFrame, PageHeader, Pill, Table, optionsByName, timeValue, useListView, useServerList, type TableColumn } from '../design'
 import { dayParams } from '../farmList'
 import { statusTone } from '../statusTone'
 import { sourceLabel, uiText } from '../uiText'
@@ -89,7 +89,7 @@ export function AuditPage({ audit, users, stations = [] }: { /** 演示数据；
       return { items: page.data.map(row => mapAuditEvent(row)), total: page.total, has_more: page.data.length === limit }
     },
     filters: {
-      ...(stations.length > 1 ? { station_id: { all: '全部基地', options: [...names].map(([value, label]) => ({ value, label })) } } : {}),
+      ...(stations.length > 1 ? { station_id: { all: '全部基地', options: optionsByName(names) } } : {}),
       action: { all: '全部操作', options: optionsOf(auditActions) },
       result: { all: '全部结果', options: optionsOf(auditResults) },
       time: { all: '全部时间', kind: 'time' },

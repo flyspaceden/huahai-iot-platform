@@ -27,7 +27,8 @@ type RowOf<P> = P extends { items: ReadonlyArray<infer T> } ? T : never
 
 export interface ServerListSpec<P extends ServerPage<unknown>> extends Omit<ListStateOptions, 'first'> {
   load: (query: ServerQuery) => Promise<P>
-  filters?: Record<string, { all: string; label?: string; kind?: 'chips' | 'select' | 'time'; options?: readonly ListOption[] }>
+  /** options 写成函数时跟着别的筛选变，例如选了基地，塘口只列这个基地的；已选的那一项不在里面了就当没选。 */
+  filters?: Record<string, { all: string; label?: string; kind?: 'chips' | 'select' | 'time'; options?: readonly ListOption[] | ((chosen: Record<string, string>) => readonly ListOption[]) }>
   sorts?: Record<string, { label: string; first?: SortDir }>
   natural?: string
   /** 接口只会给下一页的游标、不认第几条：只能一页一页翻。 */
@@ -73,7 +74,9 @@ export function useServerList<P extends ServerPage<unknown>>(spec: ServerListSpe
     return () => window.clearTimeout(timer)
   }, [query, typing])
 
-  const chosen = Object.fromEntries(Object.keys(filters).map(key => [key, state.filters[key] ?? '']))
+  const picked = Object.fromEntries(Object.keys(filters).map(key => [key, state.filters[key] ?? '']))
+  const options = Object.fromEntries(Object.entries(filters).map(([key, { kind, options }]) => [key, kind === 'time' ? timePresets : typeof options === 'function' ? options(picked) : options ?? []]))
+  const chosen = Object.fromEntries(Object.entries(filters).map(([key, filter]) => [key, typeof filter.options === 'function' && !options[key].some(option => option.value === picked[key]) ? '' : picked[key]]))
   // about：这一次查的是什么（不含第几页）；换了它，走过的游标就作废
   const about = JSON.stringify([place, settled, chosen, sort, size])
   const [loaded, setLoaded] = useState<{ place: string; about: string; page: number; data: P }>()
@@ -139,7 +142,7 @@ export function useServerList<P extends ServerPage<unknown>>(spec: ServerListSpe
     ...state, rows, count: rows.length, total, all: everything.current?.place === place ? everything.current.total : undefined,
     hasMore: total != null ? page * size < total : Boolean(mine?.data.has_more ?? mine?.data.next_cursor),
     filters: Object.entries(filters).map(([key, filter]) => ({
-      key, all: filter.all, label: filter.label ?? filterName(filter.all), kind: filter.kind ?? 'select', options: filter.kind === 'time' ? timePresets : [...filter.options ?? []],
+      key, all: filter.all, label: filter.label ?? filterName(filter.all), kind: filter.kind ?? 'select', options: [...options[key]],
       value: chosen[key], set: value => state.setFilter(key, value),
     })),
     sorts: Object.entries(sorts).map(([key, item]) => ({ key, label: item.label, first: item.first ?? 'asc' })), natural: spec.natural,

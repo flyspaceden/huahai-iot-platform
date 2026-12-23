@@ -20,6 +20,8 @@ export interface ListFilter {
   options: ListOption[]
   /** 不筛这一项时有多少条。 */
   count?: number
+  /** 每一行都是同一项，选它和不选一样：工具条上不摆。 */
+  idle?: boolean
   value: string
   set: (value: string) => void
 }
@@ -201,6 +203,8 @@ export function timeValue(value: string | null | undefined): number | null {
   const ms = value ? Date.parse(value) : Number.NaN
   return Number.isNaN(ms) ? null : ms
 }
+/** 编号 → 名称，变成下拉的选项：按名称排，和 compareValues 一个顺序。 */
+export const optionsByName = (names: Iterable<readonly [string, string]>): ListOption[] => [...names].map(([value, label]) => ({ value, label })).sort((a, b) => collator.compare(a.label, b.label))
 const compact = (text: string) => text.replace(/\s+/g, '').toLowerCase()
 // 名单上打了星号的手机号（138****0000）：输入完整号码也找得到人，只对看得见的那几位
 const finds = (hay: string, word: string) => hay.includes(word) || (/^\d{11}$/.test(word) && hay.includes(`${word.slice(0, 3)}****${word.slice(7)}`))
@@ -267,7 +271,7 @@ export function useListView<T>(source: readonly T[] | null | undefined, spec: Li
     if (filter.kind === 'time') return [key, timePresets]
     if (filter.options) return [key, filter.options]
     const found = new Set(rows.flatMap(row => [...valuesOf(filter, row)]))
-    return [key, [...found].map(value => ({ value, label: filter.text?.(value) ?? value })).sort((a, b) => collator.compare(a.label, b.label))]
+    return [key, optionsByName([...found].map(value => [value, filter.text?.(value) ?? value]))]
   })) as Record<string, ReadonlyArray<{ value: string; label: string }>>
   // 上次选的那一项已经不在了（换了公司、那台设备拆了）：当作没筛，不然会看到空列表
   const chosen = Object.fromEntries(entries.map(([key, filter]) => {
@@ -289,6 +293,7 @@ export function useListView<T>(source: readonly T[] | null | undefined, spec: Li
     ...state, page, rows: shown, matched, total: matched.length, all: rows.length, count: shown.length,
     filters: entries.map(([key, filter]) => ({
       key, all: filter.all, label: filter.label ?? filterName(filter.all), kind: filter.kind ?? 'select', value: chosen[key], set: value => state.setFilter(key, value),
+      idle: !filter.options && filter.kind !== 'time' && !chosen[key] && options[key].length === 1 && rows.every(row => valuesOf(filter, row).length > 0),
       count: filter.kind === 'time' ? undefined : searched.filter(row => entries.every(([other, rest]) => other === key || passes(rest, chosen[other], row, now))).length,
       // 每一项后面的数量 = 其他条件都不变时选它会看到多少条
       options: options[key].map(option => filter.kind === 'time' ? option : ({

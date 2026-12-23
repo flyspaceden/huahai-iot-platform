@@ -1,7 +1,7 @@
 // 预警列表：顶部三个计数（进行中 / 处理中 / 今日已恢复）+ 分段切换；每行严重度色条 + 塘口/地块·指标（天气预警为“基地（全基地）·灾害”） + 当前值/阈值 + 持续 + 状态 + 主按钮。
 // 点开右侧抽屉看详情与处理。每 60 秒自动刷新（标签页隐藏时暂停）。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, EmptyState, ErrorState, KPI, KPIGrid, ListFrame, Loading, PageHeader, Pill, Segmented, ToastProvider, useServerList, type ServerQuery } from '../design'
+import { Button, EmptyState, ErrorState, KPI, KPIGrid, ListFrame, Loading, PageHeader, Pill, Segmented, ToastProvider, optionsByName, useServerList, type ServerQuery } from '../design'
 import { farmPage } from '../farmList'
 import { recordTime, shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
@@ -76,6 +76,12 @@ function AlertListPage({ local }: { local: boolean }) {
   const canRead = permissions.has('iot.alerts.read')
   const stations = bootstrap?.stations ?? [], units = bootstrap?.units ?? []
   const ended = status === 'ended'
+  // 选了基地只列这个基地的塘口；没选时，几个基地都有的名字（1号塘）后面带上基地
+  const placesIn = ({ station_id: at }: Record<string, string>) => {
+    const bases = new Map(stations.map(s => [String(s.station_id), String(s.name)])), times = new Map<string, number>()
+    for (const { name } of units) times.set(String(name), (times.get(String(name)) ?? 0) + 1)
+    return optionsByName(units.filter(u => !at || String(u.station_id) === at).map(u => [String(u.unit_id), !at && times.get(String(u.name))! > 1 ? `${u.name}（${bases.get(String(u.station_id)) ?? '基地未命名'}）` : String(u.name)]))
+  }
 
   const list = useServerList({
     id: 'alerts.list', scope: `${org}|${status}`, refresh, every: denied ? undefined : REFRESH_MS, off: !org || !canRead,
@@ -98,8 +104,8 @@ function AlertListPage({ local }: { local: boolean }) {
       }
     },
     filters: {
-      ...(stations.length > 1 ? { station_id: { all: '全部基地', options: stations.map(s => ({ value: String(s.station_id), label: String(s.name) })) } } : {}),
-      ...(units.length > 1 ? { unit_id: { all: '全部塘口/地块', options: units.map(u => ({ value: String(u.unit_id), label: String(u.name) })) } } : {}),
+      ...(stations.length > 1 ? { station_id: { all: '全部基地', options: optionsByName(stations.map(s => [String(s.station_id), String(s.name)])) } } : {}),
+      ...(units.length > 1 ? { unit_id: { all: '全部塘口/地块', options: placesIn } } : {}),
       kind: { all: '全部类型', options: [{ value: 'WATER', label: '水质/土壤' }, { value: 'WEATHER', label: '天气' }, { value: 'DEVICE', label: '设备离线' }] },
       severity: { all: '全部级别', options: [{ value: 'CRITICAL', label: '严重' }, { value: 'WARNING', label: '预警' }] },
       time: { all: '全部时间', label: '开始时间', kind: 'time' },

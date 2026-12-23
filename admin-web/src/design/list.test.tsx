@@ -94,6 +94,16 @@ describe('网页里分页的列表', () => {
     expect(submit).not.toHaveBeenCalled()
   })
 
+  it('每一行都是同一项的筛选不摆出来；有一行不是就摆', () => {
+    const view = render(<Local data={rows.map(row => ({ ...row, base: '东区' }))} />)
+    expect(screen.queryByLabelText('基地')).not.toBeInTheDocument()
+    view.rerender(<Local data={rows.map((row, index) => ({ ...row, base: index ? '东区' : '' }))} />)
+    fireEvent.change(screen.getByLabelText('基地'), { target: { value: '东区' } })
+    // 正在筛的那一项一直在，随时能改回来
+    view.rerender(<Local data={rows.map(row => ({ ...row, base: '东区' }))} />)
+    expect(screen.getByLabelText('基地')).toHaveValue('东区')
+  })
+
   it('近 7 天从六天前的零点（北京时间）算起，自选日期包含最后一天', () => {
     const now = Date.parse('2026-12-23T01:00:00+08:00')
     expect(new Date(timeRange('7d', now).from!).toISOString()).toBe('2026-12-16T16:00:00.000Z')
@@ -167,6 +177,26 @@ describe('接口分页的列表', () => {
     fireEvent.click(screen.getByRole('button', { name: '第 3 页' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: '第 3 页' })).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: '第 2 页' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('塘口跟着基地走：选了基地只列这个基地的；换到别的基地，原来选的塘口不再算数', async () => {
+    const ponds: Record<string, string[]> = { 东区: ['1号塘', '2号塘'], 西区: ['3号塘'] }
+    const load = vi.fn(async (_: ServerQuery) => page(0))
+    function Places() {
+      const list = useServerList({ id: 'test.places', load, filters: { base: { all: '全部基地', options: Object.keys(ponds).map(value => ({ value, label: value })) }, pond: { all: '全部塘口', options: ({ base }) => (ponds[base] ?? Object.values(ponds).flat()).map(value => ({ value, label: value })) } } })
+      return <ListFrame list={list} label="塘"><Table label="塘列表" columns={columns} rows={list.rows} rowKey="id" list={list} /></ListFrame>
+    }
+    render(<Places />)
+    await screen.findByText('1号塘', { selector: 'td *, td' })
+    const choices = () => within(screen.getByLabelText('塘口')).getAllByRole('option').map(option => option.textContent)
+    expect(choices()).toEqual(['全部塘口', '1号塘', '2号塘', '3号塘'])
+    fireEvent.change(screen.getByLabelText('基地'), { target: { value: '东区' } })
+    fireEvent.change(screen.getByLabelText('塘口'), { target: { value: '2号塘' } })
+    await waitFor(() => expect(load.mock.calls.at(-1)![0].filters).toEqual({ base: '东区', pond: '2号塘' }))
+    fireEvent.change(screen.getByLabelText('基地'), { target: { value: '西区' } })
+    await waitFor(() => expect(load.mock.calls.at(-1)![0].filters).toEqual({ base: '西区', pond: '' }))
+    expect(choices()).toEqual(['全部塘口', '3号塘'])
+    expect(screen.getByLabelText('塘口')).toHaveValue('')
   })
 
   it('只有游标的接口：往后翻带上一页给的游标，往回翻用走过的', async () => {

@@ -1,7 +1,7 @@
 // 设备列表和维修单两个切换。要处理、正常、没装按后端给的状态分，网页不自己判断。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FarmClient } from '../api/farm'
-import { Button, ErrorState, ListFrame, PageHeader, Pill, Segmented, timeValue, useListView } from '../design'
+import { Button, ErrorState, ListFrame, PageHeader, Pill, Segmented, optionsByName, timeValue, useListView } from '../design'
 import { plainError } from '../pondBoard/api'
 import type { useFarmCompany } from '../pondBoard/useFarmCompany'
 import { unitText } from '../insurerScreen/model'
@@ -73,7 +73,7 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
     filters: {
       state: { all: '全部', label: '状态', kind: 'chips', of: groupOf, options: GROUPS.filter(group => group.value === 'IDLE' ? whole : group.value !== 'GONE') },
       // 只有一个基地时不用选
-      ...(stations.size > 1 ? { station: { all: '全部基地', of: (box: BoxRow) => box.station_id, options: [...stations].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN', { numeric: true })) } } : {}),
+      ...(stations.size > 1 ? { station: { all: '全部基地', of: (box: BoxRow) => box.station_id, options: optionsByName(stations) } } : {}),
     },
     sorts: {
       name: { label: '名称', of: box => box.name },
