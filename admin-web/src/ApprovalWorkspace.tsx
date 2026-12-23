@@ -178,7 +178,7 @@ export default function ApprovalWorkspace({ data, roles, onRefresh }: { data: Ad
       {!validHash && <p role="alert" className="gov-note gov-note--error">申请内容校验信息缺失，不能操作，请重新读取详情。</p>}
       {expired && <p role="status">申请已过期或有效期未获取，不能操作。</p>}
       {!known && <p role="status">此变更类型暂不支持在本页面处理。</p>}
-      {farmBatch && <p className="boundary-note">由生产工作台的塘期与作业管理。<a href="/?workspace=farm&amp;farm-section=production">打开批次与作业</a></p>}
+      {farmBatch && <p className="boundary-note">由生产工作台的塘期与作业管理。<a href="/?workspace=farm&amp;farm-section=production&amp;farm-view=batches">打开批次与作业</a></p>}
       {allowed ? <>{operation === 'reviews' && <Select label="审核决定" disabled={busy} value={decision} options={[{ value: 'APPROVE', label: '批准' }, { value: 'REJECT', label: '拒绝' }]} onChange={event => { setDecision(event.target.value); setConfirmed(false) }} />}<Checkbox label="我已核对本次申请内容和操作影响" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} /><Button variant="primary" disabled={!confirmed || busy} onClick={() => { void mutate() }}>{busy ? '正在处理…' : label}</Button></> : <p>{detail.status === 'APPLIED' ? '申请已应用。' : '当前没有可执行操作。'}</p>}
       </>}
     </Drawer>}

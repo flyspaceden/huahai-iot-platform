@@ -43,7 +43,7 @@ describe('审批工作区', () => {
     fireEvent.click(screen.getByRole('radio', { name: /^全部/ }))
     await open()
     expect(screen.queryByRole('button', { name: '应用已批准申请' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '打开批次与作业' })).toHaveAttribute('href', '/?workspace=farm&farm-section=production')
+    expect(screen.getByRole('link', { name: '打开批次与作业' })).toHaveAttribute('href', '/?workspace=farm&farm-section=production&farm-view=batches')
     expect(adminApi.mutate).not.toHaveBeenCalled()
   })
   it('重复点击被锁定，网络结果不确定时必须重新读取，核验后重试复用幂等键', async () => {
