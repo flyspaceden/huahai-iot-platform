@@ -28,7 +28,7 @@
 
 ## 当前线上（2026-12-09 08:06 CST）
 
-> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-24 03:20 CST 线上是：后端和网页都是 main `0a443b97`，后端 release `farm-20261223-long-lists`，网页入口 `index-DaDb_YEr.js`；小程序开发版 `0.6.21-rc.20261223`（未设体验版、未提审）。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
+> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-24 06:30 CST 线上是：后端 main `99bd6d33`、release `farm-20261224-overview-speed`，网页 main `0a443b97`，网页入口 `index-DaDb_YEr.js`；小程序开发版 `0.6.21-rc.20261223`（未设体验版、未提审）。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
 
 | 部分 | 当前版本 |
 |---|---|
@@ -117,6 +117,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 2026-12-24 | 塘多时更快：塘读数函数每个基地只算一次（PR #59）、预警评价按基地一次取读数（PR #60）、保险公司首页一家公司只查两次（PR #61） | `99bd6d33` / `farm-20261224-overview-speed` | 154、155（只换两个函数，不动表和数据） | 不变 | 不变 | 不变 | `deploy.py rollback backend --name overview-speed --date 20261224 --yes`；退迁移见 `docs/DEPLOYMENT.md` 36.2 和 16.13，不用重启服务，和代码先后随意 |
 | 2026-12-24 | 后台长列表统一翻页、筛选、排序（PR #57），保险授权和接入检查的名单也一样（PR #58）；小程序长列表分批显示（小程序 PR #19）和“记一笔”草稿能存上（小程序 PR #18） | `0a443b97` / `farm-20261223-long-lists` | — | 不变 | `index-CA95rSpU.js` → `index-DaDb_YEr.js` | 开发版 `0.6.21-rc.20261223`（小程序主线 `8cd2254e`，主包 1.97 MB，未设体验版、未提审） | `deploy.py rollback web --name long-lists --date 20261223`、`rollback backend --name long-lists --date 20261223`（都加 `--yes`）。退了后端，开发版小程序会读不出列表，要从标签 `v0.6.20-rc.20261221` 用新版本号重新上传；更早的小程序不受影响 |
 | 2026-12-23 | 后台窄窗口里地块名不再竖排，摄像头表格最右一列不再被截（PR #55，只有网页样式） | 网页 `bd80e3f8`；后端不变 | — | 不变 | `index-Dh4TD8ky.js` → `index-CA95rSpU.js` | 不变 | `deploy.py rollback web --name admin-narrow-web --date 20261223` |
 | 2026-12-23 | 后台窄窗口里基地列表的名称不再压到旁边一列（PR #53，只有网页样式） | 网页 `4b02004e`；后端不变 | — | 不变 | `index-E-ev4bHk.js` → `index-Dh4TD8ky.js` | 不变 | `deploy.py rollback web --name base-list-narrow-web --date 20261223` |
