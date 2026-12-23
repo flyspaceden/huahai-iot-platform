@@ -340,22 +340,25 @@ def remove_unlisted(directory: Path, codes: set[str]) -> list[str]:
 # ---------------------------------------------------------------- 取数与一轮导出
 
 OVERVIEW_METRIC_LIMIT = 12  # farm.overview_iot 一次最多 12 个指标
+OVERVIEW_METRIC_LIMIT_155 = 100  # 执行过迁移 155 的库一次最多 100 个（保险首页用）
 
 
 def read_registry(tx) -> dict:
     return tx.one("SELECT farm.market_public_registry() AS registry")["registry"]
 
 
-def read_latest(tx, unit_ids: list[str], metric_codes: list[int]) -> list[dict]:
+def read_latest(
+    tx, unit_ids: list[str], metric_codes: list[int], limit: int = OVERVIEW_METRIC_LIMIT
+) -> list[dict]:
     units = sorted({str(unit) for unit in unit_ids})
     metrics = sorted({int(code) for code in metric_codes})
     if not units or not metrics:
         return []
     readings = []
-    for start in range(0, len(metrics), OVERVIEW_METRIC_LIMIT):
+    for start in range(0, len(metrics), limit):
         facts = tx.one(
             "SELECT farm.overview_iot(%s::uuid[], '{}'::uuid[], %s::int[]) AS facts",
-            (units, metrics[start:start + OVERVIEW_METRIC_LIMIT]),
+            (units, metrics[start:start + limit]),
         )["facts"]
         readings.extend((facts or {}).get("readings") or [])
     return readings

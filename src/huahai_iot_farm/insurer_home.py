@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import psycopg
 from fastapi import Request
 
 from . import alert_settings, camera_reads, device_board, market_export
@@ -59,17 +60,11 @@ def _latest_by_unit(rows):
 
 
 def _readings(tx, units):
-    """READINGS 事务：{unit_id: 主要读数}；塘口三项水质，地块土壤四项。"""
+    """READINGS 事务：{unit_id: 主要读数}；塘口三项水质，地块土壤四项，塘口和地块一起查。"""
     known = alert_settings._metric_lookup()
-    result = _main_readings(tx, _ponds(units), MAIN_METRICS, known)
-    result.update(_main_readings(tx, _fields(units), FIELD_METRICS, known))
-    return result
-
-
-def _main_readings(tx, ids, codes, known):
-    if not ids:
-        return {}
-    found = _latest_by_unit(market_export.read_latest(tx, ids, list(codes)))
+    wanted = {**dict.fromkeys(_ponds(units), MAIN_METRICS), **dict.fromkeys(_fields(units), FIELD_METRICS)}
+    codes = {code for metrics in wanted.values() for code in metrics}
+    found = _latest_by_unit(market_export.read_latest(tx, list(wanted), list(codes)))
     return {
         unit: [
             {
@@ -78,11 +73,22 @@ def _main_readings(tx, ids, codes, known):
                 "value_text": alert_settings._num(found[unit][code]["_number"]),
                 "unit": found[unit][code].get("unit") or known.get(code, {}).get("unit"),
             }
-            for code in codes
+            for code in metrics
             if code in found.get(unit, {})
         ]
-        for unit in ids
+        for unit, metrics in wanted.items()
     }
+
+
+def _all_metrics(tx, unit_ids):
+    """这些单元全部已登记指标的最新读数，一次查完。没执行过迁移 155 的库不许一次查这么多，
+    会整次拒绝：退回分批查，结果一样，只是慢。"""
+    codes = list(alert_settings._metric_lookup())
+    try:
+        with tx.connection.transaction():
+            return market_export.read_latest(tx, unit_ids, codes, market_export.OVERVIEW_METRIC_LIMIT_155)
+    except psycopg.errors.RaiseException:
+        return market_export.read_latest(tx, unit_ids, codes)
 
 
 def _last_data(tx, units):
@@ -91,11 +97,11 @@ def _last_data(tx, units):
     ponds, fields = _ponds(units), _fields(units)
     if not ponds and not fields:
         return {}
-    codes = list(alert_settings._metric_lookup())
-    found = _latest_by_unit(market_export.read_latest(tx, ponds, codes)) if ponds else {}
-    if fields:
-        found.update(_latest_by_unit(market_export.read_latest(
-            tx, fields, [code for code in codes if code not in CONVERTED_NPK_METRICS])))
+    found = _latest_by_unit(
+        row
+        for row in _all_metrics(tx, ponds + fields)
+        if int(row["metric_code"]) not in CONVERTED_NPK_METRICS or str(row.get("unit_id")) not in fields
+    )
     latest = {
         unit: max((r["_at"] for r in found.get(unit, {}).values()), default=None) for unit in ponds + fields
     }
