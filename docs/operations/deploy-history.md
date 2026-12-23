@@ -28,7 +28,7 @@
 
 ## 当前线上（2026-12-09 08:06 CST）
 
-> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-23 09:35 CST 线上是：后端 main `719cfb8a`、release `farm-20261222-camera-ai`，网页 main `bd80e3f8`、入口 `index-CA95rSpU.js`。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
+> **本节和“最近发布详情”停在 2026-12-09，之后的发布没有逐条补进来，不要照本节回滚。** 2026-12-24 03:20 CST 线上是：后端和网页都是 main `0a443b97`，后端 release `farm-20261223-long-lists`，网页入口 `index-DaDb_YEr.js`；小程序开发版 `0.6.21-rc.20261223`（未设体验版、未提审）。回滚看 `docs/DEPLOYMENT.md` 对应章节和 `deploy.py status`。
 
 | 部分 | 当前版本 |
 |---|---|
@@ -117,6 +117,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 2026-12-24 | 后台长列表统一翻页、筛选、排序（PR #57），保险授权和接入检查的名单也一样（PR #58）；小程序长列表分批显示（小程序 PR #19）和“记一笔”草稿能存上（小程序 PR #18） | `0a443b97` / `farm-20261223-long-lists` | — | 不变 | `index-CA95rSpU.js` → `index-DaDb_YEr.js` | 开发版 `0.6.21-rc.20261223`（小程序主线 `8cd2254e`，主包 1.97 MB，未设体验版、未提审） | `deploy.py rollback web --name long-lists --date 20261223`、`rollback backend --name long-lists --date 20261223`（都加 `--yes`）。退了后端，开发版小程序会读不出列表，要从标签 `v0.6.20-rc.20261221` 用新版本号重新上传；更早的小程序不受影响 |
 | 2026-12-23 | 后台窄窗口里地块名不再竖排，摄像头表格最右一列不再被截（PR #55，只有网页样式） | 网页 `bd80e3f8`；后端不变 | — | 不变 | `index-Dh4TD8ky.js` → `index-CA95rSpU.js` | 不变 | `deploy.py rollback web --name admin-narrow-web --date 20261223` |
 | 2026-12-23 | 后台窄窗口里基地列表的名称不再压到旁边一列（PR #53，只有网页样式） | 网页 `4b02004e`；后端不变 | — | 不变 | `index-E-ev4bHk.js` → `index-Dh4TD8ky.js` | 不变 | `deploy.py rollback web --name base-list-narrow-web --date 20261223` |
 | 2026-12-23 | 果园摄像头第 2 期：AI 看照片和存证（新任务 `huahai-farm-camera-ai` 已装，**AI 两个开关都关着**）；一起带上拍单识别认千位逗号的修复 | `719cfb8a` / `farm-20261222-camera-ai` | 153 | 中继、边缘各 +4 行（3 条 GET 和注释） | `index-CUslMFPK.js` → `index-E-ev4bHk.js` | 不变 | 先 `systemctl disable --now huahai-farm-camera-ai`，再 `deploy.py rollback web --name camera-ai-web --date 20261222`、`rollback backend --name camera-ai --date 20261222`；153 已写入每日摘要，退不掉，留着对旧代码无害 |
