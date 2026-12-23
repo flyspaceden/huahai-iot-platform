@@ -4,7 +4,9 @@ import GrantDrawer from './GrantDrawer'
 import { BUILTIN_CATALOG, type Grant, type GrantOptions } from './insurers.api'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
-vi.mock('../api', () => ({ adminApi: { mode: 'api', read, mutate } }))
+// 公司列表的下一页游标在响应头里，由 readPage 给出
+const { cursors } = vi.hoisted(() => ({ cursors: {} as Record<string, string> }))
+vi.mock('../api', () => ({ adminApi: { mode: 'api', read, mutate, readPage: async (path: string) => ({ data: await read(path), nextCursor: cursors[path] ?? null }) } }))
 
 const options: GrantOptions = {
   organization: { id: 'o1', name: '华海公司' },
@@ -92,4 +94,53 @@ it('只有塘的授权：摄像头照片不勾、不可选，原存的值照原�
     await act(async () => { fireEvent.click(within(drawer).getByRole('button', { name: '保存授权' })) })
     expect(mutate.mock.calls[0][2].categories).toContain('CAMERA')
   }
+})
+
+/* ———————— 塘很多、公司很多 ———————— */
+
+const manyUnits: GrantOptions = {
+  organization: { id: 'o1', name: '华海公司' },
+  stations: ['东', '西'].map(side => ({ station_id: side, name: `${side}基地`, units: Array.from({ length: 20 }, (_, i) => ({ unit_id: `${side}${i + 1}`, name: `${side} ${i + 1} 号塘`, code: '', unit_type: 'POND' })) })),
+}
+
+it('搜索、全选搜到的、折叠、只看已选都不会多带或少带一口：提交的就是勾着的', async () => {
+  read.mockImplementation(async () => manyUnits)
+  const scope: Grant['scope'] = { mode: 'UNITS', stations: [], units: [{ unit_id: '西3', name: '西 3 号塘', unit_type: 'POND', station_id: '西', station_name: '西基地' }] }
+  render(<GrantDrawer open insurer={{ insurer_id: 'i1', name: '保险公司甲' }} grant={{ ...grant, scope }} catalog={BUILTIN_CATALOG} onClose={() => {}} onSaved={() => {}} />)
+  const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+  const find = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+  const box = (name: string) => screen.getByRole('checkbox', { name })
+  await screen.findByRole('searchbox')
+  // 折叠着的看不见，也没有能把它们选上的按钮
+  expect(screen.queryByRole('checkbox', { name: /号塘/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^全选/ })).toBeNull()
+  // “1 号塘”在东基地搜到 1、11 两口；取消其中一口
+  find('东基地 1号塘'); press('全选搜到的 2 口塘'); fireEvent.click(box('东 11 号塘'))
+  find('西 20'); fireEvent.click(box('西 20 号塘'))
+  find('没有这口塘'); expect(screen.getByText('没有找到')).toBeVisible()
+  press('只看已选（3）')
+  const shown = screen.getAllByRole('checkbox', { name: /号塘/ })
+  expect(shown).toHaveLength(3)
+  shown.forEach(item => expect(item).toBeChecked())
+  // 在“只看已选”里点掉一口，马上勾回来
+  fireEvent.click(box('西 3 号塘')); expect(box('西 3 号塘')).not.toBeChecked(); fireEvent.click(box('西 3 号塘'))
+  await act(async () => { press('保存授权') })
+  expect(mutate.mock.calls[0][2].scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: ['东1', '西3', '西20'] })
+})
+
+it('养殖公司读完所有页，能搜；换公司后原来勾的塘不带过去', async () => {
+  const first = '/organizations?status=ACTIVE&limit=200', second = `${first}&cursor=c%2F2`
+  const company = (n: number) => ({ organization_id: `o${n}`, name: `养殖公司 ${n}`, status: 'ACTIVE', business_type: 'AQUACULTURE' })
+  cursors[first] = 'c/2'
+  read.mockImplementation(async (path: string) => path === first ? Array.from({ length: 200 }, (_, i) => company(i + 1)) : path === second ? [company(201)]
+    : { ...pondOptions, organization: { id: path.split('=')[1], name: '公司' } })
+  render(<GrantDrawer open insurer={{ insurer_id: 'i1', name: '保险公司甲' }} grant={null} catalog={BUILTIN_CATALOG} onClose={() => {}} onSaved={() => {}} />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: '1 号塘' }))
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索养殖公司' }), { target: { value: '201' } })
+  // 搜到的，加上现在选着的那家
+  expect(within(screen.getByRole('radiogroup', { name: '养殖公司' })).getAllByRole('radio')).toHaveLength(2)
+  await act(async () => { fireEvent.click(screen.getByRole('radio', { name: '养殖公司 201' })) })
+  expect(await screen.findByRole('checkbox', { name: '1 号塘' })).not.toBeChecked()
+  expect(screen.getByRole('button', { name: '保存授权' })).toBeDisabled()
+  expect(read).toHaveBeenCalledWith(second)
 })

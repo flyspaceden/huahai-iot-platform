@@ -1,6 +1,6 @@
 // 接入排查：查任意公司的盒子，看断在哪一段。能做什么只看后端给的 actions，网页不判断。
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Button, Checkbox, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill, Textarea, type Tone } from '../design'
+import { useEffect, useRef, useState } from 'react'
+import { Button, Checkbox, Drawer, ListFrame, PageHeader, Pill, Segmented, Textarea, useServerList, type Tone } from '../design'
 import { fullDay, when } from '../devices/box/Line'
 import { DialogForm } from '../devices/dialogs/shared'
 import { devicesApi, type PlatformAction, type PlatformActionResult, type PlatformGateway, type PlatformRequest } from '../devices/devices.api'
@@ -36,7 +36,14 @@ const placeOf = (row: PlatformGateway) => [row.organization_name, row.station_na
 
 const expiryText = (row: PlatformGateway) => `接入凭据 ${fullDay(row.credential_expires_at!)}${row.credential_state === 'EXPIRED' ? '已到期' : '到期'}`
 
-type Opened = { gatewayId: string; show: 'REQUESTS' } | { gatewayId: string; show: Action; requestId?: string }
+type Show = { show: 'REQUESTS' } | { show: Action; requestId?: string }
+/** 带着那台盒子的内容：名单搜别的、翻页时，正在填的不跟着没了。 */
+type Opened = Show & { row: PlatformGateway }
+
+type Which = 'problem' | 'all'
+/** 不选时跟后端一样：没搜就只列没装完和离线的，搜了就找所有盒子。 */
+const usual = (q: string): Which => q ? 'all' : 'problem'
+type GatewayPage = { items: PlatformGateway[]; next_cursor: string | null }
 
 /** 撤销接入没做成、凭据也没再换过：盒子还能接入。申请记录新的在前，后端最多给 10 条。 */
 const revokeFailed = (row: PlatformGateway) => {
@@ -45,34 +52,34 @@ const revokeFailed = (row: PlatformGateway) => {
 }
 
 export function AccessCheck() {
-  const [text, setText] = useState(() => param('q')), [asked, setAsked] = useState(text)
-  const [items, setItems] = useState<PlatformGateway[] | null>(null), [next, setNext] = useState<string | null>(null)
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [notice, setNotice] = useState<{ gatewayId: string; text: string } | null>(null)
+  const [notice, setNotice] = useState<{ gatewayId: string; text: string } | null>(null)
   const [opened, setOpened] = useState<Opened | null>(null)
   // 到期后刚延长的盒子，记延长时的最近联系时间：还没变就是还没连回来，不叫人去看电源
   const [extended, setExtended] = useState<Record<string, string | null>>({})
-  // changes：名单内容每换一次加一，晚到的重读据此作废
-  const ticket = useRef(0), changes = useRef(0)
+  // 名单内容每换一次加一，晚到的重读据此作废
+  const changes = useRef(0)
+  const [start] = useState(() => param('q'))
 
-  const load = async (q: string, cursor?: string) => {
-    const mine = ++ticket.current
-    setBusy(true); setError('')
-    if (!cursor) { setItems(null); setNext(null) }
-    try {
-      const page = await devicesApi.platformGateways({ q, cursor })
-      if (mine !== ticket.current) return
-      if (!cursor) changes.current++
-      setItems(current => cursor ? [...current ?? [], ...page.items.filter(item => !current?.some(old => old.gateway_id === item.gateway_id))] : page.items)
-      setNext(page.next_cursor)
-    } catch (reason) {
-      if (mine === ticket.current) setError(plainError(reason, '盒子没有读取成功。'))
-    } finally { if (mine === ticket.current) setBusy(false) }
+  const list = useServerList<GatewayPage>({
+    id: 'ops.gateways', cursorOnly: true, filters: { problem: { all: '全部' } }, message: reason => plainError(reason, '盒子没有读取成功。'),
+    // 从盒子页带着编号来的直接查那一台
+    initial: start ? { query: start } : undefined,
+    load: async ({ q, filters, limit, cursor, signal }) => {
+      writeParam('q', q)
+      const which = filters.problem || usual(q)
+      const page = await devicesApi.platformGateways({ q: q.slice(0, 128), problem: which === usual(q) ? undefined : which === 'problem', limit, cursor: cursor || undefined, signal })
+      if (!signal.aborted) changes.current++
+      return page
+    },
+  })
+  const asked = list.query.trim(), problem = list.filters[0], which = (problem.value || usual(asked)) as Which
+  useEffect(() => setNotice(null), [asked])
+
+  const put = (row: PlatformGateway) => {
+    changes.current++
+    list.patch(rows => rows.map(item => item.gateway_id === row.gateway_id ? row : item))
+    setOpened(current => current?.row.gateway_id === row.gateway_id ? { ...current, row } : current)
   }
-  useEffect(() => { void load(asked); return () => { ticket.current++ } }, [])
-  const search = (value: string) => { const q = value.trim(); setAsked(q); setNotice(null); writeParam('q', q); void load(q) }
-  const submit = (event: FormEvent) => { event.preventDefault(); search(text) }
-
-  const put = (row: PlatformGateway) => { changes.current++; setItems(current => current?.map(item => item.gateway_id === row.gateway_id ? row : item) ?? null) }
   const reread = async (gatewayId: string) => {
     const mine = ++changes.current
     const row = (await devicesApi.platformGateways({ q: gatewayId })).items.find(item => item.gateway_id === gatewayId)
@@ -80,29 +87,26 @@ export function AccessCheck() {
     if (mine === changes.current) put(row)
     return row
   }
-  const row = opened && items?.find(item => item.gateway_id === opened.gatewayId)
+  const row = opened?.row
   const close = () => setOpened(null)
 
   return <section className="devices ops">
-    <PageHeader title="接入排查" actions={<form role="search" className="ops-search" onSubmit={submit}>
-      <input type="search" className="ds-control ds-input" aria-label="查盒子" placeholder="机身编号或盒子名称" maxLength={128} value={text} onChange={event => { setText(event.target.value); if (!event.target.value && asked) search('') }} />
-      <Button type="submit">查</Button>
-    </form>} />
-    {items?.map(item => <GatewayCard key={item.gateway_id} row={item} returning={item.gateway_id in extended && extended[item.gateway_id] === item.last_contact_at} notice={notice?.gatewayId === item.gateway_id ? notice.text : ''} onOpen={value => { setNotice(null); setOpened(value) }} />)}
-    {error ? <ErrorState message={error} onRetry={() => { void load(asked, items && next ? next : undefined) }} />
-      : !items ? <Loading /> : !items.length ? <EmptyState title={asked ? '没有找到这台盒子' : '没有装到一半或离线的盒子'} />
-        : next && <Button className="ops-more" loading={busy} onClick={() => { void load(asked, next) }}>再看一些</Button>}
+    <PageHeader title="接入排查" />
+    <ListFrame list={{ ...list, filters: [], active: asked !== '' || which !== usual(asked) }} label="盒子" unit="台" search="机身编号、盒子名称" empty="没有装到一半或离线的盒子"
+      tools={<Segmented label="看哪些盒子" value={which} onChange={value => problem.set(value === usual(asked) ? '' : value)} options={[{ value: 'problem', label: '没装完和离线' }, { value: 'all', label: '全部' }]} />}>
+      <div className="ops-gateways">{list.rows.map(item => <GatewayCard key={item.gateway_id} row={item} returning={item.gateway_id in extended && extended[item.gateway_id] === item.last_contact_at} notice={notice?.gatewayId === item.gateway_id ? notice.text : ''} onOpen={value => { setNotice(null); setOpened({ ...value, row: item }) }} />)}</div>
+    </ListFrame>
     {row && opened && (opened.show === 'REQUESTS'
-      ? <Requests row={row} onClose={close} onAct={(show, requestId) => setOpened({ gatewayId: row.gateway_id, show, requestId })} />
+      ? <Requests row={row} onClose={close} onAct={(show, requestId) => setOpened({ row, show, requestId })} />
       : <ActionDialog key={opened.show + opened.requestId} row={row} action={opened.show} requestId={opened.requestId} reread={() => reread(row.gateway_id)} onClose={close}
         onDone={(message, value) => { if (opened.show === 'EXTEND' && row.credential_state === 'EXPIRED') setExtended(current => ({ ...current, [row.gateway_id]: value.last_contact_at })); put(value); setNotice({ gatewayId: value.gateway_id, text: message }); close() }} />)}
   </section>
 }
 
-function GatewayCard({ row, returning, notice, onOpen }: { row: PlatformGateway; returning: boolean; notice: string; onOpen: (opened: Opened) => void }) {
-  const { gateway_id: gatewayId, name, actions } = row, open = (show: Action) => onOpen({ gatewayId, show })
+function GatewayCard({ row, returning, notice, onOpen }: { row: PlatformGateway; returning: boolean; notice: string; onOpen: (opened: Show) => void }) {
+  const { gateway_id: gatewayId, name, actions } = row, open = (show: Action) => onOpen({ show })
   const menu = [
-    ...(row.requests.length ? [{ label: '申请记录', onSelect: () => onOpen({ gatewayId, show: 'REQUESTS' }) }] : []),
+    ...(row.requests.length ? [{ label: '申请记录', onSelect: () => onOpen({ show: 'REQUESTS' }) }] : []),
     ...IN_MENU.filter(action => actions.includes(action)).map(action => ({ label: ACTIONS[action].label, danger: ACTIONS[action].danger, onSelect: () => open(action) })),
   ]
   // 凭据到期、撤销的盒子连不上不是没电没网，不说离线，也不叫人去看电源

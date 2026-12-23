@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Drawer, ErrorState, Loading, Select, Switch, TextField, cx } from '../design'
+import { MANY, PickList } from '../devices/PickList'
 import GrantScopePicker from './GrantScopePicker'
 import {
   beijingToday, insurerErrorText, insurerErrorUncertain, insurersApi, newKey,
@@ -38,6 +39,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const [companies, setCompanies] = useState<GrantableCompany[] | null>(grant ? [{ id: grant.organization.id, name: grant.organization.name }] : null)
   const [companiesError, setCompaniesError] = useState('')
   const [companiesTry, setCompaniesTry] = useState(0)
+  const [companyQuery, setCompanyQuery] = useState('')
   const [options, setOptions] = useState<GrantOptions | null>(null)
   const [optionsError, setOptionsError] = useState('')
   const [optionsTry, setOptionsTry] = useState(0)
@@ -85,6 +87,9 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
     && (draft.scope.mode === 'STATIONS' ? draft.scope.station_ids.includes(station.station_id) : draft.scope.unit_ids.includes(unit.unit_id))))), [shown, draft.scope])
   const update = (patch: Partial<GrantBody>) => { setError(''); setDraft(prior => ({ ...prior, ...patch })) }
 
+  const chooseCompany = (id: string) => update({ organization_id: id, scope: { ...draft.scope, station_ids: [], unit_ids: [] } })
+  const company = companies?.find(item => item.id === draft.organization_id)
+
   const picked = draft.scope.mode === 'STATIONS' ? draft.scope.station_ids.length : draft.scope.unit_ids.length
   const datesValid = DATE.test(draft.valid_from) && DATE.test(draft.valid_until)
   const orderError = datesValid && draft.valid_until < draft.valid_from ? '结束日期要晚于开始日期。' : ''
@@ -118,7 +123,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const presetOn = (categories: readonly string[]) => sameSet(withCamera(codes.filter(code => categories.includes(code) || required.includes(code))), draft.categories)
   const footer = (
     <>
-      <p className="ins-summary" role="status">{summary}</p>
+      <p className="ins-summary" role="status" tabIndex={picked > MANY ? 0 : undefined}>{summary}</p>
       {error && <p className="ins-error" role="alert">{error}</p>}
       <Button onClick={onClose} disabled={busy}>取消</Button>
       <Button variant="primary" onClick={() => void save()} disabled={!canSave} loading={busy}>保存授权</Button>
@@ -135,10 +140,20 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
               ? <Loading compact label="正在读取养殖公司…" />
               : !companies.length
                 ? <p className="ins-muted">现在没有可以授权的水产养殖公司。</p>
+                : companies.length > MANY
+                  // 公司多时下拉里不好找：搜完直接点；选着的那家一直写在上面，也一直留在名单里
+                  ? <>
+                    <h3 className="ins-step__title">① 养殖公司{company && <span className="ins-company__now">{company.name}</span>}</h3>
+                    <PickList items={companies} label="养殖公司" query={companyQuery} onQuery={setCompanyQuery} text={item => [item.name]} keep={item => item.id === draft.organization_id}>
+                      {rows => <div className="ins-company" role="radiogroup" aria-label="养殖公司">{rows.map(item => (
+                        <label key={item.id} className="ds-check"><input type="radio" className="ds-check__input" name="ins-company" value={item.id} checked={item.id === draft.organization_id} disabled={busy} onChange={() => chooseCompany(item.id)} /><span className="ds-check__label">{item.name}</span></label>
+                      ))}</div>}
+                    </PickList>
+                  </>
                 : <Select label="① 养殖公司" layout="inline" value={draft.organization_id} disabled={editing || busy}
                   hint={editing ? '修改授权时不能换公司；要换公司请收回后新建。' : '只列出在用的水产养殖公司。'}
                   options={companies.map(company => ({ value: company.id, label: company.name }))}
-                  onChange={event => update({ organization_id: event.target.value, scope: { ...draft.scope, station_ids: [], unit_ids: [] } })} />}
+                  onChange={event => chooseCompany(event.target.value)} />}
         </section>
 
         <section className="ins-step" aria-labelledby="ins-step-scope">
@@ -149,7 +164,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
               ? <ErrorState compact title="基地和塘没有读到" message={optionsError} onRetry={() => setOptionsTry(value => value + 1)} />
               : !shown
                 ? <Loading compact label="正在读取基地和塘…" />
-                : <GrantScopePicker options={shown} scope={draft.scope} onChange={scope => update({ scope })} />}
+                : <GrantScopePicker key={shown.organization.id} options={shown} scope={draft.scope} onChange={scope => update({ scope })} />}
         </section>
 
         <section className="ins-step" aria-labelledby="ins-step-data">

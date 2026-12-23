@@ -7,7 +7,7 @@ import { BUILTIN_CATALOG, type AiReport, type AiReportList, type DisplayAccount,
 import { defaultValidUntil, grantStateLabel, insuredText, presetLabel, reportPeriodText, reportStateText } from './model'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
-vi.mock('../api', () => ({ adminApi: { mode: 'api', read, mutate } }))
+vi.mock('../api', () => ({ adminApi: { mode: 'api', read, mutate, readPage: async (path: string) => ({ data: await read(path), nextCursor: null }) } }))
 
 const insurer: Insurer = { insurer_id: 'i1', name: '保险公司甲', status: 'ACTIVE', note: '', version: 1, member_count: 0, grant_count: 1, unit_count: 2, next_expiry: '2027-11-16', next_expiry_in_days: 352, camera_enabled: false, camera_version: 0 }
 const options: GrantOptions = {
@@ -458,4 +458,49 @@ it('按塘看：摄像头照片只在地块上显示，塘上写“不适用”'
   expect(within(pond).queryByRole('img', { name: '摄像头照片：现在能看' })).toBeNull()
   expect(within(pond).getByText('摄像头照片：不适用')).toBeInTheDocument()
   expect(within(field).getByRole('img', { name: '摄像头照片：现在能看' })).toBeInTheDocument()
+})
+
+/* ———————— 条数很多 ———————— */
+
+it('授权默认只看还有效的，到期和已收回的带数量、能切过去；全是历史时直接看得到', async () => {
+  const many = Array.from({ length: 12 }, (_, i): Grant => ({ ...grant, grant_id: `g${i}`, organization: { id: `o${i}`, name: `养殖公司 ${i + 1}` } }))
+  const old: Grant = { ...grant, grant_id: 'old', organization: { id: 'x', name: '老公司' }, state: 'REVOKED' }
+  serve([...many, old])
+  const page = render(<InsurersPage />)
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(10))
+  // 收回的确认只跟着那一条，翻页不串
+  fireEvent.click(within(screen.getAllByRole('article')[0]).getByRole('button', { name: '收回' }))
+  fireEvent.click(screen.getByRole('button', { name: '第 2 页' }))
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+  expect(screen.queryByRole('button', { name: '确认收回' })).toBeNull()
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索授权' }), { target: { value: '老公司' } })
+  expect(screen.queryByRole('article')).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: /到期 \/ 已收回.*1/ }))
+  expect(screen.getByRole('article', { name: /老公司/ })).toBeVisible()
+  page.unmount()
+  serve([old], [], [], [{ ...insurer, insurer_id: 'i1' }])
+  render(<InsurersPage />)
+  expect(await screen.findByRole('article', { name: /老公司/ })).toBeVisible()
+})
+
+it('按塘看：同一个基地跨页时标题照样在', () => {
+  const units = Array.from({ length: 25 }, (_, i) => ({ unit_id: `u${i}`, name: `${i + 1} 号塘`, unit_type: 'POND', active: ['PROFILE'], pending: [], valid_until: '2027-11-16' }))
+  render(<GrantMatrix catalog={BUILTIN_CATALOG} groups={[{ organization: { id: 'o1', name: '华海公司' }, station: { station_id: 's1', name: '示例基地' }, units }]} />)
+  fireEvent.click(screen.getByRole('button', { name: '第 2 页' }))
+  expect(screen.getAllByRole('rowheader', { name: /号塘/ })).toHaveLength(5)
+  expect(screen.getByText('华海公司 › 示例基地')).toBeVisible()
+})
+
+it('AI 分析报告：每个基地先露最近 3 期，能展开、能只看失败的', async () => {
+  const reports = Array.from({ length: 6 }, (_, i): AiReport => ({ ...REPORT, report_id: `r${i}`, index: i + 1, period_start: `2026-0${i + 1}-01`, state: i === 0 ? 'FAILED' : 'READY' }))
+  serveAi([sampleGrant], { grants: [], reports })
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'AI 分析报告' }))
+  const group = within(await screen.findByRole('region', { name: '示例水产公司 · 示例基地' }))
+  const periods = () => group.getAllByText(/保险期第/).map(item => Number(/第 (\d+)/.exec(item.textContent!)![1]))
+  expect(periods()).toEqual([6, 5, 4])
+  fireEvent.click(group.getByRole('button', { name: '展开全部（6 期）' }))
+  expect(periods()).toEqual([6, 5, 4, 3, 2, 1])
+  fireEvent.click(screen.getByRole('radio', { name: /失败/ }))
+  expect(periods()).toEqual([1])
 })

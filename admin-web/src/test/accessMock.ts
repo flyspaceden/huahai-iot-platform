@@ -73,7 +73,7 @@ function adminRoute(method: string, path: string): unknown {
     { code: 'sensor:update', label: '修改传感器', group: 'sensor', delegable: true },
     { code: 'gateway:create', label: '新增网关', group: 'gateway', delegable: true },
   ]
-  if (base === '/organizations') return path.includes('management_summary') ? { items: managedCompanies, has_more: true, next_cursor: 'next-page' } : companies
+  if (base === '/organizations') return path.includes('management_summary') ? { items: managedCompanies, has_more: false, next_cursor: null } : companies
   if (/^\/organizations\/[^/]+\/function-users$/.test(base)) return { items: functionUsers, has_more: false, next_cursor: null }
   // 开通公司 / 超级管理员（版面审计：超长姓名、微信两种状态）
   if (base === '/organizations/open' && method === 'POST') return { organization_id: 'org-new', name: LONG_COMPANY, status: 'ACTIVE', version: 1, super_admin: { user_id: 'u-new', display_name: LONG_NAME, phone_masked: '+86138****0000', reused: false } }

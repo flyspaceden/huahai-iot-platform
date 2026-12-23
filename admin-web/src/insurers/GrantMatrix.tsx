@@ -1,27 +1,36 @@
-import { EmptyState } from '../design'
+import { EmptyState, ListFrame, useListView } from '../design'
 import type { Catalog, MatrixGroup } from './insurers.api'
 import { unitTypeLabel } from './model'
 
 /** 按塘看：行按“公司 › 基地”分组，列是九类；实心点 = 现在能看，空心圈 = 授权还没到开始日期。表格在自己的框里横向滚动。 */
-export default function GrantMatrix({ groups, catalog }: { groups: MatrixGroup[]; catalog: Catalog }) {
-  if (!groups.length) return <EmptyState title="这家保险公司现在看不到任何塘。" description="授权生效或到了开始日期后会出现在这里。" />
+export default function GrantMatrix({ groups, catalog, scope }: { groups: MatrixGroup[]; catalog: Catalog; /** 哪家保险公司。 */ scope?: string }) {
+  const rows = groups.flatMap(group => group.units.map(unit => ({ group, unit })))
+  const companies = new Map(groups.map(group => [group.organization.id, group.organization.name]))
+  const list = useListView(rows, {
+    id: 'insurers.matrix', scope, text: ({ group, unit }) => [unit.name, group.organization.name, group.station.name],
+    filters: companies.size > 1 ? { company: { all: '全部公司', of: ({ group }) => group.organization.id, text: id => companies.get(id) ?? id } } : {},
+  })
   return (
-    <div className="ins-matrix">
-      <div className="ins-matrix__scroll" role="region" aria-label="按塘看" tabIndex={0}>
-        <table className="ins-matrix__table">
-          <thead>
-            <tr>
-              <th scope="col">塘 / 地块</th>
-              {catalog.categories.map(item => <th key={item.code} scope="col" className="is-center">{item.label}</th>)}
-              <th scope="col">到期</th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.map(group => [
-              <tr key={`${group.organization.id}-${group.station.station_id}`} className="ins-matrix__group">
-                <th scope="colgroup" colSpan={catalog.categories.length + 2}>{group.organization.name} › {group.station.name}</th>
-              </tr>,
-              ...group.units.map(unit => (
+    <ListFrame list={list} label="塘和地块" unit="个" search="塘名、公司、基地"
+      empty={<EmptyState title="这家保险公司现在看不到任何塘。" description="授权生效或到了开始日期后会出现在这里。" />}>
+      <div className="ins-matrix">
+        <div className="ins-matrix__scroll" role="region" aria-label="按塘看" tabIndex={0}>
+          <table className="ins-matrix__table">
+            <thead>
+              <tr>
+                <th scope="col">塘 / 地块</th>
+                {catalog.categories.map(item => <th key={item.code} scope="col" className="is-center">{item.label}</th>)}
+                <th scope="col">到期</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.rows.map(({ group, unit }, index) => [
+                // 每页第一行、每换一个基地都写一次：同一个基地跨页时也看得出是哪里的塘
+                list.rows[index - 1]?.group !== group && (
+                  <tr key={`${group.organization.id}-${group.station.station_id}`} className="ins-matrix__group">
+                    <th scope="colgroup" colSpan={catalog.categories.length + 2}>{group.organization.name} › {group.station.name}</th>
+                  </tr>
+                ),
                 <tr key={unit.unit_id}>
                   <th scope="row" className="ins-matrix__unit">{unit.name} <span className="ins-chip">{unitTypeLabel(unit.unit_type)}</span></th>
                   {catalog.categories.map(item => {
@@ -37,13 +46,13 @@ export default function GrantMatrix({ groups, catalog }: { groups: MatrixGroup[]
                     )
                   })}
                   <td className="ins-num">{unit.valid_until}</td>
-                </tr>
-              )),
-            ])}
-          </tbody>
-        </table>
+                </tr>,
+              ])}
+            </tbody>
+          </table>
+        </div>
+        <p className="ins-muted">实心点 = 现在能看；空心圈 = 授权还没到开始日期。</p>
       </div>
-      <p className="ins-muted">实心点 = 现在能看；空心圈 = 授权还没到开始日期。</p>
-    </div>
+    </ListFrame>
   )
 }
