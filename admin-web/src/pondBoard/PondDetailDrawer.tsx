@@ -71,7 +71,7 @@ export default function PondDetailDrawer({ client, org, pond, refreshKey, canRec
     <Drawer open onClose={() => leave(onClose, '关闭')} title={pond.name} size="md"
       description={cycle ? `${cycle.species || '品种未填'} · 第 ${cycle.days} 天 · ${cycle.opening_balance ? '期初建账' : '放苗'}于 ${shortTime(cycle.opened_at).slice(0, 5)}` : field ? '种植地块' : '空塘，未在养'}>
       {canSeeAlerts && (
-        <Tabs label="塘详情" idPrefix="pond-detail" value={tab} onChange={key => leave(() => setTab(key as 'records' | 'alerts'), '离开')}
+        <Tabs label={field ? '地块详情' : '塘详情'} idPrefix="pond-detail" value={tab} onChange={key => leave(() => setTab(key as 'records' | 'alerts'), '离开')}
           items={[{ key: 'records', label: '记录' }, { key: 'alerts', label: '提醒' }]} />
       )}
       {tab === 'alerts' && canSeeAlerts ? (

@@ -54,7 +54,7 @@ export default function PondCards({ items, scope, alerts, canRecord, onRecord, o
     return <EmptyState title="还没有可以查看的塘" description="请先在“基地”里建好塘，或请公司负责人给你分配塘。" />
   }
   return (
-    <ListFrame list={list} label="塘" unit="口" search="塘名" sortable>
+    <ListFrame list={list} label="塘" unit={ponds.some(isField) ? '个' : '口'} search="塘名" sortable>
     <ul className="board-ponds" aria-label="塘列表">
       {list.rows.map(pond => {
         const cycle = pond.cycle
