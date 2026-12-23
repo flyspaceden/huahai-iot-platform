@@ -58,7 +58,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
   const list=useListView(management.loading&&!management.items&&!companyRows.length?null:companyRows,{
     id:'organizations',scope:authorizationFrame,sort:{key:'name',dir:'asc'},text:item=>[item.name],
     filters:{
-      status:{all:'全部状态',kind:'chips',of:item=>item.status,options:[{value:'ACTIVE',label:'已启用'},{value:'INACTIVE',label:'已停用'}]},
+      status:{all:'全部状态',kind:'chips',of:item=>item.status,options:['ACTIVE','INACTIVE','SUSPENDED'].filter(value=>value==='ACTIVE'||companyRows.some(item=>item.status===value)).map(value=>({value,label:uiText(value)}))},
       type:{all:'全部类型',of:item=>asBusinessType(item.businessType),options:BUSINESS_TYPES.map(value=>({value,label:businessTypeLabel(value)}))},
     },
     sorts:{
@@ -87,13 +87,15 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
   const ownerBrief=(item:CompanyRow)=>{const owners=summary(item.id)?.permission_owners??[];return owners.slice(0,5).map(person=>person.display_name).join('、')+(owners.length>5?` 等 ${owners.length} 位`:'')}
   const openDetail=(item:CompanyRow)=>onDetail({title:item.name,subtitle:'公司资料',facts:[['状态',item.status],['类型',businessTypeLabel(item.businessType)],['超级管理员',ownerBrief(item)||(item.status==='INACTIVE'?'—':management.items?'还没有':'概况未读取')],['成员',summary(item.id)?String(summary(item.id)!.active_member_count)+' 人':'未读取'],['基地',summary(item.id)?String(summary(item.id)!.station_count)+' 个':'未读取'],['加入申请',summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'未读取']],technicalFacts:[['确权引用',item.creditSubjectRef??'未提供'],['来源',sourceLabel(item.source)]],actions:managed(item.id)?<><Button variant="primary" onClick={()=>{onDetail(null);people(item.id)}}>人员与权限</Button><Button onClick={()=>{onDetail(null);bases(item.id)}}>管理基地</Button>{canManage&&<CompanyRename id={item.id} name={item.name} version={item.version} onRenamed={name=>{onDetail(null);setRenamed(`已把“${item.name}”改名为“${name}”。`);refreshCompanies()}}/>}</>:undefined})
   const columns:TableColumn<CompanyRow>[]=[
-    {key:'name',title:'公司名称',minWidth:200,render:item=><button type="button" className="org-link" data-fresh={fresh?.id===item.id||undefined} onClick={()=>openDetail(item)}><span>{item.name}</span></button>},
-    {key:'owner',title:'超级管理员',minWidth:150,render:item=>{const text=ownerText(item);return text?<span title={ownerNames(item)}>{text}</span>:item.status==='INACTIVE'?'—':management.items?<span className="org-sa-count">还没有</span>:'—'}},
-    {key:'type',title:'类型',width:100,render:item=>businessTypeLabel(item.businessType)},
-    {key:'size',title:'成员／基地',width:150,render:item=>summary(item.id)?<span className="acc-num">{`${summary(item.id)!.active_member_count} 人 / ${summary(item.id)!.station_count} 个基地`}</span>:'—'},
-    {key:'join',title:'加入申请',width:110,render:item=>summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'—'},
-    {key:'status',title:'状态',width:110,render:item=><Pill tone={statusTone(uiText(item.status))}>{uiText(item.status)}</Pill>},
-    {key:'action',title:'操作',width:420,render:item=><div className="org-actions"><Button size="sm" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</Button>{managed(item.id)&&<Button size="sm" onClick={()=>setSuperAdminsFor({id:item.id,name:item.name})}>超级管理员</Button>}{canManage&&<CompanyTypeChange id={item.id} name={item.name} businessType={item.businessType} version={item.version} onChanged={type=>{setRenamed(`已把“${item.name}”改为${businessTypeLabel(type)}。`);refreshCompanies()}}/>}<CompanyAiReportSwitch roles={currentRoles} organizationId={item.id} name={item.name} access={aiAccess}/><details className="org-more"><summary aria-label={`更多：${item.name}`}>更多</summary>{renderTransition(item,refreshCompanies,canManage)}</details></div>},
+    {key:'name',title:'公司名称',minWidth:170,render:item=><button type="button" className="org-link" data-fresh={fresh?.id===item.id||undefined} onClick={()=>openDetail(item)}><span>{item.name}</span></button>},
+    // 看是谁、换人都在这一列：点名字打开名单
+    {key:'owner',title:'超级管理员',minWidth:120,render:item=>{const text=ownerText(item)||(management.items&&item.status!=='INACTIVE'?'还没有':'');return managed(item.id)?<button type="button" className="org-who" title={ownerNames(item)||undefined} aria-label={`超级管理员：${text||'查看'}`} onClick={()=>setSuperAdminsFor({id:item.id,name:item.name})}><span>{text||'查看'}</span></button>:text||'—'}},
+    {key:'type',title:'类型',width:92,render:item=>businessTypeLabel(item.businessType)},
+    {key:'size',title:'成员／基地',width:140,render:item=>summary(item.id)?<span className="acc-num">{`${summary(item.id)!.active_member_count} 人 / ${summary(item.id)!.station_count} 个基地`}</span>:'—'},
+    {key:'join',title:'加入申请',width:92,render:item=>summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'—'},
+    {key:'status',title:'状态',width:96,render:item=><Pill tone={statusTone(uiText(item.status))}>{uiText(item.status)}</Pill>},
+    ...(currentRoles.includes('PLATFORM_SUPER_ADMIN')?[{key:'ai',title:'AI 分析报告',width:140,render:(item:CompanyRow)=><CompanyAiReportSwitch roles={currentRoles} organizationId={item.id} name={item.name} access={aiAccess}/>}]:[]),
+    {key:'action',title:'操作',width:184,render:item=><div className="org-actions"><Button size="sm" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</Button><details className="org-more"><summary aria-label={`更多：${item.name}`}>更多</summary><div className="org-more__panel">{canManage&&<CompanyTypeChange id={item.id} name={item.name} businessType={item.businessType} version={item.version} onChanged={type=>{setRenamed(`已把“${item.name}”改为${businessTypeLabel(type)}。`);refreshCompanies()}}/>}{renderTransition(item,refreshCompanies,canManage)}</div></details></div>},
   ]
   return <section className="acc-page org-page">
     <PageHeader title="公司" actions={canManage?<Button variant="primary" disabled={management.denied} onClick={()=>setOpening(true)}>开通公司</Button>:undefined}/>

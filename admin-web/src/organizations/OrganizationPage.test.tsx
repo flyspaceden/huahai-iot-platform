@@ -174,6 +174,12 @@ it('改类型：版本冲突给出可读说明；结果不明时重读公司，�
   expect(read).toHaveBeenCalledWith('/organizations/o1')
 })
 
+it('点“超级管理员”那一列就能看名单、换人；还没有的也能点进去加', async () => {
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: '超级管理员：还没有' }))
+  expect(await screen.findByRole('dialog', { name: /东海渔业/ })).toBeInTheDocument()
+})
+
 it('不是平台超级管理员时公司行没有“改类型”', async () => {
   const access = await import('../PermissionContext')
   const owner = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access'], organization_id: 'o1', is_company_permission_owner: true, route_permissions: [] }
@@ -190,7 +196,7 @@ it('平台超级管理员在公司行里看到 AI 分析报告的开通状态（
     : base(path))
   mount()
   const row = (await screen.findByRole('button', { name: '东海渔业' })).closest('tr') as HTMLElement
-  expect(await within(row).findByText('AI 分析报告：未开通')).toBeInTheDocument()
+  expect(await within(row).findByText('未开通')).toBeInTheDocument()
   expect(within(row).getByRole('button', { name: '开通' })).toBeInTheDocument()
 })
 

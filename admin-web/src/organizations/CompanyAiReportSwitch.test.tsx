@@ -23,7 +23,7 @@ it('只有平台超级管理员能看到公司开通开关', async () => {
   expect(read).not.toHaveBeenCalled()
   unmount()
   renderSwitch({ roles: ['PLATFORM_SUPER_ADMIN'] })
-  expect(await screen.findByText('AI 分析报告：未开通')).toBeInTheDocument()
+  expect(await screen.findByText('未开通')).toBeInTheDocument()
   expect(read).toHaveBeenCalledWith('/organizations/ai-report-access')
 })
 
@@ -41,7 +41,7 @@ it('开通要填原因，没有记录的公司版本按 0 提交', async () => {
   read.mockResolvedValue({ items: [{ organization_id: 'o1', enabled: true, version: 1, updated_at: '2026-12-05T10:00:00+08:00' }] })
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确认开通' })) })
   expect(mutate).toHaveBeenCalledWith('/organizations/o1/ai-report-access', 'PUT', { enabled: true, expected_version: 0, reason: '合同已签' }, { idempotencyKey: expect.any(String) })
-  expect(await screen.findByText('AI 分析报告：已开通')).toBeInTheDocument()
+  expect(await screen.findByText('已开通')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '关闭' })).toBeInTheDocument()
   expect(screen.queryByRole('alertdialog')).toBeNull()
 })
@@ -50,7 +50,7 @@ it('关闭时提示看不到任何一期报告，带当前版本', async () => {
   read.mockResolvedValue({ items: [{ organization_id: 'o1', enabled: true, version: 4, updated_at: null }] })
   mutate.mockResolvedValue({ organization_id: 'o1', enabled: false, version: 5, updated_at: null })
   renderSwitch({ roles: ['PLATFORM_SUPER_ADMIN'] })
-  expect(await screen.findByText('AI 分析报告：已开通')).toBeInTheDocument()
+  expect(await screen.findByText('已开通')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
   const dialog = await screen.findByRole('alertdialog', { name: '关闭 AI 分析报告 · 示例水产公司' })
   expect(within(dialog).getByText('关闭后这家公司的人看不到任何一期报告。')).toBeVisible()
@@ -71,7 +71,7 @@ it('状态刚被别人改过：关掉弹窗、提示一句并重新读取', asyn
   expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(await screen.findByRole('status')).toHaveTextContent('这家公司的开通状态刚被别人改过')
   expect(read.mock.calls.length).toBeGreaterThan(reads)
-  expect(await screen.findByText('AI 分析报告：已开通')).toBeInTheDocument()
+  expect(await screen.findByText('已开通')).toBeInTheDocument()
 })
 
 it('已经是这个状态：同样提示并重新读取，不出现错误码', async () => {
@@ -102,7 +102,7 @@ it('结果不确定时再点一次沿用同一个编号', async () => {
 it('第一次没读到时可以重新读取', async () => {
   read.mockRejectedValueOnce(new AdminRequestError('ADMIN_HTTP_503', undefined, undefined, 503))
   renderSwitch({ roles: ['PLATFORM_SUPER_ADMIN'] })
-  expect(await screen.findByText(/AI 分析报告：没读到/)).toBeInTheDocument()
+  expect(await screen.findByText(/没读到/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '重新读取' }))
-  expect(await screen.findByText('AI 分析报告：未开通')).toBeInTheDocument()
+  expect(await screen.findByText('未开通')).toBeInTheDocument()
 })

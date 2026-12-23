@@ -11,6 +11,7 @@ export const UI_TEXT: Record<string, string> = {
   UNAVAILABLE: '当前不适用',
   ACTIVE: '已启用',
   INACTIVE: '未启用',
+  SUSPENDED: '已暂停',
   MAINTENANCE: '维护中',
   PENDING: '待处理',
   PLANNED: '计划中',
