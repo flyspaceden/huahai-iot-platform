@@ -44,9 +44,9 @@ it('独立报告权限从专用完整目录选塘，不依赖生产或结构目�
 it('同公司三视图职责分开，已访问页面切回保留所选塘与日期', async () => {
   const h = fixture(), props = { client: h.client, company: 'A', userId: 'u', permissions: ['reports.read', 'reports.generate', 'lab.read', 'report_standards.read'], onPendingChange: vi.fn(), onSource: vi.fn() }
   const view = render(<QualityReportWorkspace {...props} view="reports" />)
-  await screen.findByRole('option', { name: '海湾基地 / 34号塘' }); fireEvent.change(screen.getByLabelText('报告塘口'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('筛选开始日期'), { target: { value: '2026-10-01' } })
+  await screen.findByRole('option', { name: '海湾基地 / 34号塘' }); fireEvent.change(screen.getByLabelText('报告塘口'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('报告日期'), { target: { value: 'custom' } }); fireEvent.change(screen.getByLabelText('报告日期从'), { target: { value: '2026-10-01' } })
   view.rerender(<QualityReportWorkspace {...props} view="labDocuments" />); await screen.findByRole('heading', { name: '检测资料' }); expect(screen.queryByRole('heading', { name: '报告中心' })).not.toBeInTheDocument()
-  view.rerender(<QualityReportWorkspace {...props} view="reports" />); expect(screen.getByLabelText('报告塘口')).toHaveValue('pond'); expect(screen.getByLabelText('筛选开始日期')).toHaveValue('2026-10-01')
+  view.rerender(<QualityReportWorkspace {...props} view="reports" />); expect(screen.getByLabelText('报告塘口')).toHaveValue('pond'); expect(screen.getByLabelText('报告日期从')).toHaveValue('2026-10-01')
 })
 it('必要目录不完整时明确失败，不当成无塘目录', async () => {
   const h = fixture(path => path.endsWith('/quality-report-options') ? { unit_options: [], permissions: {} } : undefined)

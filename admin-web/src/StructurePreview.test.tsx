@@ -38,3 +38,12 @@ it('已有管理组可提供真实基地归属，缺失的编号和面积不编�
   expect(unit.getByText('鸡舍', { exact: true })).toBeVisible()
   expect(unit.getAllByText('未提供')).toHaveLength(2)
 })
+
+it('几百个单元分页看，编号重复的排在最前，总数写全部', () => {
+  const units = Array.from({ length: 60 }, (_, index) => ({ unit_id: 'u' + index, group_id: 'g', station_id: 'station-a', unit_type: 'POND', name: `${index + 1}号塘`, code: index === 59 ? '1' : String(index + 1) }))
+  render(<StructurePreview value={{ ...base, additions: { groups: [], units } }} names={names} groups={[{ group_id: 'g', station_id: 'station-a', name: '一组' }]} renderDetails={() => null} />)
+  expect(screen.getByText('管理组 0 个，生产单元 60 个')).toBeVisible()
+  const rows = within(screen.getByRole('table', { name: '新增生产单元' })).getAllByRole('row')
+  expect(rows).toHaveLength(21)
+  expect(rows[1]).toHaveTextContent('1号塘'); expect(rows[1]).toHaveTextContent('编号重复'); expect(rows[2]).toHaveTextContent('60号塘'); expect(rows[3]).not.toHaveTextContent('编号重复')
+})

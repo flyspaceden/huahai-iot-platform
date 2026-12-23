@@ -1,22 +1,26 @@
-// 设备列表和维修单两个切换。三段按后端给的状态分，网页不自己判断。
-import { useEffect, useRef, useState } from 'react'
+// 设备列表和维修单两个切换。要处理、正常、没装按后端给的状态分，网页不自己判断。
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FarmClient } from '../api/farm'
-import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented } from '../design'
+import { Button, ErrorState, ListFrame, PageHeader, Pill, Segmented, optionsByName, timeValue, useListView } from '../design'
 import { plainError } from '../pondBoard/api'
 import type { useFarmCompany } from '../pondBoard/useFarmCompany'
 import { unitText } from '../insurerScreen/model'
+import { when } from './box/Line'
 import { actionLabel, canDo, openAccessCheck, devicesApi, isBox, openDevice, openInstall, useDeviceAccess, type BoxRow, type DeviceAccess, type DeviceBoard, type DeviceRow, type Reading } from './devices.api'
 import { MoveBoxDialog } from './dialogs/MoveBox'
 import { stateTone } from './stateTone'
 import { BoxDialog, WorkOrders } from './WorkOrders'
 
-const compact = (text: string) => text.replace(/\s/g, '').toLowerCase()
 const param = (key: string) => new URLSearchParams(window.location.search).get(key) ?? ''
 function writeParam(key: string, value: string) {
   const query = new URLSearchParams(window.location.search)
   if (value) query.set(key, value); else query.delete(key)
   window.history.replaceState(window.history.state, '', window.location.pathname + '?' + query + window.location.hash)
 }
+const GROUPS = [{ value: 'NEED', label: '要处理' }, { value: 'GOOD', label: '正常' }, { value: 'IDLE', label: '没装' }, { value: 'GONE', label: '已报废' }]
+const groupOf = (box: BoxRow) => box.scrapped ? 'GONE' : box.attention ? 'NEED' : box.state === 'NOT_INSTALLED' ? 'IDLE' : 'GOOD'
+const order = (box: BoxRow) => GROUPS.findIndex(group => group.value === groupOf(box))
+
 export type DeviceListProps = { client: FarmClient; org: string; company: ReturnType<typeof useFarmCompany> }
 export function DeviceList({ client, org, company }: DeviceListProps) {
   const access = useDeviceAccess(company.permissions)
@@ -26,13 +30,12 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
   const [board, setBoard] = useState<DeviceBoard | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
-  const [station, setStation] = useState(() => param('device_station'))
-  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
   const [scrapped, setScrapped] = useState<DeviceRow[] | 'failed' | null>(null)
   const [installing, setInstalling] = useState<BoxRow | null>(null)
   const [notice, setNotice] = useState('')
   const counted = useRef(false)
-  const onDevices = view === 'devices', wanted = compact(query), searching = wanted !== ''
+  const onDevices = view === 'devices'
   const reload = () => setRevision(value => value + 1)
 
   useEffect(() => {
@@ -46,7 +49,7 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
   useEffect(() => {
     if (!onDevices || counted.current) return
     let live = true
-    devicesApi.orders(client, org, 'ACTIVE').then(value => { if (live) { counted.current = true; setOpenOrders(value.items.length) } }, () => {})
+    devicesApi.openOrders(client, org).then(value => { if (live) { counted.current = true; setOpenOrders(value) } }, () => {})
     return () => { live = false }
   }, [client, org, onDevices])
   // 已报废的只在搜索时才去读
@@ -57,51 +60,62 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
     return () => { live = false }
   }, [client, org, searching, scrapped])
 
+  const whole = board?.scope === 'COMPANY'
   const rows = [...(board?.items ?? []).filter(item => !item.scrapped), ...(searching && Array.isArray(scrapped) ? scrapped : [])]
-  const boxes = rows.filter(isBox)
+  // 按塘成员看不到没装的
+  const boxes = rows.filter(isBox).filter(box => whole || groupOf(box) !== 'IDLE').sort((a, b) => order(a) - order(b))
   const probeNames = new Map<string, string[]>()
   for (const row of rows) if (!isBox(row) && row.attached) probeNames.set(row.gateway_id, [...probeNames.get(row.gateway_id) ?? [], row.name])
-  const stations = [...new Map((board?.items ?? []).flatMap(row => row.station_id ? [[row.station_id, row.station_name ?? '基地'] as const] : []))]
-    .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN', { numeric: true }))
-  // 这里没有设备的基地、别家公司的基地：当作没筛
-  const chosen = stations.some(item => item.value === station) ? station : ''
-  const found = boxes.filter(row => (!chosen || row.station_id === chosen)
-    && (!searching || [row.name, row.serial_no, row.unit_name, ...probeNames.get(row.device_id) ?? []].some(text => text && compact(text).includes(wanted))))
-  const gone = found.filter(row => row.scrapped), kept = found.filter(row => !row.scrapped)
-  const need = kept.filter(row => row.attention)
-  const idle = kept.filter(row => !row.attention && row.state === 'NOT_INSTALLED')
-  const good = kept.filter(row => !row.attention && row.state !== 'NOT_INSTALLED')
-  // 按塘成员看不到没装的
-  const sections = [['要处理', need], ['正常', good], ...(board?.scope === 'COMPANY' ? [['没装', idle]] : [])] as Array<[string, BoxRow[]]>
-  const visible = sections.filter(([, rows]) => rows.length)
-  const row = (box: BoxRow) => <Row key={box.device_id} box={box} access={access} org={org} onInstall={() => { setNotice(''); setInstalling(box) }} />
+  const stations = new Map((board?.items ?? []).flatMap(row => row.station_id ? [[row.station_id, row.station_name ?? '基地'] as const] : []))
+  const list = useListView(board && boxes, {
+    id: 'devices', scope: org, natural: '要处理的在前',
+    text: box => [box.name, box.serial_no, box.unit_name, ...probeNames.get(box.device_id) ?? []],
+    filters: {
+      state: { all: '全部', label: '状态', kind: 'chips', of: groupOf, options: GROUPS.filter(group => group.value === 'IDLE' ? whole : group.value !== 'GONE') },
+      // 只有一个基地时不用选
+      ...(stations.size > 1 ? { station: { all: '全部基地', of: (box: BoxRow) => box.station_id, options: optionsByName(stations) } } : {}),
+    },
+    sorts: {
+      name: { label: '名称', of: box => box.name },
+      last_data_at: { label: '最近上报', of: box => timeValue(box.last_data_at), first: 'desc' },
+      unit: { label: '所在塘', of: box => box.unit_name && [box.station_name, box.unit_name].filter(Boolean).join(' ') },
+    },
+  })
+  const wanted = list.query.trim()
+  if (searching !== (wanted !== '')) setSearching(wanted !== '')
+  // 换个词再搜时，上次没读出来的已报废设备再试一次
+  useEffect(() => setScrapped(value => value === 'failed' ? null : value), [wanted])
+
+  // 基地也记在地址栏：别的页面带着基地过来时按它筛；从盒子页退回来、筛的就是它，页码不动
+  const byStation = list.filters.find(filter => filter.key === 'station'), station = byStation?.value ?? ''
+  const linked = useRef<string | null>(param('device_station'))
+  // 画出来之前就筛好，不先闪一下全部设备
+  useLayoutEffect(() => {
+    if (!board) return
+    const link = linked.current
+    linked.current = null
+    // 这里没有设备的基地、别家公司的基地：当作没筛
+    if (link && link !== station && byStation?.options.some(item => item.value === link)) { list.clear(); byStation.set(link); return }
+    writeParam('device_station', station)
+  }, [board, station]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 什么都没找到、已报废的又还没读到时，先不说“没有”
+  const waiting = searching && list.state === 'empty' && !Array.isArray(scrapped)
+  const shown = !waiting ? list : scrapped === 'failed' ? { ...list, failed: '已报废的设备没有读取成功。', retry: () => setScrapped(null) } : { ...list, state: 'loading' as const }
 
   return <section className="devices">
     <PageHeader className="device-list-head" title="设备" actions={<>
       <Segmented label="设备或维修单" value={view} options={[{ value: 'devices', label: '设备' }, { value: 'orders', label: '维修单', count: openOrders || undefined }]}
         onChange={value => { setView(value); setNotice(''); setScrapped(null); writeParam('device_view', value === 'orders' ? value : '') }} />
-      {onDevices && canDo(access, org, 'ADD_BOX') && <Button variant="primary" className="device-list-add" onClick={() => openInstall('add-box', chosen ? { station_id: chosen } : {})}>加盒子</Button>}
+      {onDevices && canDo(access, org, 'ADD_BOX') && <Button variant="primary" className="device-list-add" onClick={() => openInstall('add-box', station ? { station_id: station } : {})}>加盒子</Button>}
     </>} />
     {!onDevices ? <WorkOrders client={client} org={org} access={access} onActiveCount={value => { counted.current = true; setOpenOrders(value) }} /> : <>
       {notice && <p role="status" className="device-list-notice">{notice}</p>}
       {error && <ErrorState message={error} onRetry={reload} />}
-      {!board ? !error && <Loading /> : <>
-        <div className="device-list-filters">
-          {stations.length > 1 && <div className="ds-field"><div className="ds-select"><select className="ds-control ds-select__control" aria-label="基地" value={chosen}
-            onChange={event => { setStation(event.target.value); writeParam('device_station', event.target.value) }}>
-            <option value="">全部基地</option>{stations.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-          </select></div></div>}
-          <div className="ds-field"><input type="search" className="ds-control ds-input" aria-label="搜索设备" placeholder="搜索盒子、探头、塘" value={query}
-            onChange={event => { setQuery(event.target.value); if (scrapped === 'failed') setScrapped(null) }} /></div>
-        </div>
-        {visible.map(([title, rows]) => <section key={title} className="devices-section device-list-section" aria-label={title}>
-          <h2>{title} <span className="devices-muted ds-num">{rows.length}</span></h2>
-          <ul className="devices-card">{rows.map(row)}</ul>
-        </section>)}
-        {gone.length > 0 && <ul className="devices-card device-list-gone" aria-label="已报废">{gone.map(row)}</ul>}
-        {searching && scrapped === 'failed' && <ErrorState compact message="已报废的设备没有读取成功。" onRetry={() => setScrapped(null)} />}
-        {!visible.length && !gone.length && (searching && scrapped === null ? <Loading /> : scrapped !== 'failed' && <EmptyState title={searching || chosen ? '没有这样的设备' : '还没有设备'} />)}
-      </>}
+      {(board || !error) && <ListFrame list={shown} label="设备" unit="台" search="设备名、编号、塘名、探头" sortable empty="还没有设备">
+        <ul className="devices-card">{list.rows.map(box => <Row key={box.device_id} box={box} access={access} org={org} timed={list.sort?.key === 'last_data_at'} onInstall={() => { setNotice(''); setInstalling(box) }} />)}</ul>
+      </ListFrame>}
+      {searching && scrapped === 'failed' && !waiting && <ErrorState compact message="已报废的设备没有读取成功。" onRetry={() => setScrapped(null)} />}
     </>}
     {installing && <BoxDialog client={client} org={org} gatewayId={installing.device_id} title={actionLabel.INSTALL} onClose={() => setInstalling(null)}>
       {detail => <MoveBoxDialog client={client} org={org} detail={detail} onClose={() => setInstalling(null)} onDone={message => { setInstalling(null); setNotice(message); reload() }} />}
@@ -109,7 +123,8 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
   </section>
 }
 
-function Row({ box, access, org, onInstall }: { box: BoxRow; access: DeviceAccess; org: string; onInstall: () => void }) {
+/** timed：正按最近上报排，把时间写出来。 */
+function Row({ box, access, org, timed, onInstall }: { box: BoxRow; access: DeviceAccess; org: string; timed: boolean; onInstall: () => void }) {
   const open = () => openDevice(box.device_id)
   // 状态正常、只是有事没做完：说那件事，不写“正常”
   const say = box.state_text ?? box.notices[0]?.text
@@ -122,6 +137,7 @@ function Row({ box, access, org, onInstall }: { box: BoxRow; access: DeviceAcces
       {!(box.state === 'NORMAL' && box.attention) && <Pill tone={stateTone(box.state)}>{box.state_label}</Pill>}
       {say && <span>{say}</span>}
       {box.state === 'NORMAL' && !say && box.readings.map(item => <span key={item.channel_id} className="devices-muted ds-num">{readingText(item)}</span>)}
+      {timed && <span className="devices-muted ds-num">{box.last_data_at ? when(box.last_data_at) : '没有上报过'}</span>}
     </div>}
     <div className="device-list-end">{box.scrapped ? <Pill>{box.state_label}</Pill> : <Action box={box} access={access} org={org} onInstall={onInstall} />}</div>
   </li>

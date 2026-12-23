@@ -35,7 +35,7 @@ import { useStationCompany } from './deviceBoard/companyScope'
 import { useAlertBadge } from './alerts/useAlertBadge'
 import { useMemberAuthority } from './peopleBoard/useMemberAuthority'
 import './shell.css'
-import { Button, FormRow, TextField } from './design'
+import { Button, FormRow, TextField, forgetListPlaces } from './design'
 import { sessionCoordinator, sessionTabId } from './api/sessionCoordinator'
 import { HISTORY_FOCUS_EVENT } from './api/readQueue'
 import type { AdminSnapshot, AdminSnapshotOptions, AuthenticatedUser, Station } from './types'
@@ -122,8 +122,8 @@ const pageSnapshotModules: Partial<Record<Page, AdminSnapshotOptions['modules']>
   overview: ['approvals', 'advice'],
   inspections: ['inspections', 'batches', 'approvals'],
   approvals: ['approvals', 'batches'],
-  telemetry: ['protocol'], ingress: [], security: ['security'], corrections: ['corrections'],
-  protocol: ['protocol'], health: ['health'], recovery: ['recovery'], advice: ['advice'], audit: ['audit'],
+  telemetry: ['protocol'], ingress: [], security: [], corrections: ['corrections'],
+  protocol: ['protocol'], health: ['health'], recovery: ['recovery'], advice: ['advice'], audit: [],
 }
 /** 地址栏现在的地址；旧地址换成新地址，地址里只有基地、没有公司时带上基地编号，由外壳查公司。 */
 function currentAddress(user: AuthenticatedUser): { href: string; stationId: string } {
@@ -457,7 +457,8 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
     rememberStation(user.userId, next?.id)
     setStationCode(code)
   }
-  const showStationScope = !globalContext && !companyPending && stationScopedPages.includes(page)
+  // 安全事件列出有权看的全部基地，基地在页面自己的筛选里选
+  const showStationScope = !globalContext && !companyPending && page !== 'security' && stationScopedPages.includes(page)
   // 落地（地址栏没有基地、也没有上次选择）：后台探测一个“在用且有可访问塘”的基地，找到就切过去；探测期间不写地址栏
   const probeOperation: PondProbeOperation | null = operationAllowed(inheritedAccess, '/gateways') ? 'gateways' : operationAllowed(inheritedAccess, '/sensors') ? 'sensors' : operationAllowed(inheritedAccess, '/telemetry/latest') ? 'telemetry' : null
   const [probing, setProbing] = useState(true)
@@ -524,7 +525,7 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
     adminJobs: data.adminJobs,
     recoveryIntegrations: data.recoveryIntegrations,
   } : { ...data, organizations: data.organizations, stations: [], gateways: [], sensors: [], approvals: [], advice: [], feedingPlans: [], audit: [], identityUsers: [], batches: [], inspections: [], telemetry: [], ingressMessages: [], securityAlerts: [], telemetryCorrections: [], protocolMetrics: [], protocolChanges: [], systemHealth: [], adminJobs: [], recoveryIntegrations: [] }, [data, selectedStation])
-  const unavailableName = page === 'inspections' && !data.moduleAvailability.inspections ? '检测档案与附件隔离' : page === 'telemetry' && !data.moduleAvailability.telemetry ? '实时与历史遥测' : page === 'ingress' && adminApi.mode !== 'api' && !data.moduleAvailability.ingress ? '接入消息与拒绝' : page === 'security' && !data.moduleAvailability.security ? '系统安全事件' : page === 'corrections' && !data.moduleAvailability.corrections ? '遥测更正申请' : page === 'protocol' && !data.moduleAvailability.protocol ? '协议指标与变更' : page === 'health' && !data.moduleAvailability.health ? '系统健康' : page === 'recovery' && !data.moduleAvailability.recovery ? '备份恢复与外部对接' : page === 'approvals' && !data.moduleAvailability.approvals ? '待审批' : page === 'advice' && !data.moduleAvailability.advice ? 'AI 建议审核' : page === 'audit' && !data.moduleAvailability.audit ? '系统审计' : null
+  const unavailableName = page === 'inspections' && !data.moduleAvailability.inspections ? '检测档案与附件隔离' : page === 'telemetry' && !data.moduleAvailability.telemetry ? '实时与历史遥测' : page === 'ingress' && adminApi.mode !== 'api' && !data.moduleAvailability.ingress ? '接入消息与拒绝' : page === 'security' && adminApi.mode !== 'api' && !data.moduleAvailability.security ? '系统安全事件' : page === 'corrections' && !data.moduleAvailability.corrections ? '遥测更正申请' : page === 'protocol' && !data.moduleAvailability.protocol ? '协议指标与变更' : page === 'health' && !data.moduleAvailability.health ? '系统健康' : page === 'recovery' && !data.moduleAvailability.recovery ? '备份恢复与外部对接' : page === 'approvals' && !data.moduleAvailability.approvals ? '待审批' : page === 'advice' && !data.moduleAvailability.advice ? 'AI 建议审核' : page === 'audit' && adminApi.mode !== 'api' && !data.moduleAvailability.audit ? '系统审计' : null
   const unavailableModule: Partial<Record<Page, keyof AdminSnapshot['moduleAvailability']>> = { inspections: 'inspections', telemetry: 'telemetry', ingress: 'ingress', security: 'security', corrections: 'corrections', protocol: 'protocol', health: 'health', recovery: 'recovery', approvals: 'approvals', advice: 'advice', audit: 'audit' }
   // 旧版功能（已下线）的旧地址：落在运营总览，但正文显示“该功能已下线”并引导到塘总览
   const retired = page === 'overview' ? retiredFeature : null
@@ -571,7 +572,7 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
   ) : page === 'ingress' ? (
     <IngressPage key={selectedStation?.id ?? ''} stationId={selectedStation?.id} messages={scopedData.ingressMessages} onDetail={setDetail} />
   ) : page === 'security' ? (
-    <AlertWorkspace alerts={scopedData.securityAlerts} roles={user.roles} onRefresh={onRefresh} />
+    <AlertWorkspace alerts={data.securityAlerts} stations={data.stations} roles={user.roles} />
   ) : page === 'corrections' ? (
     adminApi.mode === 'api' ? <ReviewWorkspace kind="corrections" data={scopedData} roles={user.roles} onRefresh={onRefresh} /> : <CorrectionPage corrections={scopedData.telemetryCorrections} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
   ) : page === 'protocol' ? (
@@ -581,14 +582,13 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
   ) : page === 'recovery' ? (
     <RecoveryPage items={scopedData.recoveryIntegrations} jobs={scopedData.adminJobs} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
   ) : page === 'approvals' ? (
-    <ApprovalWorkspace data={{ ...scopedData, identityUsers: data.identityUsers }} roles={user.roles} onRefresh={onRefresh} />
+    <ApprovalWorkspace data={data} roles={user.roles} onRefresh={onRefresh} />
   ) : page === 'advice' ? (
     adminApi.mode === 'api' ? <ReviewWorkspace kind="advice" data={scopedData} roles={user.roles} onRefresh={onRefresh} /> : <AdvicePage advice={scopedData.advice} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} />
   ) : (
-    <AuditPage audit={scopedData.audit} users={data.identityUsers} />
+    <AuditPage audit={data.audit} users={data.identityUsers} stations={data.stations} />
   )
-  const previewWindow = data.collectionWindows?.[page === 'ingress' ? 'ingress' : page === 'audit' ? 'audit' : 'jobs']
-  const content = <>{adminApi.mode === 'api' && sessionCoordinator.coordinationScope === 'tab' && <p className="boundary-note" role="status">当前浏览器不支持跨标签会话协调，请只保留一个管理后台标签页。</p>}{['audit','recovery'].includes(page) && previewWindow && <p className="boundary-note" role="status">此页面仅预载最新 {previewWindow.limit} 条以内的记录窗口，当前已加载 {previewWindow.loaded} 条（再按授权基地筛选）。{previewWindow.hasMore ? '还有更早记录未加载；本页搜索和分页不是全历史查询。' : '不会在打开后台时自动扫描全部历史。'}</p>}{adminApi.mode==='api'&&page==='telemetry'&&adminPageAllowed(page,access)?<AdminPondScope leading={showStationScope?stationSelect:undefined} station={selectedStation} account={user} operation="telemetry" onUnitChange={setPondId}>{pond=>pond.unit?<TelemetryExplorer key={pond.scopeKey} stations={selectedStation?[selectedStation]:[]} telemetry={[]} metrics={data.protocolMetrics} currentStationCode={selectedStation?.code}/>:<p className="boundary-note">请先选择塘口</p>}</AdminPondScope>:<>{showStationScope&&<ScopeBar>{stationSelect}</ScopeBar>}{contentBody}</>}</>
+  const content = <>{adminApi.mode === 'api' && sessionCoordinator.coordinationScope === 'tab' && <p className="boundary-note" role="status">当前浏览器不支持跨标签会话协调，请只保留一个管理后台标签页。</p>}{adminApi.mode==='api'&&page==='telemetry'&&adminPageAllowed(page,access)?<AdminPondScope leading={showStationScope?stationSelect:undefined} station={selectedStation} account={user} operation="telemetry" onUnitChange={setPondId}>{pond=>pond.unit?<TelemetryExplorer key={pond.scopeKey} stations={selectedStation?[selectedStation]:[]} telemetry={[]} metrics={data.protocolMetrics} currentStationCode={selectedStation?.code}/>:<p className="boundary-note">请先选择塘口</p>}</AdminPondScope>:<>{showStationScope&&<ScopeBar>{stationSelect}</ScopeBar>}{contentBody}</>}</>
   if (!data.stations.length && companyShellPages.includes(page)) return <AuthenticatedDataShell page={page} onPage={setPage} onSelectCompany={onSelectCompany} linkedStation="" user={user} error="" onRetry={onRefresh} onLogout={onLogout} onPasswordChanged={onPasswordChanged} />
   // 只是这家公司还没有基地时照常显示外壳，能从顶栏换公司
   if (!data.stations.length && !access?.route_permissions && !globalContext) return user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)) ? <main className="page-section"><h1>首次建档</h1><p>先建公司，再建基地。</p><OrganizationPage actorId={user.userId} organizations={data.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} renderTransition={organizationTransition} /><Button variant="primary" onClick={() => setPage('stations')}>去建基地</Button><Button onClick={() => { void onLogout() }}>退出</Button></main> : <EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" />
@@ -723,7 +723,7 @@ export default function App() {
   }, [])
   const clearSessionState = useCallback(() => {
     // 顶栏公司名与上一次上下文属于本账号：登出/会话结束时清掉
-    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe()
+    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe(); forgetListPlaces()
     adminApi.clearLocalSession()
     setUser(null)
     setSnapshot(null)
@@ -738,7 +738,7 @@ export default function App() {
   }, [])
   const acceptNewUser = useCallback((next: AuthenticatedUser, preservePath = true) => {
     // 加探头进度只留这个账号自己的（换账号登录时清掉别人的）
-    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe()
+    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe(); forgetListPlaces()
     openAddress(next, preservePath)
     shownPlace.current = currentPlace()
     setSnapshot(null); setLoadError(''); setRefreshError('')

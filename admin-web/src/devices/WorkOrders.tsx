@@ -1,7 +1,7 @@
 // 维修单：一行一张，点“处理完了”选结果就关单，接着打开取下、换新或报废。
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { FarmClient } from '../api/farm'
-import { Button, Dialog, Drawer, EmptyState, ErrorState, Loading, Pill } from '../design'
+import { Button, Dialog, Drawer, EmptyState, ErrorState, ListFrame, Loading, Pill, timeValue, useListView } from '../design'
 import { plainError } from '../pondBoard/api'
 import { todayLocal } from '../pondBoard/time'
 import { useCommand } from '../useCommand'
@@ -10,10 +10,11 @@ import { RemoveProbeDialog } from './dialogs/RemoveProbe'
 import { ReplaceBoxDialog } from './dialogs/ReplaceBox'
 import { RetireBoxDialog } from './dialogs/RetireBox'
 
-const DONE_LIMIT = 50
 const NEXT = { REPLACE_BOX: { title: '换一台新盒子', Dialog: ReplaceBoxDialog }, RETIRE_BOX: { title: '拆回或报废', Dialog: RetireBoxDialog }, REMOVE_PROBE: { title: '取下探头', Dialog: RemoveProbeDialog } }
 type Next = { kind: keyof typeof NEXT; gatewayId: string; order: WorkOrder }
-type Lists = { active: WorkOrder[]; done: WorkOrder[]; devices: DeviceRow[] }
+type Lists = { orders: WorkOrder[]; devices: DeviceRow[] }
+const isDone = (order: WorkOrder) => order.status === 'DONE'
+const activeCount = ({ orders }: Lists) => orders.filter(order => !isDone(order)).length
 
 function dayText(iso: string) {
   const day = todayLocal(new Date(iso)), today = todayLocal()
@@ -37,15 +38,15 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
   count.current = onActiveCount
   // 维修单里没有探头在哪台盒子上，从设备列表里对；报废的盒子也要对得上
   const read = useCallback(async (): Promise<Lists> => {
-    const [active, done, board] = await Promise.all([devicesApi.orders(client, org, 'ACTIVE'), devicesApi.orders(client, org, 'DONE', DONE_LIMIT), devicesApi.board(client, org, true)])
-    return { active: active.items, done: done.items, devices: board.items }
+    const [orders, board] = await Promise.all([devicesApi.orders(client, org), devicesApi.board(client, org, true)])
+    return { orders, devices: board.items }
   }, [client, org])
   const load = useCallback(async () => {
     const mine = ++ticket.current
     try {
       const fresh = await read()
       if (mine !== ticket.current) return
-      setLists(fresh); setError(''); count.current?.(fresh.active.length)
+      setLists(fresh); setError(''); count.current?.(activeCount(fresh))
     } catch (reason) {
       if (mine === ticket.current) setError(plainError(reason, '维修单没有读取成功。'))
     }
@@ -94,29 +95,36 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
     void load()
   }
 
+  // 报修时在哪口塘；那口塘现在一台设备都没有时对不出名字
+  const unitNames = new Map(lists?.devices.flatMap(row => row.unit_id && row.unit_name ? [[row.unit_id, row.unit_name] as const] : []))
+  const unitName = (order: WorkOrder) => order.unit_id ? unitNames.get(order.unit_id) : undefined
+  const list = useListView(lists?.orders, {
+    id: 'devices.orders', scope: org, natural: '待修的在前',
+    text: order => [order.title, order.detail, deviceName(order), unitName(order)],
+    filters: { state: { all: '全部', label: '状态', kind: 'chips', of: order => isDone(order) ? 'DONE' : 'ACTIVE', options: [{ value: 'ACTIVE', label: '待修' }, { value: 'DONE', label: '处理过的' }] } },
+    sorts: { created_at: { label: '报修时间', of: order => timeValue(order.created_at), first: 'desc' }, closed_at: { label: '处理时间', of: order => timeValue(order.closed_at), first: 'desc' } },
+  })
   const row = (order: WorkOrder) => {
     const gatewayId = boxOf(order)
     return <li key={order.order_id} className="device-list-order">
       <div className="device-list-order__what"><strong>{order.title}</strong>{order.detail && <span className="devices-muted">{order.detail}</span>}</div>
-      {gatewayId ? <Button variant="text" size="sm" className="device-list-order__device" onClick={() => openDevice(gatewayId)}>{deviceName(order)}</Button> : <span>{deviceName(order)}</span>}
-      <span className="devices-muted ds-num">{dayText(order.closed_at ?? order.created_at)}</span>
-      <span className="device-list-order__end">{order.status === 'DONE' ? <Pill>{order.resolution ? resolutionLabels[order.resolution] : order.status_label}</Pill>
+      <div className="device-list-order__where">{gatewayId ? <Button variant="text" size="sm" className="device-list-order__device" onClick={() => openDevice(gatewayId)}>{deviceName(order)}</Button> : <span>{deviceName(order)}</span>}
+        {unitName(order) && <span className="devices-muted">{unitName(order)}</span>}</div>
+      <span className="devices-muted ds-num">{dayText(list.sort?.key === 'created_at' ? order.created_at : order.closed_at ?? order.created_at)}</span>
+      <span className="device-list-order__end">{isDone(order) ? <Pill>{order.resolution ? resolutionLabels[order.resolution] : order.status_label}</Pill>
         : order.version !== undefined && canDo(access, org, 'FINISH_ORDER') && <Button size="sm" aria-label={`处理完了：${order.title}`} onClick={() => { setNotice(''); setAddTo(null); setFinishing(order) }}>处理完了</Button>}</span>
     </li>
   }
   return <>
     {notice && <div className="device-list-notice"><p role="status">{notice}</p>{addTo && <Button onClick={() => openNewProbe(addTo.gatewayId, addTo.probe)}>加新探头</Button>}</div>}
     {error && <ErrorState message={error} onRetry={() => { setError(''); void load() }} />}
-    {!lists ? !error && <Loading /> : <>
-      {lists.active.length ? <ul className="devices-card">{lists.active.map(row)}</ul> : <EmptyState title="没有待修的设备" />}
-      {lists.done.length > 0 && <section className="devices-section device-list-section" aria-label="处理过的"><h2>处理过的</h2><ul className="devices-card">{lists.done.map(row)}</ul></section>}
-    </>}
+    {(lists || !error) && <ListFrame list={list} label="维修单" unit="张" search="设备、塘、问题" sortable empty="还没有维修单"><ul className="devices-card">{list.rows.map(row)}</ul></ListFrame>}
     {finishing && <FinishDialog key={finishing.order_id} order={finishing} name={deviceName(finishing)} client={client} org={org} read={read}
       onDone={finished} onClose={() => { setFinishing(null); void load() }}
       onChanged={fresh => {
         ticket.current += 1
-        setLists(fresh); count.current?.(fresh.active.length)
-        const current = fresh.active.find(item => item.order_id === finishing.order_id) ?? null
+        setLists(fresh); count.current?.(activeCount(fresh))
+        const current = fresh.orders.find(item => item.order_id === finishing.order_id && !isDone(item)) ?? null
         setFinishing(current)
         if (!current) setNotice('别人已经处理完了')
       }} />}
@@ -133,7 +141,7 @@ function FinishDialog({ order, name, client, org, read, onDone, onChanged, onClo
   const { run, busy, uncertain, error } = useCommand<WorkOrder>(key => devicesApi.completeOrder(client, org, { order_id: order.order_id, version: order.version! }, resolution, key), async () => {
     const fresh = await read()
     // 上一次其实存上了：当作成功
-    const saved = fresh.done.find(item => item.order_id === order.order_id && item.resolution === resolution)
+    const saved = fresh.orders.find(item => item.order_id === order.order_id && isDone(item) && item.resolution === resolution)
     if (!saved) onChanged(fresh)
     return saved
   })

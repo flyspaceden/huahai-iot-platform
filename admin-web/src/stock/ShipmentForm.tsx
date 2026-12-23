@@ -6,7 +6,7 @@ import { shanghaiToday } from '../labDocumentCategory'
 import { reasonOf, useCommand } from '../useCommand'
 import { uiError } from '../uiError'
 import { useFreshDocument } from './freshDocument'
-import { Check, LineEditor } from './LineEditor'
+import { Check, LineEditor, useLinePages } from './LineEditor'
 import { addDevice, carryReplaces, dropDevice, dropReplaced, editLine, findIssues, goneCodes, learned, LIMITS, linesFrom, linesOf, matchRecipient, MAX_DEVICES, needs, pickDevices, remaining, reviewTotal, shipmentLines, tooLong, type Header, type Issue, type Line, type Picked, type Stock } from './match'
 import { readMoney } from './money'
 import { PickedDevices } from './PickedDevices'
@@ -33,6 +33,8 @@ export function ShipmentForm({ doc: opened, from, stock, companies, customers, v
     const all = linesFrom(read, models, stock.aliases, 'SHIPMENT')
     return from && doc ? remaining(all, doc.used_by.filter(slip => slip.status === 'ACTIVE').flatMap(slip => slip.lines), models) : all
   })
+  const pages = useLinePages(lines), latest = useRef(lines)
+  latest.current = lines
   const [day, setDay] = useState(() => redo ? from.shipped_on : shanghaiToday()), [note, setNote] = useState(redo ? from.note ?? '' : ''), [touched, setTouched] = useState(false), [problem, setProblem] = useState('')
   const command = useCommand()
   useUnsavedGuard(!!doc || redo || touched)
@@ -104,7 +106,10 @@ export function ShipmentForm({ doc: opened, from, stock, companies, customers, v
         // 刚进的货可能不在先前读的里面
         const have = inStock.get(device.model_id), known: Stock = have && !have.codes.includes(device.device_code) ? new Map(inStock).set(device.model_id, { ...have, codes: [...have.codes, device.device_code].sort() }) : inStock
         setInStock(known)
-        change(all => addDevice(all, device, models, known))
+        // 加到了哪一行，就翻到那一行
+        const added = addDevice(latest.current, device, models, known), row = added.find(line => line.pinned.some(pin => pin.code === device.device_code))
+        change(() => added)
+        if (row) pages.reveal(row.key)
         setCode('')
       }
     } catch (reason) { if (alive.current) setScan(/NOT_FOUND|VALIDATION/.test(reasonOf(reason)) ? `没有 ${typed} 这个编号` : uiError(reason)) }
@@ -160,7 +165,7 @@ export function ShipmentForm({ doc: opened, from, stock, companies, customers, v
     if (saved) onDone(saved)
   }
 
-  return <ReviewFrame document={doc} viewer={viewer} issues={issues} total={sum.total} complete={sum.complete} submitLabel={devices ? `确认出库 ${devices} 台` : '确认出库'}
+  return <ReviewFrame document={doc} viewer={viewer} issues={issues} pages={pages} total={sum.total} complete={sum.complete} submitLabel={devices ? `确认出库 ${devices} 台` : '确认出库'}
     busy={command.busy || checking} uncertain={command.uncertain} error={command.error || problem} onSubmit={() => { void submit() }}>
     <div className="stock-head">
       <RecipientPicker draft={party} similar={match.similar} companies={companies} customers={customers} issues={issues} onChange={next => { setTouched(true); if (next.choice !== party.choice) setSettled(true); setParty(next) }} />
@@ -174,7 +179,7 @@ export function ShipmentForm({ doc: opened, from, stock, companies, customers, v
       <Button disabled={!code.trim()} onClick={() => { void add() }}>加上</Button>
     </div>
     {stockError && <p role="alert" className="stock-error">{stockError}<Button size="sm" variant="text" onClick={loadStock}>重新读取</Button></p>}
-    <LineEditor purpose="SHIPMENT" lines={lines} models={models} issues={issues} onFocusPage={onFocusPage} onChange={change}
+    <LineEditor purpose="SHIPMENT" lines={lines} pages={pages} models={models} issues={issues} onFocusPage={onFocusPage} onChange={change}
       extra={line => <Check path={`${line.key}.replaces`} issues={issues}>{hint => <PickedDevices hint={hint} picks={picks.get(line.key) ?? []} models={models} loading={reading} old={method === 'REPLACE' && holderId ? old : undefined} replaces={line.replaces} inUse={inUse}
         onDrop={item => change(all => dropDevice(all, line.key, item))} onReplace={(item, oldCode) => change(all => editLine(all, line.key, { replaces: { ...line.replaces, [item]: oldCode }, unpaired: [] }))} />}</Check>} />
     <TextField label="备注" maxLength={500} value={note} onChange={event => { setTouched(true); setNote(event.target.value) }} />

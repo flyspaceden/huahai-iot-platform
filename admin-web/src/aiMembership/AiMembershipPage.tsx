@@ -3,7 +3,7 @@
 //   办理（只有 can_manage = 公司最高权限）：开通 / 续费 / 加塘（勾塘和地块 → 看价格 → 提交）、加量（两档）、我的申请（可撤回）。
 //   提交后等平台确认到账才生效；普通成员只看到一句“由公司管理员办理”。服务端仍逐条校验权限。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Card, Checkbox, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented, type Tone } from '../design'
+import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented, compareValues, type Tone } from '../design'
 import { plainError } from '../pondBoard/api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import { useUnsavedGuard } from '../companySelection'
@@ -12,6 +12,7 @@ import {
   type MembershipObject, type MembershipOrder, type MembershipOverview, type MembershipQuote, type MembershipStatus, type OrderCycle, type OrderKind, type QuoteRequest,
 } from './aiMembership.api'
 import { refreshAiQuota } from './aiQuota'
+import { ObjectPicker } from './ObjectPicker'
 import '../board.css'
 import './aiMembership.css'
 
@@ -194,7 +195,6 @@ function PickPanel({ kind, client, org, onClose, onSubmitted }: { kind: Exclude<
   const { quote, busy, failure, price, send } = useQuote(client, org, request, onSubmitted)
   // 和刚打开时一样就不算填过
   useUnsavedGuard(busy === 'submit' || cycle !== 'MONTH' || picked.length !== initial.length || picked.some(id => !initial.includes(id)))
-  const toggle = (id: string, on: boolean) => setPicked(prior => on ? [...prior.filter(value => value !== id), id] : prior.filter(value => value !== id))
   const selected = objects.status === 'ready' ? objects.value.filter(item => ordered.includes(item.unit_id)) : []
   const units = selected.reduce((sum, item) => sum + (item.units ?? 0), 0)
   return (
@@ -204,16 +204,12 @@ function PickPanel({ kind, client, org, onClose, onSubmitted }: { kind: Exclude<
       {objects.status === 'error' && <ErrorState compact message={objects.message} onRetry={() => void load()} />}
       {objects.status === 'ready' && (objects.value.length === 0
         ? <EmptyState compact title="还没有可以开通的塘和地块" />
-        : <ul className="ai-object-list" aria-label="塘和地块">{objects.value.map(item => {
-          const can = selectable(item)
-          const hint = !item.verified ? '待平台核定，暂时不能开通'
+        : <ObjectPicker id="ai-membership.objects" label="塘和地块" busy={Boolean(busy)} picked={picked} onChange={setPicked} items={objects.value.map(item => ({
+          id: item.unit_id, name: item.name, station: item.station_name, type: unitTypeText[item.unit_type] ?? item.unit_type, disabled: !selectable(item),
+          hint: !item.verified ? '待平台核定，暂时不能开通'
             : kind === 'ADD_OBJECT' && item.entitled ? '已开通'
-              : `${item.category_name ?? '已核定'} · 核定 ${areaText(item.area_value, item.area_unit)} · ${item.units ?? '—'} 单元 · ${fenText(item.monthly_fen)}/月`
-          return <li key={item.unit_id} className="ai-object" data-disabled={!can || undefined}>
-            <Checkbox label={`${item.name}（${unitTypeText[item.unit_type] ?? item.unit_type}）`} hint={hint} checked={can && picked.includes(item.unit_id)} disabled={!can || Boolean(busy)}
-              onChange={event => toggle(item.unit_id, event.target.checked)} />
-          </li>
-        })}</ul>)}
+              : `${item.category_name ?? '已核定'} · 核定 ${areaText(item.area_value, item.area_unit)} · ${item.units ?? '—'} 单元 · ${fenText(item.monthly_fen)}/月`,
+        }))} />)}
       {kind !== 'ADD_OBJECT' && <Segmented label="付款周期" value={cycle} onChange={value => setCycle(value as OrderCycle)}
         options={[{ value: 'MONTH', label: cycleText.MONTH }, { value: 'YEAR', label: cycleText.YEAR }]} />}
       <p className="ai-membership__line">已选 {selected.length} 个 · {units} 单元</p>
@@ -249,7 +245,7 @@ function AddonPanel({ client, org, onClose, onSubmitted }: { client: ApiClient; 
 function OrderRow({ order, busy, onCancel }: { order: MembershipOrder; busy: boolean; onCancel: () => void }) {
   const title = order.kind === 'ADDON' ? [kindText.ADDON, addonText(order.addon_ratio)].filter(Boolean).join(' · ')
     : [kindText[order.kind] ?? order.kind, order.cycle ? cycleText[order.cycle] : ''].filter(Boolean).join(' · ')
-  const names = order.items.map(item => item.display_name).filter(Boolean).join('、')
+  const names = order.items.map(item => item.display_name).filter(Boolean).sort((a, b) => compareValues(a, b, 'asc')).join('、')
   return (
     <li className="ai-order">
       <div className="ai-order__head"><strong>{title}</strong><Pill tone={orderTone[order.status] ?? 'neutral'}>{orderStatusText[order.status] ?? order.status}</Pill></div>

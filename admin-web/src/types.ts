@@ -158,10 +158,10 @@ export interface AuditEvent {
 
 export interface IdentityUser { id: string; name: string; login: string; stationCode?: string; role: string; session: string; source: SourceType; status?: string; mfaStatus?: string; roles?: string[]; organizationIds?: string[]; stationIds?: string[]; version?: number }
 export interface Batch { farmManaged?: boolean; id: string; internalId?: string; stationId?: string; plannedStartedAt?: string; stationCode: string; name: string; species: string; status: '进行中' | '计划中' | '待结案' | '已归档' | '已取消'; rawStatus?: string; startedAt: string; source: SourceType; version?: number }
-export interface InspectionRecord { id: string; stationCode: string; batchId: string; item: string; status: '待复核' | '已定稿' | '未通过' | '结论不确定' | '已取消' | '已隔离'; rawStatus?: string; attachment: string; quarantine: '扫描通过' | '隔离中' | '已拒绝' | '附件状态未加载'; source: SourceType; version?: number; payloadHash?: string }
+export interface InspectionRecord { id: string; stationCode: string; batchId: string; item: string; status: '待复核' | '已定稿' | '未通过' | '结论不确定' | '已取消' | '已隔离'; rawStatus?: string; attachment: string; quarantine: '扫描通过' | '隔离中' | '已拒绝' | '附件状态未加载'; source: SourceType; version?: number; payloadHash?: string; createdAt?: string }
 export interface TelemetryRecord { unitId?: string; unit?: string; physicalAssetId?: string; technicalAssetId?: string; id: string; correctionEligible?: boolean; observationEventId?: string; stationCode: string; sensorCode: string; metric: string; metricCode?: number; rawValue?: string; value: string; observedAt: string; kind: '实时' | '历史'; source: SourceType; gatewayId?: string; channelId?: string; assetId?: string; pointId?: string; pointName?: string; gatewayName?: string; busId?: string; modbusAddress?: number }
 export interface IngressMessage { id: string; stationId?: string; stationCode: string; gateway: string; receivedAt: string; outcome: '已接收' | '已拒绝' | '处理中' | '需重试'; reasonCode: string; source: SourceType }
-export interface SecurityAlert { id: string; stationCode?: string; severity: '高' | '中' | '低'; title: string; status: '待核验' | '已缓解'; detectedAt: string; source: SourceType; version?: number }
+export interface SecurityAlert { id: string; stationId?: string; stationCode?: string; rawStatus?: string; handledAt?: string; severity: '高' | '中' | '低'; title: string; status: '待核验' | '已缓解'; detectedAt: string; source: SourceType; version?: number }
 export interface TelemetryCorrection { id: string; stationCode: string; telemetryId: string; originalValue: string; proposedValue: string; reason: string; applicant: string; status: ReviewStatus; rawStatus?: string; operation?: string; source: SourceType; version?: number; payloadHash?: string; objectHash?: string; scopeHash?: string; leafHash?: string }
 export interface ProtocolMetric { code: string; name: string; unit: string; version: string; status: '生效' | '待变更'; source: SourceType; versionNumber?: number }
 export interface ProtocolChange { id: string; stationCode?: string; title: string; fromVersion: string; toVersion: string; status: ReviewStatus; rawStatus?: string; source: SourceType; version?: number; baseVersion?: number; payloadHash?: string; objectHash?: string; scopeHash?: string }
@@ -171,7 +171,6 @@ export interface AdminJob { id: string; type: string; status: string; createdAt:
 export interface AuthenticatedUser { userId?: string; farmEnabled?: boolean; displayName: string; roles: string[]; functionAccess?: import('./functionPermissions').FunctionAccess }
 
 export interface AdminSnapshot {
-  collectionWindows?: Partial<Record<'ingress' | 'audit' | 'jobs', { loaded: number; limit: number; hasMore: boolean }>>
   organizations: Organization[]
   stations: Station[]
   gateways: Gateway[]
@@ -244,6 +243,6 @@ export interface AdminAdapter {
   /** 我的账号：退出除当前这台以外的其他电脑，返回退出的个数。 */
   revokeOtherSessions(): Promise<number>
   read<T = unknown>(path: string, signal?: AbortSignal): Promise<T>
-  readPage<T = unknown>(path: string, signal?: AbortSignal): Promise<{data: T; nextCursor: string | null}>
+  readPage<T = unknown>(path: string, signal?: AbortSignal): Promise<{data: T; nextCursor: string | null; total?: number}>
   mutate<T = unknown>(path: string, method: 'POST' | 'PATCH' | 'PUT', payload: Record<string, unknown>, options?: { version?: number; idempotencyKey?: string }): Promise<T>
 }

@@ -43,7 +43,7 @@
 .farm-resource-row strong { min-width: 110px; overflow-wrap: anywhere; }
 
 /* 表单：字段统一由 Field 组件或下面的兜底样式承担 */
-.farm-workspace :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { min-height: var(--control-md); width: 100%; border: 1px solid var(--line-strong); border-radius: var(--r-10); padding: var(--sp-8) var(--sp-12); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--fs-14); box-sizing: border-box; }
+.farm-workspace :is(input:not([type=checkbox]):not([type=radio]), select, textarea):not(:where(.ds-control)) { min-height: var(--control-md); width: 100%; border: 1px solid var(--line-strong); border-radius: var(--r-10); padding: var(--sp-8) var(--sp-12); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--fs-14); box-sizing: border-box; }
 .farm-workspace :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .farm-form-grid { border: 0; padding: 0; margin: var(--sp-20) 0; display: grid; gap: var(--sp-16); min-width: 0; }
 .farm-form-grid label { display: grid; gap: var(--sp-8); font-size: var(--fs-14); min-width: 0; }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import QualityReportCenter from './QualityReportCenter'
 import { FarmRequestError, type FarmClient } from './api/farm'
 import type { QualityOptions, QualityReport } from './qualityReportTypes'
@@ -105,7 +105,7 @@ it('批次入口只读自动报告，不借用生产目录，也不在打开页�
   const h = fixture()
   render(<QualityReportCenter client={h.client} company="A" options={{ ...options, batch_options: [{ batch_id: 'batch', can_generate: true, can_edit_lab: true, batch_code: '十月批次', species_name: '草鱼', status: 'COMPLETED', unit_ids: ['pond'], start_date: null, end_date: null }] }} onOpen={vi.fn()} onPendingChange={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: '批次报告' })); fireEvent.change(screen.getByLabelText('报告批次'), { target: { value: 'batch' } })
-  await waitFor(() => expect(h.request).toHaveBeenCalledWith('/organizations/A/quality-reports?limit=50&report_type=BATCH&batch_id=batch', 'GET', undefined, expect.any(AbortSignal)))
+  await waitFor(() => expect(h.request).toHaveBeenCalledWith('/organizations/A/quality-reports?report_type=BATCH&limit=20&offset=0&sort=-created_at&batch_id=batch', 'GET', undefined, expect.any(AbortSignal)))
   expect(h.request.mock.calls.some(([, method]) => method === 'POST')).toBe(false); expect(screen.queryByRole('button', { name: '生成报告' })).not.toBeInTheDocument()
 })
 it('资料预检失败明确不能核对，仍可提交报告但不显示编造的零', async () => {
@@ -147,4 +147,20 @@ it('生成主操作在资料核对之后，仍关联原表单并只提交一次'
  expect(button.form).toBe(screen.getByRole('form',{name:'生成塘口报告'}))
  expect(screen.getByLabelText('生成前资料核对').compareDocumentPosition(button)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
  fireEvent.click(button);await waitFor(()=>expect(h.request.mock.calls.filter(([,method])=>method==='POST')).toHaveLength(1))
+})
+
+it('按页码翻报告并按报告名搜；自动重读只读眼前这一页，不弹回第一页；没有权限后收起并停下', async () => {
+  vi.useFakeTimers()
+  try {
+    let refuse = false
+    const h = fixture(path => { if (!path.includes('/quality-reports?')) return; if (refuse) throw new FarmRequestError('RESOURCE_NOT_FOUND', '无权', 403); const offset = Number(new URLSearchParams(path.split('?')[1]).get('offset')); return { items: [{ ...report, title: '第' + offset + '条起', latest_version: null, update_state: 'PENDING' }], total: 45, has_more: offset < 40, next_cursor: null } })
+    const view = render(<QualityReportCenter client={h.client} company="A" options={options} onOpen={vi.fn()} onPendingChange={vi.fn()} />); await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: '第 3 页' })); await act(async () => {}); expect(screen.getByText('第40条起')).toBeVisible()
+    const before = h.request.mock.calls.length; await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(h.request.mock.calls.length).toBe(before + 1); expect(h.request.mock.calls.at(-1)![0]).toContain('offset=40'); expect(screen.getByText('第40条起')).toBeVisible()
+    fireEvent.change(screen.getByLabelText('搜索报告'), { target: { value: '34号' } }); await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+    const query = new URLSearchParams(h.request.mock.calls.at(-1)![0].split('?')[1]); expect(query.get('q')).toBe('34号'); expect(query.get('offset')).toBe('0')
+    refuse = true; await act(async () => { await vi.advanceTimersByTimeAsync(3000) }); expect(screen.queryByText('第0条起')).not.toBeInTheDocument(); expect(screen.getByRole('alert')).toBeVisible()
+    const stopped = h.request.mock.calls.length; await act(async () => { await vi.advanceTimersByTimeAsync(9000) }); expect(h.request.mock.calls.length).toBe(stopped); view.unmount()
+  } finally { vi.useRealTimers() }
 })

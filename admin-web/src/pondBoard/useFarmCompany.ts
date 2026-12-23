@@ -2,6 +2,7 @@
 // 本地演练没有顶栏，自己读公司列表，用地址栏的公司或第一家。
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { FarmClient } from '../api/farm'
+import { orderPlaces } from '../farmPlaces'
 import type { FarmBootstrap, FarmOrganization, FarmPage } from '../farmTypes'
 import { CompanyIdContext, noteCompanyName, useSelectedCompanyId } from '../companySelection'
 import { plainError } from './api'
@@ -45,7 +46,7 @@ export function useFarmCompany(local = false) {
         if (!live) return
         const bootstrap = await client.request<FarmBootstrap>(client.organizationPath(id, '/bootstrap'))
         if (!live) return
-        setLoaded({ org: id, bootstrap })
+        setLoaded({ org: id, bootstrap: orderPlaces(bootstrap) })
         noteCompanyName(id, bootstrap.organization?.name ?? '')
         announce(id)
       } catch (reason) {

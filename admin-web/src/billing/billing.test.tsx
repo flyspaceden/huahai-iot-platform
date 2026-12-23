@@ -192,3 +192,51 @@ it('a seeded model without a price that also shows up in unregistered is listed 
   expect(within(dialog).getByLabelText(/服务商/)).toHaveValue('bailian')
   expect(write).not.toHaveBeenCalled()
 })
+
+it('公司多时分页：合计和导出算全部；搜索后只算筛出的，并写明算了几行', async () => {
+  // org-01 … org-25，成本依次 0.01 … 0.25 元
+  const many = Array.from({ length: 25 }, (_, n) => usage({ tenant_id: `org-${String(n + 1).padStart(2, '0')}`, cost_yuan: ((n + 1) / 100).toFixed(6) }))
+  serve({ rows: many })
+  const created: Blob[] = []
+  Object.assign(URL, { createObjectURL: (blob: Blob) => { created.push(blob); return 'blob:demo' }, revokeObjectURL: vi.fn() })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const lines = async (blob: Blob) => (await new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as string); reader.readAsText(blob) })).split('\r\n')
+  render(<BillingPage companyNames={NAMES} />)
+  const table = await screen.findByRole('table', { name: '按公司汇总' })
+  const rows = () => within(table).getAllByRole('row').slice(1)
+  expect(rows()).toHaveLength(20)
+  expect(within(rows()[0]).getByText('org-25')).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: '合计成本' })).toHaveTextContent('¥3.2500')
+  expect(screen.getByText(/按公司汇总的全部 25 行/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  expect(rows()).toHaveLength(5)
+  expect(screen.getByRole('group', { name: '合计成本' })).toHaveTextContent('¥3.2500')
+  fireEvent.click(screen.getByRole('button', { name: '导出' }))
+  expect(await lines(created[0])).toHaveLength(26)
+
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索公司' }), { target: { value: 'org-2' } })
+  expect(rows()).toHaveLength(6)
+  expect(screen.getByRole('group', { name: '合计成本' })).toHaveTextContent('¥1.3500')
+  expect(screen.getByText(/只算筛出的 6 \/ 25 行/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '导出' }))
+  expect(await lines(created[1])).toHaveLength(7)
+})
+
+it('调用明细一页一页翻：下一页从这一页最后一条接着取，最后一页不能再翻', async () => {
+  const all = Array.from({ length: 21 }, (_, n) => record({ usage_id: `u${n}`, created_at: `2026-12-07T09:00:${String(59 - n).padStart(2, '0')}+08:00` }))
+  const { read } = serve()
+  const fallback = read.getMockImplementation()!
+  read.mockImplementation(async (path: string) => {
+    if (!path.startsWith('/billing/usage/records')) return fallback(path)
+    const params = new URLSearchParams(path.split('?')[1]), before = params.get('before')
+    return { items: all.filter(item => !before || item.created_at < before).slice(0, Number(params.get('limit'))), next_before: null }
+  })
+  render(<BillingPage companyNames={NAMES} />)
+  fireEvent.click(await screen.findByRole('button', { name: '查看明细' }))
+  const table = await screen.findByRole('table', { name: '调用明细' })
+  expect(within(table).getAllByRole('row')).toHaveLength(21)
+  const pager = screen.getByRole('navigation', { name: '调用明细翻页' })
+  fireEvent.click(within(pager).getByRole('button', { name: '下一页' }))
+  await waitFor(() => expect(within(screen.getByRole('table', { name: '调用明细' })).getAllByRole('row')).toHaveLength(2))
+  expect(within(screen.getByRole('navigation', { name: '调用明细翻页' })).getByRole('button', { name: '下一页' })).toBeDisabled()
+})

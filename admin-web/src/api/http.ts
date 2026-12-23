@@ -1,5 +1,5 @@
 import { operationAllowed, type FunctionAccess } from '../functionPermissions'
-import type { AdminAdapter, AdminSnapshot, FeedingPlan, IngressMessage, InspectionRecord, LoginRecord, ReviewStatus, SourceType } from '../types'
+import type { AdminAdapter, AdminSnapshot, AuditEvent, FeedingPlan, IngressMessage, InspectionRecord, LoginRecord, ReviewStatus, SecurityAlert, SourceType } from '../types'
 import { parseDemoCapabilities } from '../DemoCapabilities'
 import { parseMonitoring } from '../remoteMonitoring'
 import { sessionCoordinator, sessionTabId, SessionEpochChangedError, type SessionTaskContext } from './sessionCoordinator'
@@ -11,7 +11,8 @@ let functionAccess: FunctionAccess | undefined
 type Row = Record<string, unknown>
 type ModuleKey = keyof AdminSnapshot['moduleAvailability']
 interface Envelope<T> { data?: T; error?: { reason_code?: string; message?: string }; trace_id?: string }
-interface PageResult<T> { data: T; nextCursor: string | null }
+/** total：符合条件的总数，只有按页码取的接口在响应头里给。 */
+interface PageResult<T> { data: T; nextCursor: string | null; total?: number }
 
 const MAX_COLLECTION_ITEMS = 10_000
 const MAX_COLLECTION_PAGES = 100
@@ -76,7 +77,8 @@ async function rawRequestPage<T>(path: string, init: RequestInit, context: Sessi
     channel.postMessage({type:'auth-changed',tabId:sessionTabId})
     channel.close()
   }
-  return { data: payload.data, nextCursor: response.headers.get('X-Next-Cursor') }
+  const total = response.headers.get('X-Total-Count')
+  return { data: payload.data, nextCursor: response.headers.get('X-Next-Cursor'), ...(total && /^\d+$/.test(total) ? { total: Number(total) } : {}) }
 }
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -268,15 +270,16 @@ const healthReason = (row: Row) => text(row.message, {
   HEALTH_PROBE_TIMEOUT: '健康检查超时，请重试',
 }[String(row.reason_code)] ?? '检查结果待核实')
 
-type ModuleRead<T> = { available: true; data: T; nextCursor?: string | null } | { available: false; data: T; reason: '无权限' | '模块暂不可用' | '请先选择塘口' | '当前页面未读取' }
-const WINDOWED_PATHS = new Set(['/ingest/messages', '/ingest/rejections', '/audit-logs', '/system/jobs'])
+type ModuleRead<T> = { available: true; data: T } | { available: false; data: T; reason: '无权限' | '模块暂不可用' | '请先选择塘口' | '当前页面未读取' }
+// 会一直涨的记录：快照只取最近一页，翻页由页面自己读
+const WINDOWED_PATHS = new Set(['/ingest/messages', '/ingest/rejections', '/audit-logs'])
 async function optionalCollection<T>(path: string, fallback: T[], signal?: AbortSignal): Promise<ModuleRead<T[]>> {
   if (!operationAllowed(functionAccess, path)) return { available: false, data: fallback, reason: '无权限' }
   try {
     if (WINDOWED_PATHS.has(path)) {
       const page = await requestPage<T[]>(pagePath(path, null), { signal })
       if (!Array.isArray(page.data) || page.data.length > 200) throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
-      return { available: true, data: page.data, nextCursor: page.nextCursor }
+      return { available: true, data: page.data }
     }
     return { available: true, data: await getCollection<T>(path, signal) }
   }
@@ -291,6 +294,12 @@ async function optionalCollection<T>(path: string, fallback: T[], signal?: Abort
 }
 export function mapIngressMessage(row: Row): IngressMessage {
   return { id: text(row.message_id), stationId: identifier(row.station_id), stationCode: text(row.station_code, row.scope_binding === 'UNBOUND' ? '未绑定' : '未知范围'), gateway: text(row.gateway_code, text(row.node_id)), receivedAt: text(row.received_at), outcome: ({ PROCESSED: '已接收', RECEIVED: '处理中', PROCESSING: '处理中', RETRY: '需重试', REJECTED: '已拒绝', DEAD: '已拒绝' }[text(row.status)] ?? '处理中') as IngressMessage['outcome'], reasonCode: text(row.error_code, text(row.status)), source: source(row.source_type) }
+}
+export function mapAuditEvent(row: Row, stationCode?: string): AuditEvent {
+  return { id: text(row.event_id), stationCode, source: source(row.source_type, row.data_truth, row.truth_label), at: text(row.occurred_at), action: text(row.action), actor: text(row.actor_hint, '系统'), target: text(row.target_hint), result: text(row.result), reasonCode: text(row.reason_code) }
+}
+export function mapSecurityAlert(row: Row, stationCode?: string): SecurityAlert {
+  return { id: text(row.alert_id), stationId: identifier(row.station_id), stationCode: stationCode ?? text(row.station_id), severity: ({ CRITICAL: '高', HIGH: '高', WARNING: '中', MEDIUM: '中' }[text(row.severity)] ?? '低') as SecurityAlert['severity'], title: text(row.message), status: text(row.status) === 'RESOLVED' ? '已缓解' : '待核验', rawStatus: optionalText(row.status), detectedAt: text(row.detected_at ?? row.created_at, ''), handledAt: optionalText(row.resolved_at ?? row.suppressed_at ?? row.acknowledged_at), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined }
 }
 
 export type ApiUser = { user_id?: string; farm_enabled?: boolean; display_name: string; roles: string[]; function_access?: FunctionAccess }
@@ -419,13 +428,13 @@ export function mapAdminSnapshotData({organizations,stations,managedUsers,roleCa
       approvals: changeRequests.data.map(row => ({ id: text(row.request_id), organizationId: typeof row.organization_id === 'string' && row.organization_id ? row.organization_id : undefined, stationCode: row.station_id ? (stationCodes.get(text(row.station_id)) ?? text(row.station_id)) : undefined, type: text(row.action), target: `${text(row.object_type)} · ${text(row.object_id)}`, applicant: text(row.created_by), submittedAt: text(row.submitted_at, '尚未提交'), policy: `需要 ${text((row.approval_policy as Row | undefined)?.required_approvals, '1')} 人审批`, status: review(row.status), rawStatus: text(row.status), source: source(row.source_type, row.data_truth, row.truth_label), action: text(row.action), objectType: text(row.object_type), objectId: text(row.object_id), payloadHash: text(row.payload_hash, ''), objectHash: text(row.object_hash, ''), scopeHash: text(row.scope_hash, ''), evidenceHash: text(row.evidence_hash, ''), planHash: text(row.plan_hash, ''), intendedApplierId: text(row.intended_applier_id, ''), version: typeof row.version === 'number' ? row.version : undefined })),
       advice: advice.data.map(row => ({ id: text(row.advice_id), title: text(row.title), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), generatedBy: text(row.generated_by), validUntil: text(row.valid_until), reviewStatus: review(row.review_status), rawStatus: text(row.review_status), source: source((row.evidence as Row[] | undefined)?.[0]?.source_type, row.data_truth, row.truth_label, row.source_type), evidence: ((row.evidence as Row[] | undefined) ?? []).map(item => `${text(item.metric_code)} · ${text(item.value)} · ${source(item.source_type, item.data_truth, item.truth_label)}`), evidenceSetHash: text(row.evidence_set_hash, ''), version: typeof row.version === 'number' ? row.version : undefined })),
       feedingPlans: plans.data.map(row => ({ id: text(row.plan_id), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), batch: batchCodes.get(text(row.batch_id)) ?? text(row.batch_id), status: ({ APPROVED: '已批准', PENDING_REVIEW: '待审批', PREPARED: '已准备命令' }[text(row.status)] ?? '待审批') as FeedingPlan['status'], rawStatus: text(row.status), dailyLimit: `目标 ${text(row.target_daily_feed_kg)} kg`, evidence: `证据快照 ${text(row.evidence_set_hash)}`, evidenceSetHash: text(row.evidence_set_hash, ''), reviewRequestId: text(row.review_request_id, ''), source: source((row.evidence as Row[] | undefined)?.[0]?.source_type, row.data_truth, row.truth_label, row.source_type), version: typeof row.version === 'number' ? row.version : undefined })),
-      audit: audit.data.map(row => ({ id: text(row.event_id), stationCode: row.station_id ? stationCodes.get(text(row.station_id)) : undefined, source: source(row.source_type, row.data_truth, row.truth_label), at: text(row.occurred_at), action: text(row.action), actor: text(row.actor_hint, '系统'), target: text(row.target_hint), result: text(row.result), reasonCode: text(row.reason_code) })),
+      audit: audit.data.map(row => mapAuditEvent(row, row.station_id ? stationCodes.get(text(row.station_id)) : undefined)),
       identityUsers: managedUsers.data.map(row => ({ id: text(row.user_id), name: text(row.display_name), login: text(row.login_name), stationCode: Array.isArray(row.station_scopes) && row.station_scopes.length === 1 ? stationCodes.get(text(row.station_scopes[0])) : undefined, role: Array.isArray(row.roles) ? row.roles.map(roleLabel).join(' / ') : '尚未分配角色', session: `账号${stateLabel(row.status)} · 二次验证${stateLabel(row.mfa_status)}`, status: text(row.status), mfaStatus: text(row.mfa_status), roles: Array.isArray(row.roles) ? row.roles.map((value) => text(value)) : [], organizationIds: Array.isArray(row.organization_scopes) ? row.organization_scopes.map((value) => text(value)) : [], stationIds: Array.isArray(row.station_scopes) ? row.station_scopes.map((value) => text(value)) : [], version: typeof row.version === 'number' ? row.version : undefined, source: 'UNAVAILABLE' })),
       batches: batchRows.map(row => ({ farmManaged: row.farm_managed === true, internalId: identifier(row.batch_id), stationId: identifier(row.station_id), plannedStartedAt: optionalText(row.planned_started_at), id: identifier(row.batch_id) ?? '', stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), name: text(row.batch_code), species: text(row.commodity), status: ({ PLANNED: '计划中', ACTIVE: '进行中', COMPLETED: '已归档', CANCELLED: '已取消' }[text(row.status)] ?? '计划中') as '进行中' | '计划中' | '已归档' | '已取消', rawStatus: text(row.status), startedAt: text(row.planned_started_at), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined })),
-      inspections: inspections.data.map(row => ({ id: text(row.inspection_id), stationCode: stationCodes.get(text(batchRows.find(batch => text(batch.batch_id) === text(row.batch_id))?.station_id)) ?? '未知范围', batchId: batchCodes.get(text(row.batch_id)) ?? text(row.batch_id), item: text((row.result_payload as Row | undefined)?.item, '检测记录'), status: ({ PASS: '已定稿', PENDING: '待复核', FAIL: '未通过', INCONCLUSIVE: '结论不确定', CANCELLED: '已取消' }[text(row.status)] ?? '已隔离') as InspectionRecord['status'], rawStatus: text(row.status), attachment: text(row.attachment_filename, '附件元数据未加载'), quarantine: inspectionQuarantine(row), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined, payloadHash: text(row.payload_hash, '') })),
+      inspections: inspections.data.map(row => ({ id: text(row.inspection_id), stationCode: stationCodes.get(text(batchRows.find(batch => text(batch.batch_id) === text(row.batch_id))?.station_id)) ?? '未知范围', batchId: batchCodes.get(text(row.batch_id)) ?? text(row.batch_id), item: text((row.result_payload as Row | undefined)?.item, '检测记录'), status: ({ PASS: '已定稿', PENDING: '待复核', FAIL: '未通过', INCONCLUSIVE: '结论不确定', CANCELLED: '已取消' }[text(row.status)] ?? '已隔离') as InspectionRecord['status'], rawStatus: text(row.status), attachment: text(row.attachment_filename, '附件元数据未加载'), quarantine: inspectionQuarantine(row), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined, payloadHash: text(row.payload_hash, ''), createdAt: optionalText(row.created_at) })),
       telemetry: telemetryRows.map(row => ({ observationEventId: identifier(row.observation_event_id), correctionEligible: row.correction_eligible === true && identifier(row.observation_event_id) !== undefined, id: identifier(row.observation_event_id) ?? identifier(row.telemetry_id) ?? '', stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), sensorCode: row.channel_id ? text(row.point_name, '未命名测点') : sensorCodes.get(text(row.sensor_id)) ?? text(row.sensor_id), metric: metricNames.get(text(row.metric_code)) ?? text(row.metric_code), metricCode: optionalNumber(row.metric_code), rawValue: text((row.original as Row | undefined)?.value_text, '未读取'), value: telemetryValue(row), observedAt: text(row.observed_at), kind: '实时', source: telemetrySource(row), gatewayId: identifier(row.gateway_id), channelId: identifier(row.channel_id), assetId: identifier(row.asset_id), pointId: identifier(row.point_id), pointName: optionalText(row.point_name), gatewayName: optionalText(row.gateway_name), busId: optionalText(row.bus_id), modbusAddress: optionalNumber(row.modbus_address) })),
       ingressMessages: [...ingestMessages.data.map(mapIngressMessage), ...ingestRejections.data.map(row => ({ id: `rejection:${text(row.reason_code)}`, stationCode: '系统范围', gateway: '接入拒绝汇总', receivedAt: text(row.last_seen_at), outcome: '已拒绝' as const, reasonCode: `${text(row.reason_code)} · ${text(row.rejection_count, '0')}次`, source: 'UNAVAILABLE' as const }))],
-      securityAlerts: alerts.data.map(row => ({ id: text(row.alert_id), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), severity: ({ HIGH: '高', MEDIUM: '中' }[text(row.severity)] ?? '低') as '高' | '中' | '低', title: text(row.message), status: text(row.status) === 'RESOLVED' ? '已缓解' : '待核验', detectedAt: text(row.detected_at ?? row.created_at ?? row.acknowledged_at, '发现时间待核验'), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined })),
+      securityAlerts: alerts.data.map(row => mapSecurityAlert(row, stationCodes.get(text(row.station_id)))),
       telemetryCorrections: corrections.data.map(row => ({ id: text(row.correction_id), stationCode: stationCodes.get(text(row.station_id)) ?? text(row.station_id), telemetryId: text(row.observation_event_id), originalValue: text(row.original_value), proposedValue: text(row.corrected_value, '未替换'), reason: text(row.reason), applicant: text(row.submitted_by), status: review(row.status), rawStatus: text(row.status), operation: text(row.operation), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined, payloadHash: text(row.payload_hash, ''), objectHash: text(row.target_object_hash ?? row.object_hash, ''), scopeHash: text(row.scope_hash, ''), leafHash: text(row.submitted_leaf_hash ?? row.leaf_hash, '') })),
       protocolMetrics: metricRows.map(row => ({ code: text(row.code), name: text(row.name), unit: text(row.unit), version: text(row.protocol_version ?? row.version, '受控 registry'), status: text(row.registry_status) === 'ACTIVE' ? '生效' : '待变更', source: source(row.source_type, row.data_truth, row.truth_label) })),
       protocolChanges: metricChanges.data.map(row => ({ id: text(row.request_id), title: `指标 ${text(row.code)} 变更`, fromVersion: text(row.base_version), toVersion: text((row.proposed_version as Row | undefined)?.protocol_version, '目标版本待提供'), status: review(row.status), rawStatus: text(row.status), source: source(row.source_type, row.data_truth, row.truth_label), version: typeof row.version === 'number' ? row.version : undefined, baseVersion: typeof row.base_version === 'number' ? row.base_version : Number(row.base_version ?? 0), payloadHash: text(row.payload_hash, ''), objectHash: text(row.object_hash, ''), scopeHash: text(row.scope_hash, '') })),
@@ -434,11 +443,6 @@ export function mapAdminSnapshotData({organizations,stations,managedUsers,roleCa
       recoveryIntegrations: [],
       moduleAvailability: { gateways: enabled(gateways), sensors: enabled(sensors), approvals: enabled(changeRequests), advice: enabled(advice), feeding: enabled(plans), audit: enabled(audit), identity: enabled(managedUsers) && enabled(roleCatalog) && enabled(permissionCatalog), batches: enabled(batches), inspections: enabled(inspections), telemetry: enabled(telemetry), ingress: enabled(ingestMessages), security: enabled(alerts), corrections: enabled(corrections), protocol: enabled(metrics) && enabled(metricChanges), health: enabled(systemHealth), recovery: enabled(jobs) },
       moduleReasons: reason,
-      collectionWindows: {
-        ingress: { loaded: ingestMessages.data.length, limit: 200, hasMore: ingestMessages.available && Boolean(ingestMessages.nextCursor) },
-        audit: { loaded: audit.data.length, limit: 200, hasMore: audit.available && Boolean(audit.nextCursor) },
-        jobs: { loaded: jobs.data.length, limit: 200, hasMore: jobs.available && Boolean(jobs.nextCursor) },
-      },
     } satisfies AdminSnapshot
 }
 

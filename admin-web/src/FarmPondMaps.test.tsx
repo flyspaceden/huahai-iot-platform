@@ -484,3 +484,35 @@ it('仅原图授权过期或无效时仍可读取当前目录，不误报整页�
   expect(await screen.findByRole('alert')).toHaveTextContent('文件访问授权无效'); expect(screen.getByRole('button', { name: /青山基地塘图/ })).toBeVisible()
   expect(screen.getByRole('button', { name: '识别塘号与面积' })).toBeEnabled()
 })
+it('待核对在前、每页 20 项；翻页筛选轮询都不丢草稿也不跳页，点地图能翻到那一行', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const running = { job_id: 'job', map_id: 'map', state: 'RUNNING', version: 1 }
+    const rows = Array.from({ length: 50 }, (_, index) => ({ ...item, item_id: 'i' + index, code_text: 'P' + index, matched_unit: null, allowed_actions: ['CREATE'], state: index < 5 ? 'AUTO_CREATED' : 'NEEDS_REVIEW', bbox: [index / 100, 0.1, index / 100 + 0.01, 0.2] }))
+    let polls = 0
+    const h = fixture(url => url.endsWith('/pond-maps/map') ? { map, items: rows, latest_job: running } : url.endsWith('/pond-map-jobs/job') ? (++polls, { ...running, items: rows.map(row => ({ ...row })) }) : undefined)
+    const { container } = render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
+    const shown = () => [...container.querySelectorAll('.pond-map-row strong')].map(node => node.textContent)
+    expect(shown()).toHaveLength(20); expect(shown()[0]).toBe('P5')
+    fireEvent.click(screen.getByRole('button', { name: /^P6 / })); fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '写到一半' } })
+    fireEvent.click(screen.getByRole('button', { name: '第 3 页' })); expect(shown().at(-1)).toBe('P4')
+    await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+    expect(polls).toBe(1); expect(shown().at(-1)).toBe('P4'); expect(screen.getByLabelText('核对原因')).toHaveValue('写到一半')
+    const box = [...container.querySelectorAll('.pond-map-image rect')].find(node => node.textContent === 'P30')!
+    fireEvent.click(box); expect(shown()).toContain('P30'); expect(screen.getByRole('button', { name: /^P30 / })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('radio', { name: /^已核对/ })); expect(shown()).toHaveLength(5)
+    fireEvent.click(screen.getByRole('button', { name: '回到 P6' }))
+    expect(shown()).toContain('P6'); expect(screen.getByLabelText('核对原因')).toHaveValue('写到一半')
+  } finally { vi.useRealTimers() }
+})
+it('下一项待核对在别的页时翻过去', async () => {
+  const rows = Array.from({ length: 30 }, (_, index) => ({ ...item, item_id: 'i' + index, code_text: 'P' + index, matched_unit: null, allowed_actions: ['CREATE', 'IGNORE'] }))
+  let done = false
+  const items = () => done ? rows.map((row, index) => index === 25 ? { ...row, state: 'IGNORED', allowed_actions: [] } : row) : rows
+  const h = fixture((url, method) => { if (url.endsWith('/resolve') && method === 'POST') { done = true; return { item: { ...rows[25], state: 'IGNORED' } } } if (url.endsWith('/pond-maps/map')) return { map, items: items(), latest_job: null } })
+  render(<FarmPondMaps userId="actor-a" client={h.client} company="A" />); await selectMap()
+  fireEvent.click(screen.getByRole('button', { name: '第 2 页' })); fireEvent.click(screen.getByRole('button', { name: /^P25 / }))
+  fireEvent.change(screen.getByLabelText('核对原因'), { target: { value: '不是塘' } }); fireEvent.click(screen.getByRole('button', { name: '忽略此项' }))
+  fireEvent.click(await screen.findByRole('button', { name: '下一项待核对' }))
+  expect(screen.getByRole('button', { name: /^P0 / })).toHaveAttribute('aria-pressed', 'true')
+})

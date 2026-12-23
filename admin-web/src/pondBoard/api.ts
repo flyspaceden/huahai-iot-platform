@@ -67,7 +67,7 @@ export async function submit<T>(client: FarmClient, path: string, body: Record<s
 export function plainError(reason: unknown, fallback = '操作没有成功，请稍后再试。') {
   const code = codeOf(reason), status = statusOf(reason)
   if (!code && !(reason instanceof FarmRequestError)) return fallback
-  if (/NETWORK_UNAVAILABLE/.test(code)) return '网络不稳定，没有保存成功。填写的内容还在，请稍后再点保存。'
+  if (/NETWORK_UNAVAILABLE/.test(code)) return /读取|读到/.test(fallback) ? '网络不稳定，' + fallback : '网络不稳定，没有保存成功。填写的内容还在，请稍后再点保存。'
   if (code === 'VERSION_CONFLICT') return '这条记录刚被别人改过，已为你刷新，请再看一眼。'
   if (code === 'SCOPE_FORBIDDEN' || status === 403) return '你没有这项操作的权限，请联系公司负责人开通。'
   if (code === 'AUTH_REQUIRED' || status === 401) return '登录已过期，请重新登录。'
@@ -87,13 +87,15 @@ export const pondApi = {
   },
   detail: (c: FarmClient, org: string, unitId: string) =>
     c.request<PondDetail>(c.organizationPath(org, `/pond-board/units/${encodeURIComponent(unitId)}`)),
-  reviewDays: (c: FarmClient, org: string, stationId?: string) =>
-    c.request<{ items: ReviewDay[] }>(c.organizationPath(org, '/pond-board/review-days' + (stationId ? '?station_id=' + encodeURIComponent(stationId) : ''))),
+  /** days：看最近多少天，接口最多给 62 天。 */
+  reviewDays: (c: FarmClient, org: string, stationId?: string, days = 7) =>
+    c.request<{ items: ReviewDay[] }>(c.organizationPath(org, `/pond-board/review-days?days=${days}` + (stationId ? '&station_id=' + encodeURIComponent(stationId) : ''))),
   confirmDay: (c: FarmClient, org: string, unitId: string, day: string, revisionIds: string[]) =>
     submit<{ confirmed: number; skipped_revision_ids: string[] }>(
       c, c.organizationPath(org, `/pond-board/units/${encodeURIComponent(unitId)}/days/${day}/confirm`), { revision_ids: revisionIds }),
-  unreconciled: (c: FarmClient, org: string) =>
-    c.request<{ items: UnreconciledFeed[] }>(c.organizationPath(org, '/pond-board/unreconciled-feeds')),
+  /** 早的在前；太多时只给最早的一批，has_more 为真。 */
+  unreconciled: (c: FarmClient, org: string, stationId?: string) =>
+    c.request<{ items: UnreconciledFeed[]; has_more?: boolean }>(c.organizationPath(org, '/pond-board/unreconciled-feeds' + (stationId ? '?station_id=' + encodeURIComponent(stationId) : ''))),
   feedSources: (c: FarmClient, org: string, unitId: string) =>
     c.request<{ items: FeedSource[] }>(c.organizationPath(org, '/production/feed-sources?unit_id=' + encodeURIComponent(unitId))),
   event: <T = { record_id: string; cycle_id: string | null }>(c: FarmClient, org: string, body: Record<string, unknown>) =>

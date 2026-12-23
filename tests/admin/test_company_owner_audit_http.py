@@ -1,7 +1,7 @@
 """公司最高的有效授权衔接旧角色门禁，不扩大审计数据范围。"""
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -138,6 +138,33 @@ def test_existing_platform_and_global_auditor_behavior_is_preserved(audit_setup,
         assert fixture_ids(client.get("/api/iot/admin/v1/audit-logs")) == {
             "fixture-a", "fixture-b", "fixture-global",
         }
+
+
+def test_audit_pages_filter_inside_own_scope(audit_setup):
+    """按页码翻、按动作 / 结果 / 日期 / 关键字筛；总数在响应头里，只数看得到的。"""
+    app, repo, store, _ = audit_setup
+    store.values[("member", "org-a")] = {
+        "user_id": "member", "organization_id": "org-a", "version": 1, "surface_mode": "BACKEND_AND_SCREEN",
+        "grants": [{"permission_code": "audit:read", "allowed": True}],
+    }
+    for number in range(3):
+        for org in ("org-a", "org-b"):
+            repo.record_security_event(SecurityAuditEvent(
+                f"fixture-page-{org}-{number}", "fixture-trace", "巡检账号",
+                "fixture.page" + ("|/api/iot/admin/v1/stations" if number == 2 else ""), None,
+                "DENIED", "NOPE", NOW - timedelta(days=number), org))
+    with login(app, "member") as client:
+        def page(query):
+            response = client.get("/api/iot/admin/v1/audit-logs?action=fixture.page&" + query)
+            rows = response.json()["data"]
+            assert {row["action"] for row in rows} <= {"fixture.page"}, "带接口地址的也按动作名筛、只给动作名"
+            return [row["event_id"][-1] for row in rows], response.headers["X-Total-Count"]
+
+        assert page("limit=2") == (["0", "1"], "3") and page("limit=2&offset=2") == (["2"], "3")
+        assert page("limit=2&oldest_first=true") == (["2", "1"], "3")
+        assert page("q=巡检&result=DENIED&date_to=2026-11-07") == (["1", "2"], "2")
+        assert page("q=org-b") == ([], "0")
+        assert page("actor=巡检账号")[1] == "3" and page("actor=巡检") == ([], "0"), "操作人只认整个编号"
 
 
 def test_owner_holding_legacy_reviewer_role_still_cannot_read_audit(audit_setup):

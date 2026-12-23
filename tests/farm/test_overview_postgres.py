@@ -240,6 +240,13 @@ def test_set_read_keeps_each_probe_and_preserves_legacy_alerts_outside_current_c
     assert [r["value_text"] for r in sorted(readings, key=lambda r: r["channel_id"])] == ["4.2", "7.1"]
     assert all(r["quality"] == "SUSPECT" and r["calibration_state"] == "UNVERIFIED" for r in readings)
     assert single["modules"]["alerts"]["total"] == 0
+    # 按页码取只查这一页的读数，塘卡上看到的和单独看这口塘一样
+    paged = get(admin, base, "/overview", offset=0, limit=50)
+    card = next(u for u in paged["units"]["items"] if u["unit_id"] == ids["ua"])
+    stable = lambda items: [{k: v for k, v in r.items() if k != "freshness_seconds"} for r in items]  # noqa: E731
+    assert stable(card["telemetry"]["items"]) == stable(single["units"]["items"][0]["telemetry"]["items"])
+    assert paged["modules"]["telemetry"]["aggregation_basis"] == "PAGE_UNITS"
+    assert "aggregation_basis" not in response["modules"]["telemetry"]
     with psycopg.connect(owner_path.read_text()) as c:
         assert c.execute(
             "SELECT count(*) FROM iot.alerts WHERE station_id=%s AND title='Independent overview alert'",

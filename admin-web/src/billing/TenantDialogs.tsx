@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { Button, Checkbox, Dialog, NumberField, Segmented, TextField, Textarea, useToast, type Tone } from '../design'
+import { Button, Dialog, NumberField, Segmented, TextField, Textarea, useToast, type Tone } from '../design'
+import { ObjectPicker } from '../aiMembership/ObjectPicker'
 import type { createCommandKeys } from '../insurers/model'
 import { billingErrorUncertain, shanghaiDay, shiftDay } from './billing.api'
 import {
@@ -12,7 +13,7 @@ import {
 
 export type CommandKeys = ReturnType<typeof createCommandKeys>
 export type Names = ReadonlyMap<string, string>
-export interface Picked { id: string; name: string }
+export interface Picked { id: string; name: string; station?: string | null }
 
 const REASON_RE = /^[^\p{Cc}]{1,200}$/u
 const CAMPAIGN_RE = /^[^\p{Cc}]{1,64}$/u
@@ -69,9 +70,7 @@ function ObjectChecks({ label, objects, picked, onChange }: { label: string; obj
     <fieldset className="billing-tiers">
       <legend>{label}</legend>
       {objects.length === 0 ? <p className="billing-muted">没有已核定的塘或地块，先到“面积核定”核定。</p>
-        : <div className="billing-checks">{objects.map(item => (
-          <Checkbox key={item.id} label={item.name} checked={picked.includes(item.id)}
-            onChange={event => onChange(event.target.checked ? [...picked, item.id] : picked.filter(id => id !== item.id))} />))}</div>}
+        : <ObjectPicker id="billing.pick" label="塘和地块" size={10} items={objects} picked={picked} onChange={onChange} />}
     </fieldset>
   )
 }
@@ -80,18 +79,19 @@ export interface Common { keys: CommandKeys; onClose: () => void; onDone: () => 
 
 /* ———————— 订单：确认到账 / 取消 / 记退款 ———————— */
 
-function OrderLines({ order }: { order: Order }) {
+/** names：塘编号 → 名字（重名的带基地）；没有就用订单上记的名字。 */
+function OrderLines({ order, names }: { order: Order; names?: Names }) {
   return (
     <div className="billing-scope">
       <span className="billing-subtitle">{`${order.order_no} · ${orderText(order)}`}</span>
-      {order.items.length > 0 && <p className="billing-muted">{order.items.map(item => `${item.display_name}（${item.units} 单元）`).join('、')}</p>}
+      {order.items.length > 0 && <p className="billing-muted billing-names">{order.items.map(item => `${names?.get(item.object_id) ?? item.display_name}（${item.units} 单元）`).join('、')}</p>}
       <p className="billing-muted">{`原价 ${fenText(order.list_fen)}${order.discount_fen ? ` · 优惠 ${fenText(order.discount_fen)}` : ''} · 应付 ${fenText(order.payable_fen)}`}</p>
       <p className="billing-muted">{`${order.created_by_kind === 'COMPANY' ? '公司自己申请' : '平台代办'}${order.hold_until ? ` · 保留到 ${dayOf(order.hold_until, true)}` : ''}`}</p>
     </div>
   )
 }
 
-export function ConfirmDialog({ order, name, keys, onClose, onDone, onUncertain }: Common & { order: Order; name: string }) {
+export function ConfirmDialog({ order, name, names, keys, onClose, onDone, onUncertain }: Common & { order: Order; name: string; names?: Names }) {
   const toast = useToast()
   const [paid, setPaid] = useState(fenToYuanInput(order.payable_fen))
   const [reason, setReason] = useState('')
@@ -117,14 +117,14 @@ export function ConfirmDialog({ order, name, keys, onClose, onDone, onUncertain 
 
   return (
     <ActionDialog title={`确认到账 · ${name}`} busy={busy} error={error} onClose={onClose} onSave={() => void save()} saveLabel="确认到账" size="md">
-      <OrderLines order={order} />
+      <OrderLines order={order} names={names} />
       <NumberField label="实收" required unit="元" value={paid} hint="默认等于应付；改了要填原因。" onChange={event => { setPaid(event.target.value); setError('') }} />
       <Textarea label={changed ? '原因' : '原因（选填）'} required={changed} value={reason} maxLength={200} onChange={event => { setReason(event.target.value); setError('') }} />
     </ActionDialog>
   )
 }
 
-export function CancelDialog({ order, keys, onClose, onDone, onUncertain }: Common & { order: Order }) {
+export function CancelDialog({ order, names, keys, onClose, onDone, onUncertain }: Common & { order: Order; names?: Names }) {
   const toast = useToast()
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -143,13 +143,13 @@ export function CancelDialog({ order, keys, onClose, onDone, onUncertain }: Comm
   }
   return (
     <ActionDialog title={`取消申请 · ${order.order_no}`} busy={busy} error={error} onClose={onClose} onSave={() => void save()} saveLabel="取消这张申请">
-      <OrderLines order={order} />
+      <OrderLines order={order} names={names} />
       <Textarea label="原因（选填）" value={reason} maxLength={200} onChange={event => { setReason(event.target.value); setError('') }} />
     </ActionDialog>
   )
 }
 
-export function RefundDialog({ order, keys, onClose, onDone, onUncertain }: Common & { order: Order }) {
+export function RefundDialog({ order, names, keys, onClose, onDone, onUncertain }: Common & { order: Order; names?: Names }) {
   const toast = useToast()
   const [amount, setAmount] = useState('')
   const [endDay, setEndDay] = useState('')
@@ -185,13 +185,13 @@ export function RefundDialog({ order, keys, onClose, onDone, onUncertain }: Comm
 
   return (
     <ActionDialog title={`记退款 · ${order.order_no}`} busy={busy} error={error} onClose={onClose} onSave={() => void save()} saveLabel="记退款" size="md">
-      <OrderLines order={order} />
+      <OrderLines order={order} names={names} />
       <p className="billing-muted">{`已付 ${fenText(paid)} · 已退 ${fenText(refunded)} · 最多可退 ${fenText(left)}`}</p>
       {order.kind === 'ADDON' && <p className="billing-muted">加量包退款不收回本周已加的额度。</p>}
       <p className="billing-muted">这里只记录线下已经退了多少钱，并按需要提前结束或撤掉对象。</p>
       <NumberField label="退款金额" unit="元" value={amount} onChange={event => edit(setAmount)(event.target.value)} />
       <TextField label="提前结束日期（选填）" type="date" value={endDay} hint="这一天整天仍有效，之后结束。" onChange={event => edit(setEndDay)(event.target.value)} />
-      {order.items.length > 0 && <ObjectChecks label="撤掉的对象（选填）" objects={order.items.map(item => ({ id: item.object_id, name: item.display_name }))} picked={drop} onChange={edit(setDrop)} />}
+      {order.items.length > 0 && <ObjectChecks label="撤掉的对象（选填）" objects={order.items.map(item => ({ id: item.object_id, name: names?.get(item.object_id) ?? item.display_name }))} picked={drop} onChange={edit(setDrop)} />}
       <Textarea label="原因" required value={reason} maxLength={200} onChange={event => edit(setReason)(event.target.value)} />
     </ActionDialog>
   )
@@ -207,8 +207,8 @@ export interface GrantTarget {
   kinds: GrantKind[]
   /** OBJECT_DAYS 可选的对象 */
   objects?: Picked[]
-  /** ALL_ACTIVE：确认前显示影响几家 */
-  affected?: number
+  /** ALL_ACTIVE：确认前显示影响几家、是哪几家 */
+  affected?: string[]
 }
 const KIND_LABEL: Partial<Record<GrantKind, string>> = { OBJECT_DAYS: '对象送天数', WEEK_RATIO: '加本周额度' }
 
@@ -223,7 +223,7 @@ export function GrantDialog({ target, keys, onClose, onDone, onUncertain }: Comm
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const edit = <T,>(set: (value: T) => void) => (value: T) => { set(value); setError('') }
-  const none = target.scope === 'ALL_ACTIVE' && target.affected === 0
+  const none = target.scope === 'ALL_ACTIVE' && target.affected?.length === 0
 
   async function save() {
     if (busy || none) return
@@ -252,8 +252,9 @@ export function GrantDialog({ target, keys, onClose, onDone, onUncertain }: Comm
   return (
     <ActionDialog title={target.title} busy={busy} error={error} onClose={onClose} onSave={() => void save()} saveLabel="确认" disabled={none}>
       {target.scope === 'ALL_ACTIVE' && (
-        <p className={none ? 'billing-warn' : 'billing-muted'}>{none ? '此刻没有有效会员的公司，不会影响任何公司。' : `会影响 ${target.affected ?? 0} 家公司（此刻有有效会员的公司各做一遍，各留一条记录）。`}</p>
+        <p className={none ? 'billing-warn' : 'billing-muted'}>{none ? '此刻没有有效会员的公司，不会影响任何公司。' : `会影响 ${target.affected?.length ?? 0} 家公司（此刻有有效会员的公司各做一遍，各留一条记录）。`}</p>
       )}
+      {!none && target.affected && <p className="billing-scope billing-muted billing-names" role="group" aria-label="会影响的公司" tabIndex={0}>{target.affected.join('、')}</p>}
       {target.kinds.length > 1 && (
         <Segmented label="赠送方式" value={kind} onChange={value => edit(setKind)(value as GrantKind)}
           options={target.kinds.map(value => ({ value, label: KIND_LABEL[value] ?? GRANT_TEXT[value] }))} />
@@ -273,7 +274,7 @@ export function GrantDialog({ target, keys, onClose, onDone, onUncertain }: Comm
 
 /* ———————— 代办开通 / 续费 ———————— */
 
-export function OpenDialog({ tenant, name, objects, renew, keys, onClose, onDone, onUncertain }: Common & { tenant: TenantDetail; name: string; objects: Picked[]; renew: boolean }) {
+export function OpenDialog({ tenant, name, names, objects, renew, keys, onClose, onDone, onUncertain }: Common & { tenant: TenantDetail; name: string; names?: Names; objects: Picked[]; renew: boolean }) {
   const toast = useToast()
   const [picked, setPicked] = useState<string[]>(() => objects.map(item => item.id))
   const [cycle, setCycle] = useState<Cycle>('MONTH')
@@ -323,8 +324,8 @@ export function OpenDialog({ tenant, name, objects, renew, keys, onClose, onDone
           options={(['MONTH', 'YEAR'] as const).map(value => ({ value, label: CYCLE_TEXT[value] }))} />
         {q && (
           <div className="billing-scope" aria-label="报价">
-            <ul className="billing-list">{q.items.map(item => (
-              <li key={item.object_id}><span className="billing-grow">{`${item.display_name} · ${item.units} 单元`}</span><span className="billing-num">{fenText(item.subtotal_fen)}</span></li>))}</ul>
+            <ul className="billing-list billing-quote-items">{q.items.map(item => (
+              <li key={item.object_id}><span className="billing-grow">{`${names?.get(item.object_id) ?? item.display_name} · ${item.units} 单元`}</span><span className="billing-num">{fenText(item.subtotal_fen)}</span></li>))}</ul>
             <p className="billing-muted">{`原价 ${fenText(q.list_fen)}${q.discount_fen ? ` · ${q.promotion?.name ?? '优惠'} 减 ${fenText(q.discount_fen)}` : ''}`}</p>
             <p className="billing-row"><span className="billing-subtitle">应付</span><b className="billing-num">{fenText(q.payable_fen)}</b></p>
             <p className="billing-muted">{`会员期 ${periodText(q.covers_from, q.covers_until)}`}</p>

@@ -1,6 +1,6 @@
 // 还没用完的单据：识别中的自动刷新，识别好的去核对，没读出来的重试或手工填。
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Dialog, Pill } from '../design'
+import { Button, Dialog, ListFrame, Pill, useListView } from '../design'
 import { when } from '../devices/box/Line'
 import { uiError } from '../uiError'
 import { TRY_AGAIN, useCommand } from '../useCommand'
@@ -12,6 +12,8 @@ const UNREADABLE = 'STOCK_DOCUMENT_UNREADABLE'
 const FAILURES: Record<string, string> = {
   STOCK_RECOGNITION_FAILED: '没读出来', STOCK_RECOGNITION_INTERRUPTED: '识别中断了', STOCK_DOCUMENT_PAGES: '超过 10 页，没有识别', [UNREADABLE]: '这个文件读不了，请重新拍照上传',
 }
+/** 接口一次最多给这么多份，新的在前。 */
+const MOST = 50
 const filesText = (doc: Doc) => doc.files.some(file => file.content_type === 'application/pdf') ? `${doc.files.length} 个文件` : `${doc.files.length} 页`
 
 /** revision 变了就重读；canRead：自动识别开着。 */
@@ -29,13 +31,18 @@ export function DocumentQueue({ purpose, revision, canRead, onReview, onResume }
     const timer = window.setInterval(() => { if (!window.document.hidden) reload() }, POLL_MS)
     return () => window.clearInterval(timer)
   }, [waiting, reload])
+  const list = useListView(docs, {
+    id: `stock.queue.${purpose}`, size: 10, text: doc => [doc.party_name, doc.created_by_name],
+    filters: { state: { all: '全部', label: '状态', kind: 'chips', of: doc => reading(doc) ? 'READING' : doc.state, options: [{ value: 'READY', label: '可以核对' }, { value: 'READING', label: '正在识别' }, { value: 'FAILED', label: '没读出来' }, { value: 'DRAFT', label: '没传完' }] } },
+  })
   if (!docs.length) return error ? <p role="alert" className="stock-error">单据没读出来：{error}<Button size="sm" variant="text" onClick={reload}>重新读取</Button></p> : null
   return <section aria-label="待核对"><h2 className="stock-section">待核对</h2>
-    <ul className="stock-rows">{docs.map(doc => <li key={doc.document_id} className="stock-row">
+    <ListFrame list={list} label="单据" unit="份" search="对方名称、上传的人"><ul className="stock-rows">{list.rows.map(doc => <li key={doc.document_id} className="stock-row">
       <span className="stock-row__name">{doc.party_name || (purpose === 'RECEIPT' ? '进货单据' : '出库单据')} {filesText(doc)}<small>{when(doc.created_at)}{doc.created_by_name && ` ${doc.created_by_name}`}</small></span>
       <span>{doc.state === 'READY' ? <Pill tone="ok">可以核对</Pill> : reading(doc) ? <Pill tone="info">正在识别</Pill> : doc.state === 'DRAFT' ? <Pill tone="warn">没传完</Pill> : <Pill tone="crit">{FAILURES[doc.error_code ?? ''] ?? '没读出来'}</Pill>}</span>
       <DocumentActions doc={doc} canRead={canRead} onReview={() => onReview(doc)} onResume={() => onResume(doc)} onDiscard={() => setDiscarding(doc)} onChanged={reload} />
-    </li>)}</ul>
+    </li>)}</ul></ListFrame>
+    {docs.length >= MOST && <p className="stock-more">只列出最近 {MOST} 份，处理完会接着列</p>}
     {discarding && <DiscardDialog doc={discarding} onClose={() => { setDiscarding(null); reload() }} />}
   </section>
 }

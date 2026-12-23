@@ -35,7 +35,7 @@ async function createLotAndImmediatelyOpenDocument(failFirstSave = false) {
       return response({ operation: query.get('operation'), kind: query.get('kind'), items: bootstrap.feed_products, has_more: false, next_cursor: null })
     }
     if (path.endsWith('/feed-lots') && init.method === 'POST') { created = true; return response(lot, 201) }
-    if (path.endsWith('/inventory/documents') && init.method === 'POST') {
+    if (path.split('?')[0].endsWith('/inventory/documents') && init.method === 'POST') {
       documents.push(JSON.parse(String(init.body)))
       if (failFirstSave && documents.length === 1) return response({ reason_code: 'HTTP_503', message: '结果未知' }, 503)
       return response({ record_id: 'record', revision: 1, effect_status: 'POSTED', review_status: 'EXEMPT' })

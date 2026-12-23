@@ -1,0 +1,6 @@
+/* 勾塘和地块：宽的地方排两列，已选名单限高 */
+.pick { display: grid; gap: var(--sp-12); min-width: 0; }
+.pick__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.pick__item { min-width: 0; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface); }
+.pick__item[data-disabled] { background: var(--surface-sunken); color: var(--muted); }
+.pick__names { max-height: 7em; margin: 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--surface-sunken); color: var(--ink); font-size: var(--fs-13); line-height: 1.6; overflow: auto; overflow-wrap: anywhere; }

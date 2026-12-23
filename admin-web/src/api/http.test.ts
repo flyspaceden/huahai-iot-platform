@@ -135,9 +135,9 @@ describe('真实管理 API adapter', () => {
     expect(snapshot.telemetry[0].observationEventId).toBeUndefined()
     expect(snapshot.sensors).toHaveLength(0)
   })
-  it('首页历史预览不追下一页游标，并明确标记还有历史未加载', async () => {
+  it('首页历史预览不追下一页游标；审计按页码读时带出总数', async () => {
     const counts: Record<string, number> = {}
-    const windowed = ['/ingest/messages', '/ingest/rejections', '/audit-logs', '/system/jobs']
+    const windowed = ['/ingest/messages', '/ingest/rejections', '/audit-logs']
     vi.stubGlobal('fetch', vi.fn((input: string) => {
       const path = requestPath(input)
       counts[path] = (counts[path] ?? 0) + 1
@@ -149,7 +149,9 @@ describe('真实管理 API adapter', () => {
     }))
     const snapshot = await httpAdapter.getSnapshot()
     windowed.forEach(path => expect(counts[path]).toBe(1))
-    expect(snapshot.collectionWindows).toEqual({ ingress: { loaded: 1, limit: 200, hasMore: true }, audit: { loaded: 1, limit: 200, hasMore: true }, jobs: { loaded: 1, limit: 200, hasMore: true } })
+    expect(snapshot.audit).toHaveLength(1)
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response([{ event_id: 'e1' }], 200, { 'X-Total-Count': '4321' }))))
+    expect(await httpAdapter.readPage('/audit-logs?limit=20&offset=40')).toMatchObject({ data: [{ event_id: 'e1' }], total: 4321 })
   })
   it('独立映射联调场景且保留原始协议值，不影响传感器计数', async () => {
     const capability = { category: 'water', label: '水体', observed_at: '2026-09-05T12:00:00Z', interval_seconds: 300, source_type: 'TEST_GENERATOR', data_truth: 'TEST_ONLY', scenario_only: true, fields: [{ key: 'protocol.41201', protocol_code: 41201, label: '水温', unit: '℃', value: null }], summary: '联调示例' }

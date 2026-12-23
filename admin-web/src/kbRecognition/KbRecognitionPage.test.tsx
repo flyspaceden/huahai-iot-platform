@@ -50,7 +50,7 @@ it('caps.create=false、非平台：显示「当前账号只能查看和判断�
   render(<KbRecognitionPage client={farm} company="A" userId="u" platformAdmin={false} units={[]} />)
   expect(await screen.findByText('当前账号只能查看和判断识别记录。')).toBeVisible()
   expect(screen.queryByRole('region', { name: '发起识别' })).toBeNull()
-  expect(screen.getByLabelText('范围')).toHaveValue('all')
+  expect(within(screen.getByLabelText('范围')).getByRole('option', { name: '全公司' })).toHaveProperty('selected', true)
   expect(await screen.findByText('还没有识别记录')).toBeVisible()
   expect(farm.request.mock.calls.some(([path]) => String(path).includes('/kb-recognition-jobs?') && String(path).includes('scope=all'))).toBe(true)
 })

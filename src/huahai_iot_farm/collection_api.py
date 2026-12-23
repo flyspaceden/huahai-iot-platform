@@ -116,8 +116,8 @@ def install(router: APIRouter, run, service=None, result=None):
         )
 
     @router.get(ORG + "/changes")
-    def changes(request: Request, organization_id: UUID):
-        return run(request, organization_id, collection.changes)
+    def changes(request: Request, organization_id: UUID, gateway_id: UUID | None = None):
+        return run(request, organization_id, lambda tx: collection.changes(tx, gateway_id))
 
     @router.get(ORG + "/changes/{change_id}")
     def change(request: Request, organization_id: UUID, change_id: UUID):

@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -195,11 +195,10 @@ def _technical(tx, gateway_id):
     if deployment and str(deployment["station_id"]) != str(proof["station_id"]):
         status = "REQUIRES_ADMISSION" if proof.get("source_type") == "DEVICE" else "PENDING_CONFIGURATION"
     elif any(
-        p["gateway_id"] == UUID(str(gateway_id))
-        and not any(
+        not any(
             d["asset_id"] == p["technical_asset_id"] for d in (proof.get("config") or {}).get("devices", [])
         )
-        for p in _installations(tx)
+        for p in _installations(tx, [str(gateway_id)])  # 只查这台盒子的：设备名单每一行都要问一次
         if timeline.at([p], datetime.now(UTC))
     ):
         status = "PENDING_CONFIGURATION"
@@ -256,7 +255,16 @@ def _discrepancy(period):
     }
 
 
-def _equipment_row(tx, kind, identifier, *, history=False):
+def _box_state(tx, gateway, seen):
+    """盒子的配置和控制状态。名单里同一台盒子上的几支探头共用一次结果（seen：这次请求里算过的）。"""
+    if seen is None:
+        return _technical(tx, gateway), _control(tx, gateway)
+    if gateway not in seen:
+        seen[gateway] = (_technical(tx, gateway), _control(tx, gateway))
+    return seen[gateway]
+
+
+def _equipment_row(tx, kind, identifier, *, history=False, seen=None):
     if kind == "GATEWAY":
         proof = repo.gateway_scope(tx, identifier)
         asset = None
@@ -281,6 +289,7 @@ def _equipment_row(tx, kind, identifier, *, history=False):
         setting = None
     state = repo.state(tx, kind, identifier)
     expected_resources = _resources((kind, identifier), ("GATEWAY", gateway))
+    technical, control = _box_state(tx, gateway, seen)
     result = {
         "kind": kind,
         "equipment_id": str(identifier),
@@ -301,8 +310,8 @@ def _equipment_row(tx, kind, identifier, *, history=False):
         "current_deployment": _period_view(tx, deployment),
         "current_installation": installation,
         "discrepancy": _discrepancy(installation),
-        "technical_sync": _technical(tx, gateway),
-        "control": _control(tx, gateway),
+        "technical_sync": technical,
+        "control": control,
         "expected": repo.expected(tx, expected_resources),
         "allowed_actions": [
             action
@@ -361,7 +370,7 @@ def equipment(tx, kind="GATEWAY"):
             (tx.org,),
             id_key="equipment_id",
         )
-    result = []
+    result, seen = [], {}
     for row in rows:
         if repo.can_scope(
             lambda row=row: (
@@ -370,7 +379,7 @@ def equipment(tx, kind="GATEWAY"):
                 else repo.sensor_scope(tx, row["equipment_id"])
             )
         ):
-            result.append(_equipment_row(tx, kind, row["equipment_id"]))
+            result.append(_equipment_row(tx, kind, row["equipment_id"], seen=seen))
     return {**items(rows), "items": result}
 
 
@@ -748,13 +757,15 @@ def _change_view(tx, row, *, full=False):
     return result
 
 
-def changes(tx):
+def changes(tx, gateway_id=None):
+    """gateway_id：只要牵涉这台盒子的（换盒子的记录两台盒子都算）。"""
     identity.member(tx)
     tx.require("collection.read")
     rows = tx.page(
-        "SELECT * FROM farm.collection_changes WHERE organization_id=%s ORDER BY "
-        "received_at DESC,change_id DESC",
-        (tx.org,),
+        "SELECT * FROM farm.collection_changes WHERE organization_id=%s "
+        "AND (%s::text IS NULL OR resources @> jsonb_build_array(jsonb_build_object('kind','GATEWAY','id',%s::text)))"
+        " ORDER BY received_at DESC,change_id DESC",
+        (tx.org, *([None if gateway_id is None else str(gateway_id)] * 2)),
         id_key="change_id",
     )
     return {

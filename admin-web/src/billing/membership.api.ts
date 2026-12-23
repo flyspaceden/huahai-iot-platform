@@ -95,6 +95,7 @@ export interface BillingObject {
 export interface CompanyUnit {
   unit_id: string
   name: string
+  station_name?: string | null
   unit_type: 'POND' | 'COOP' | 'FIELD' | 'OTHER' | string
   /** 公司自报面积（农事库原样） */
   area_value: string | null
@@ -233,6 +234,15 @@ export const CYCLE_TEXT: Record<Cycle, string> = { MONTH: '月付', YEAR: '年�
 export const SOURCE_TEXT: Record<Entitlement['source'], string> = { PAID: '付费', GIFT: '赠送', TRIAL: '试用' }
 export const DENY_TEXT: Record<string, string> = { NOT_ENTITLED: '没开通', EXPIRED: '已到期', QUOTA_EXHAUSTED: '额度用完' }
 export const UNIT_TYPE_TEXT: Record<string, string> = { POND: '塘', FIELD: '地块', COOP: '鸡舍', OTHER: '其他' }
+
+/** 这家公司的塘分在两个以上基地：这时才提基地名。 */
+export const manyStations = (units: readonly CompanyUnit[]) => new Set(units.map(unit => unit.station_name).filter(Boolean)).size > 1
+/** 塘编号 → 名字；几个基地都有“1号塘”时，重名的带上基地名。 */
+export function unitNames(units: readonly CompanyUnit[]): Map<string, string> {
+  const sites = manyStations(units), times = new Map<string, number>()
+  for (const unit of units) times.set(unit.name, (times.get(unit.name) ?? 0) + 1)
+  return new Map(units.map(unit => [unit.unit_id, sites && unit.station_name && times.get(unit.name)! > 1 ? `${unit.station_name} ${unit.name}` : unit.name]))
+}
 
 /** 分 → “1,234.50 元” */
 export function fenText(fen: number): string {

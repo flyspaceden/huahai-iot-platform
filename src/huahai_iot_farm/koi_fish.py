@@ -273,8 +273,20 @@ def _page_int(value, name, default, low, high):
     return number
 
 
-def listing(tx, *, status="KEEPING", unit_id=None, variety=None, q=None, offset=None, limit=None) -> dict:
-    """我看得到的鱼：按状态、鱼池、品种、编号关键字筛选，编号自然排序后分批返回。"""
+# 除了按编号排，还能按这三样排；没有的一律排在最后，同值再按编号
+_SORT_KEYS = {
+    "photo": """(SELECT max(p.taken_at) FROM farm.koi_fish_photos p WHERE p.organization_id=f.organization_id
+ AND p.fish_id=f.fish_id AND p.voided_at IS NULL)""",
+    "length": """(SELECT p.length_cm FROM farm.koi_fish_photos p WHERE p.organization_id=f.organization_id
+ AND p.fish_id=f.fish_id AND p.voided_at IS NULL AND p.media_kind='PHOTO' AND p.length_cm IS NOT NULL
+ ORDER BY p.taken_at DESC,p.recorded_at DESC LIMIT 1)""",
+    "birth_year": "f.birth_year",
+}
+
+
+def listing(tx, *, status="KEEPING", unit_id=None, variety=None, q=None, offset=None, limit=None, sort=None) -> dict:
+    """我看得到的鱼：按状态、鱼池、品种、编号关键字筛选，编号自然排序后分批返回。
+    sort 不给按编号；photo 最近拍照、length 最近体长、birth_year 出生年份，前面加 - 是从大到小。"""
     require_koi(tx)
     tx.require(READ)
     status = status or "KEEPING"
@@ -285,15 +297,22 @@ def listing(tx, *, status="KEEPING", unit_id=None, variety=None, q=None, offset=
     q = (q or "").strip() or None
     offset = _page_int(offset, "offset", 0, 0, None)
     limit = _page_int(limit, "limit", PAGE_DEFAULT, 1, PAGE_MAX)
+    name, descending = (sort or "").removeprefix("-"), (sort or "").startswith("-")
+    if sort and name not in _SORT_KEYS:
+        fail("VALIDATION_FAILED", "排序方式无效", 422)
     source, params = _visible_sql(tx)
     candidates = tx.all(
-        f"""SELECT f.* FROM {source} AND f.status=ANY(%s::text[])
+        f"""SELECT f.*{f",{_SORT_KEYS[name]} AS sort_value" if sort else ""} FROM {source} AND f.status=ANY(%s::text[])
  AND (%s::uuid IS NULL OR f.unit_id=%s::uuid) AND (%s::text IS NULL OR f.variety=%s::text)
  AND (%s::text IS NULL OR strpos(lower(f.code),lower(%s::text))>0)""",
         [*params, list(LIST_FILTERS[status]), unit_id, unit_id, variety, variety, q, q],
     )
     # 自然排序在 Python 里做（复用 koi_board），所以先取全部候选再切片
     candidates.sort(key=lambda r: (_natural_key(r["code"].casefold()), r["code"], str(r["fish_id"])))
+    if sort:
+        valued = [r for r in candidates if r["sort_value"] is not None]
+        valued.sort(key=lambda r: r["sort_value"], reverse=descending)
+        candidates = valued + [r for r in candidates if r["sort_value"] is None]
     page = candidates[offset : offset + limit]
     end = offset + len(page)
     counts = tx.one(

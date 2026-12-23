@@ -5,11 +5,13 @@ import { useState } from 'react'
 
 const unit = { unit_id: 'pond-a', station_id: 'base', group_id: 'group', unit_type: 'POND', code: '0034', name: '0034号塘', area_value: '24.000' as string | null, area_unit: '亩' as string | null, status: 'ACTIVE', version: 1 }
 const permissions = ['structure.unit.read', 'structure.unit.create', 'structure.unit.update']
+// 超过 5 口塘才出现搜索和筛选
+const others = Array.from({ length: 5 }, (_, index) => ({ ...unit, unit_id: 'more-' + index, code: '1' + index, name: '1' + index + '号塘' }))
 function fixture(custom?: (path: string, method: string, body?: Record<string, unknown>) => unknown, original = unit) {
   const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
     const value = custom?.(path, method, body); if (value !== undefined) return value
     if (path.endsWith('/pond-maps/options')) return { stations: [{ station_id: 'base', name: '青禾基地' }], groups: [{ group_id: 'group', station_id: 'base', name: '一组' }] }
-    if (path.endsWith('/units?limit=50')) return { items: [original, { ...original, unit_id: 'coop', unit_type: 'COOP', name: '鸡舍' }], has_more: false, next_cursor: null }
+    if (path.endsWith('/units?limit=200')) return { items: [original, { ...original, unit_id: 'coop', unit_type: 'COOP', name: '鸡舍' }], has_more: false, next_cursor: null }
     if (path.endsWith('/units/pond-a') && method === 'GET') return original
     if (path.endsWith('/profile-history')) return { items: [], has_more: false, next_cursor: null }
     throw new Error('unexpected ' + path)
@@ -225,7 +227,7 @@ it('有未保存元数据时停用不能静默丢弃，明确放弃后恢复原�
 it('不同基地的同号塘展示完整归属并可按基地查找，不读取生产资料', async () => {
   const h = fixture(path => {
     if (path.endsWith('/pond-maps/options')) return { stations: [{ station_id: 'base', name: '青禾基地' }, { station_id: 'base-b', name: '江湾基地' }], groups: [{ group_id: 'group', station_id: 'base', name: '一组' }, { group_id: 'group-b', station_id: 'base-b', name: '二组' }] }
-    if (path.endsWith('/units?limit=50')) return { items: [unit, { ...unit, unit_id: 'pond-b', station_id: 'base-b', group_id: 'group-b' }], has_more: false, next_cursor: null }
+    if (path.endsWith('/units?limit=200')) return { items: [unit, { ...unit, unit_id: 'pond-b', station_id: 'base-b', group_id: 'group-b' }, ...others], has_more: false, next_cursor: null }
   })
   render(<FarmUnitRegistry client={h.client} company="A" permissions={['structure.unit.read']} />)
   expect(await screen.findByRole('button', { name: '0034 青禾基地 / 一组 24.000 亩 在用' })).toBeVisible()
@@ -238,7 +240,7 @@ it('不同基地的同号塘展示完整归属并可按基地查找，不读取�
 
 it('旧号检索展示当前塘并保同一ID，不读取生产资料', async () => {
   const renamed = { ...unit, code: '0013', name: '0013号塘', code_aliases: ['0012'] }
-  const h = fixture(undefined, renamed)
+  const h = fixture(path => path.endsWith('/units?limit=200') ? { items: [renamed, ...others], has_more: false, next_cursor: null } : undefined, renamed)
   render(<FarmUnitRegistry client={h.client} company="A" permissions={['structure.unit.read']} />)
   await screen.findByRole('button', { name: /0013.*青禾基地/ })
   change('搜索塘档案', '0012')
@@ -251,4 +253,32 @@ it('旧号检索展示当前塘并保同一ID，不读取生产资料', async ()
 
 it('首次parents仍在读取时不可新增，完成后才允许编辑且不被初始化覆盖',async()=>{
  let finish!:(value:unknown)=>void;const h=fixture(path=>path.endsWith('/pond-maps/options')?new Promise(resolve=>{finish=resolve}):undefined);render(<FarmUnitRegistry client={h.client} company="A" permissions={permissions}/>);await waitFor(()=>expect(finish).toBeTypeOf('function'));const add=screen.getByRole('button',{name:'新增塘'});expect(add).toBeDisabled();fireEvent.click(add);expect(screen.queryByLabelText('塘号')).not.toBeInTheDocument();await act(async()=>finish({stations:[{station_id:'base',name:'青禾基地'}],groups:[{group_id:'group',station_id:'base',name:'一组'}]}));await waitFor(()=>expect(add).toBeEnabled());fireEvent.click(add);change('塘号','0009');expect(screen.getByLabelText('塘号')).toHaveValue('0009');expect(h.request.mock.calls.some(([,method])=>method==='POST')).toBe(false)
+})
+
+it('目录分几次读全后每页 20 口、2 号在 10 号前；翻页和筛选不丢草稿，新加的塘翻到它那一页', async () => {
+  const ponds = Array.from({ length: 45 }, (_, index) => ({ ...unit, unit_id: 'p' + (45 - index), code: String(45 - index), name: `${45 - index}号塘`, status: index === 0 ? 'INACTIVE' : 'ACTIVE' }))
+  const h = fixture((path, method, body) => {
+    if (path.endsWith('/units?limit=200')) return { items: ponds.slice(0, 25), has_more: true, next_cursor: 'n' }
+    if (path.endsWith('/units?limit=200&cursor=n')) return { items: ponds.slice(25), has_more: false, next_cursor: null }
+    if (path.endsWith('/units/p2')) return ponds.find(row => row.unit_id === 'p2')
+    if (path.endsWith('/units') && method === 'POST') return { ...unit, ...body, unit_id: 'new' }
+  })
+  render(<FarmUnitRegistry client={h.client} company="A" permissions={permissions} />)
+  const shown = () => screen.getAllByRole('button', { name: /青禾基地 \/ 一组/ }).map(row => row.querySelector('strong')!.textContent)
+  await screen.findByRole('button', { name: /^2 青禾/ })
+  expect(shown()).toEqual(Array.from({ length: 20 }, (_, index) => String(index + 1)))
+  fireEvent.click(screen.getByRole('button', { name: /^2 青禾/ })); await screen.findByRole('heading', { name: '2 · 在用' })
+  change('塘面积', '28')
+  fireEvent.click(screen.getByRole('radio', { name: /^停用/ }))
+  expect(shown()).toEqual(['45'])
+  expect(screen.getByLabelText('塘面积')).toHaveValue('28')
+  fireEvent.click(screen.getByRole('button', { name: '回到这口塘' }))
+  await waitFor(() => expect(shown()).toContain('2'))
+  expect(screen.getByLabelText('塘面积')).toHaveValue('28')
+  fireEvent.click(screen.getByRole('button', { name: '放弃未保存修改' })); fireEvent.click(screen.getByRole('button', { name: '新增塘' }))
+  change('塘号', '30'); change('塘面积', '18'); change('塘面积单位', '亩'); change('塘所属管理组', 'group')
+  fireEvent.click(screen.getByRole('button', { name: '确认新增塘' }))
+  await screen.findByText('塘档案已保存。')
+  await waitFor(() => expect(screen.getByRole('button', { name: '第 2 页' })).toHaveAttribute('aria-current', 'page'))
+  expect(shown().filter(code => code === '30')).toHaveLength(2)
 })

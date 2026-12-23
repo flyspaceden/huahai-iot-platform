@@ -1,16 +1,23 @@
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from './api'
-import type { SecurityAlert } from './types'
-import { Button, Drawer, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar, type TableColumn } from './design'
+import { mapSecurityAlert } from './api/http'
+import { baseLabel } from './baseLabels'
+import type { SecurityAlert, Station } from './types'
+import { Button, Drawer, ListFrame, PageHeader, Pill, Select, Table, TextField, Textarea, optionsByName, useServerList, type TableColumn } from './design'
 import { statusTone } from './statusTone'
 import { TimeText } from './timeText'
+import { uiError } from './uiError'
+import { sourceLabel } from './uiText'
+import { sourceSummary } from './governanceShared'
 import './system/system-pages.css'
 
 type Detail = { alert_id: string; message: string; status: string; version: number; disposition_conclusion?: string; disposition_evidence_ref?: string }
 type Action = 'ack' | 'resolve' | 'suppress'
 const labels = { ack: '确认已查看', resolve: '登记处置完成', suppress: '抑制告警' }
 const states: Record<string, string> = { OPEN: '待确认', ACKNOWLEDGED: '已确认待处置', RESOLVED: '已处置', SUPPRESSED: '已抑制' }
+/** 接口的级别分得细，页面只分高、中、低 */
+const levels: Record<string, string> = { 'CRITICAL,HIGH': '高', 'WARNING,MEDIUM': '中', 'LOW,INFO': '低' }
 const reasonCode = (e: unknown) => e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
 function errorText(e: unknown) {
   const code = reasonCode(e)
@@ -28,32 +35,53 @@ function allowedActions(status: string, roles: string[], permission: ReturnType<
   for (const action of ['resolve', 'suppress'] as const) if (permission(`/alerts/${id}/${action}`, 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].includes(r)))) actions.push(action)
   return actions
 }
-export function AlertWorkspace({ alerts, roles, onRefresh }: { alerts: SecurityAlert[]; roles: string[]; onRefresh: () => void }) {
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(0)
+export function AlertWorkspace({ alerts, stations = [], roles }: { /** 演示数据；在线时本页自己一页一页读 */ alerts: SecurityAlert[]; stations?: Station[]; roles: string[] }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
-  const filtered = alerts.filter(a => `${a.title} ${a.id} ${a.stationCode ?? ''} ${a.status} ${a.severity}`.toLowerCase().includes(query.toLowerCase()))
-  const maxPage = Math.max(0, Math.ceil(filtered.length / 15) - 1)
-  const currentPage = Math.min(page, maxPage)
-  useEffect(() => { if (selected && !alerts.some(a => a.id === selected)) setSelected(null) }, [alerts, selected])
+  const [saved, setSaved] = useState(0)
+  const names = new Map(stations.map(station => [station.id ?? station.code, baseLabel(station, stations)]))
+  const list = useServerList({
+    id: 'system.alerts', refresh: saved, every: 30_000,
+    load: async ({ q, filters, limit, offset, signal }) => {
+      if (adminApi.mode !== 'api') {
+        const found = alerts.filter(a => (!q || a.title.includes(q)) && (!filters.status || a.rawStatus === filters.status) && (!filters.severity || levels[filters.severity] === a.severity))
+        return { items: found.slice(offset, offset + limit), total: found.length }
+      }
+      const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+      for (const [key, value] of Object.entries({ ...filters, q })) if (value) query.set(key, value)
+      const page = await adminApi.readPage<Record<string, unknown>[]>(`/alerts?${query}`, signal)
+      if (!Array.isArray(page.data)) throw new Error('安全事件读取不完整，请重试。')
+      return { items: page.data.map(row => mapSecurityAlert(row)), total: page.total, has_more: page.data.length === limit }
+    },
+    filters: {
+      status: { all: '全部', label: '状态', kind: 'chips', options: Object.entries(states).map(([value, label]) => ({ value, label })) },
+      ...(names.size > 1 ? { station_id: { all: '全部基地', options: optionsByName(names) } } : {}),
+      severity: { all: '全部程度', options: Object.entries(levels).map(([value, label]) => ({ value, label })) },
+    },
+    message: reason => uiError(reason, '安全事件暂时无法读取，请重试。'),
+  })
+  const baseOf = (alert: SecurityAlert) => {
+    const station = stations.find(item => alert.stationId ? item.id === alert.stationId : item.code === alert.stationCode)
+    return station ? baseLabel(station, stations) : alert.stationCode ?? '未关联'
+  }
+  const stateOf = (alert: SecurityAlert) => states[alert.rawStatus ?? ''] ?? alert.status
   const columns: TableColumn<SecurityAlert>[] = [
     { key: 'title', title: '告警', minWidth: 240, render: a => <span className="sys-wrap">{a.title}</span> },
-    { key: 'station', title: '基地编号', minWidth: 140, render: a => <span className="sys-wrap">{a.stationCode ?? '未关联'}</span> },
+    { key: 'station', title: '基地', minWidth: 140, render: a => <span className="sys-wrap">{baseOf(a)}</span> },
     { key: 'severity', title: '严重程度', width: 110, render: a => <Pill tone={statusTone(a.severity)}>{a.severity}</Pill> },
-    { key: 'status', title: '概览状态', width: 120, render: a => <Pill tone={statusTone(a.status)}>{a.status}</Pill> },
-    { key: 'detectedAt', title: '发现时间', width: 170, render: a => <TimeText className="sys-time" value={a.detectedAt} /> },
+    { key: 'status', title: '状态', width: 140, render: a => <Pill tone={statusTone(stateOf(a))}>{stateOf(a)}</Pill> },
+    // 接口现在不给发现时间；给了才有这一列，不拿处理时间冒充
+    ...(list.rows.some(a => a.detectedAt) ? [{ key: 'detectedAt', title: '发现时间', width: 170, render: (a: SecurityAlert) => <TimeText className="sys-time" value={a.detectedAt || '—'} /> }] : []),
+    ...(list.rows.some(a => a.handledAt) ? [{ key: 'handledAt', title: '处理时间', width: 170, render: (a: SecurityAlert) => <TimeText className="sys-time" value={a.handledAt ?? '—'} /> }] : []),
     { key: 'action', title: '操作', width: 120, render: a => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setSelected(a.id)}>查看告警</Button> },
   ]
   return <section className="sys-page">
-    <PageHeader title="系统安全事件" description="查看告警后记录实际处理结果。抑制告警不代表设备恢复正常。" />
-    <Toolbar label="告警筛选" end={<span className="sys-count">{`当前已加载范围内 ${filtered.length} 条`}</span>}>
-      <TextField label="搜索告警" type="search" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} placeholder="内容、基地编号或严重程度" />
-    </Toolbar>
+    <PageHeader title="系统安全事件" description="查看告警后记录实际处理结果。抑制告警不代表设备恢复正常。" actions={<><Pill tone="neutral" dot={false}>{sourceLabel(sourceSummary(list.rows))}</Pill>{adminApi.mode === 'api' && <Button disabled={list.busy || list.state === 'loading'} onClick={list.reload}>刷新</Button>}</>} />
     {notice && <p className="sys-notice" role="status">{notice}</p>}
-    <Table label="系统安全事件" columns={columns} rows={filtered.slice(currentPage * 15, currentPage * 15 + 15)} rowKey="id" emptyText="当前范围没有匹配告警。" />
-    <div className="sys-pagination"><Button disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</Button><span className="sys-count">{`第 ${currentPage + 1} / ${maxPage + 1} 页`}</span><Button disabled={currentPage === maxPage} onClick={() => setPage(currentPage + 1)}>下一页</Button></div>
-    {selected && alerts.some(a => a.id === selected) && <AlertDetail key={selected} id={selected} roles={roles} onClose={() => setSelected(null)} onSaved={message => { setSelected(null); setNotice(message); onRefresh() }} />}
+    <ListFrame list={list} label="系统安全事件" search="事件内容" empty="当前没有安全事件。">
+      <Table label="系统安全事件" columns={columns} rows={list.rows} rowKey="id" list={list} />
+    </ListFrame>
+    {selected && <AlertDetail key={selected} id={selected} roles={roles} onClose={() => setSelected(null)} onSaved={message => { setSelected(null); setNotice(message); setSaved(value => value + 1) }} />}
   </section>
 }
 function AlertDetail({ id, roles, onClose, onSaved }: { id: string; roles: string[]; onClose: () => void; onSaved: (message: string) => void }) {

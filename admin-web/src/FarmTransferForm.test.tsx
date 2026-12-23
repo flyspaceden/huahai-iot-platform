@@ -32,7 +32,7 @@ beforeEach(() => {
     if (path.endsWith('/units/pond-d/cycles')) return page([cycle('pond-d')])
     if (path.endsWith('/units/other-base/cycles')) return page([cycle('other-base')])
     if (path.split('?')[0].endsWith('/templates/transfer-template/versions')) return page([{ template_id: 'transfer-template', version: 7, required_attachments: 0, fields: [{ key: 'site_note', label: '现场说明', value_type: 'STRING' }] }])
-    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'record', revision: 1, effect_status: 'POSTED', review_status: 'PENDING', discrepancies: [] }) }
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'record', revision: 1, effect_status: 'POSTED', review_status: 'PENDING', discrepancies: [] }) }
     return page([])
   }))
 })
@@ -99,7 +99,7 @@ async function openTransferCorrection(original: Record<string, unknown> = origin
   handle = (path, init) => {
     const response = prior(path, init); if (response) return response
     if (path.includes('/sync/receipts/')) return data({ reason_code: 'RESOURCE_NOT_FOUND', message: '尚无回执' }, 404)
-    if (path.endsWith('/production/events') && (!init.method || init.method === 'GET')) return page([{ record_id: 'transfer-record', event_type: 'TRANSFER' }])
+    if (path.split('?')[0].endsWith('/production/events') && (!init.method || init.method === 'GET')) return page([{ record_id: 'transfer-record', event_type: 'TRANSFER' }])
     if (path.endsWith('/records/transfer-record')) return data({ record: { record_id: 'transfer-record', record_kind: 'TRANSFER' }, current_revision: { operation: 'CREATE', occurred_at: original.occurred_at }, revision: 4, review_status: 'PENDING', allowed_actions: ['CORRECT'], payload: original, production_lines: [{ unit_id: 'pond-a', cycle_id: 'previous-a', direction: 'OUT', count_value: '10.125' }, { unit_id: 'pond-b', cycle_id: 'pond-b-previous', direction: 'IN', count_value: '6.125' }, { unit_id: 'pond-c', cycle_id: 'pond-c-current', direction: 'IN', count_value: '4.000' }], inventory_lines: [] })
     if (path.endsWith('/records/transfer-record/corrections') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'transfer-record', revision: 5, revision_id: 'transfer-revision-5', effect_status: 'POSTED', review_status: 'PENDING' }) }
     return undefined
@@ -367,7 +367,7 @@ it.each([403, 503])('源周期读取%s失败清空周期并禁提交，重新读
 it('未知结果冻结源目标模板与同一命令，重试不重复创建或改变原数量', async () => {
   let attempts = 0
   handle = (path, init) => {
-    if (path.endsWith('/production/events') && init.method === 'POST') { attempts++; posted.push(JSON.parse(String(init.body))); return attempts === 1 ? data({ reason_code: 'RETRYABLE_UNAVAILABLE', message: '回执暂未确认' }, 503) : data({ record_id: 'same-record', revision: 1 }) }
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') { attempts++; posted.push(JSON.parse(String(init.body))); return attempts === 1 ? data({ reason_code: 'RETRYABLE_UNAVAILABLE', message: '回执暂未确认' }, 503) : data({ record_id: 'same-record', revision: 1 }) }
     return undefined
   }
   const dialog = await openTransfer(); await selectSource(); fillTransfer()

@@ -1,6 +1,7 @@
 // 范围：全公司 / 整个基地 / 指定的塘（§5.5）。场长只看到本基地、没有“全公司”；职责是场长 / 仓管员 / 只看大屏时没有“指定的塘”。
-import { useEffect } from 'react'
-import { Checkbox, Segmented } from '../design'
+import { useEffect, useState } from 'react'
+import { MANY, PickSearch, matches } from '../devices/PickList'
+import { Button, Checkbox, Segmented, compareValues } from '../design'
 import type { RoleCode } from '../roles/roles.api'
 import type { ScopeInput, ScopeMode, ScopeView } from './people.api'
 
@@ -62,41 +63,80 @@ export default function ScopePicker({ value, onChange, role, stations, units, li
     if (!modes.includes(value.mode)) onChange({ ...value, mode: modes.includes('STATIONS') ? 'STATIONS' : modes[0] })
   }, [modes.join(), value.mode])
 
-  const toggle = (field: 'station_ids' | 'unit_ids', id: string) => {
-    const list = value[field]
-    onChange({ ...value, [field]: list.includes(id) ? list.filter(item => item !== id) : [...list, id] })
+  const pick = (field: 'station_ids' | 'unit_ids') => (ids: string[], on: boolean) => {
+    const rest = value[field].filter(id => !ids.includes(id))
+    onChange({ ...value, [field]: on ? [...value[field], ...ids.filter(id => !value[field].includes(id))] : rest })
   }
-  const groups = stations.map(station => ({ station, ponds: units.filter(unit => unit.station_id === station.id) })).filter(group => group.ponds.length)
-  const loose = limited ? [] : units.filter(unit => !stationIds.has(unit.station_id))
+  const groups: PickGroup[] = stations.map(station => ({ ...station, items: units.filter(unit => unit.station_id === station.id) }))
+  if (!limited) groups.push({ id: '', name: '其他塘', items: units.filter(unit => !stationIds.has(unit.station_id)) })
+  const ponds = groups.filter(group => group.items.length).map(group => ({ ...group, items: [...group.items].sort((a, b) => compareValues(a.name, b.name, 'asc')) }))
 
   return (
     <fieldset className="people-scope" disabled={disabled}>
       <legend className="role-picker__label">范围</legend>
       <Segmented label="范围" value={value.mode} onChange={next => onChange({ ...value, mode: next as ScopeMode })}
         options={modes.map(mode => ({ value: mode, label: MODE_LABELS[mode] }))} />
-      {value.mode === 'STATIONS' && (
-        stations.length ? <div className="people-scope__choices" role="group" aria-label="基地">
-          {stations.map(station => <Checkbox key={station.id} label={station.name} checked={value.station_ids.includes(station.id)} onChange={() => toggle('station_ids', station.id)} />)}
-        </div> : <p className="people-muted">还没有可选的基地</p>
-      )}
-      {value.mode === 'UNITS' && (
-        groups.length || loose.length ? <div className="people-scope__ponds">
-          {groups.map(({ station, ponds }) => (
-            <div key={station.id} className="people-scope__station" role="group" aria-label={station.name}>
-              <p className="people-scope__station-name">{station.name}</p>
-              <div className="people-scope__choices">
-                {ponds.map(pond => <Checkbox key={pond.id} label={pond.name} checked={value.unit_ids.includes(pond.id)} onChange={() => toggle('unit_ids', pond.id)} />)}
-              </div>
-            </div>
-          ))}
-          {loose.length > 0 && <div className="people-scope__station" role="group" aria-label="其他塘">
-            <div className="people-scope__choices">
-              {loose.map(pond => <Checkbox key={pond.id} label={pond.name} checked={value.unit_ids.includes(pond.id)} onChange={() => toggle('unit_ids', pond.id)} />)}
-            </div>
-          </div>}
-        </div> : <p className="people-muted">还没有可选的塘</p>
-      )}
+      {value.mode === 'STATIONS' && (stations.length
+        ? <PickMany key="stations" what="基地" unit="个" groups={[{ id: 'stations', name: '', items: stations }]} picked={value.station_ids} pick={pick('station_ids')} />
+        : <p className="people-muted">还没有可选的基地</p>)}
+      {value.mode === 'UNITS' && (ponds.length
+        ? <PickMany key="units" what="塘" unit="口" groups={ponds} picked={value.unit_ids} pick={pick('unit_ids')} />
+        : <p className="people-muted">还没有可选的塘</p>)}
       {error && <p className="board-error" role="alert">{error}</p>}
     </fieldset>
+  )
+}
+
+interface PickGroup { id: string; name: string; items: Array<{ id: string; name: string }> }
+
+/**
+ * 勾基地、勾塘。十来个以内全部摊开；再多就按基地折叠，能搜、能只看已选的。
+ * 这里是给人开权限：“全选”只选眼前列出来的，按钮上写明选的是哪些、多少个；折叠起来看不见的不会被选上。
+ */
+function PickMany({ what, unit, groups, picked, pick }: { what: string; unit: string; groups: PickGroup[]; picked: string[]; pick: (ids: string[], on: boolean) => void }) {
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState<string[]>([])
+  // 点“只看已选”那一刻选着的：在里面取消了也留着，点错了能马上勾回来
+  const [kept, setKept] = useState<string[] | null>(null)
+  const all = groups.flatMap(group => group.items), chosen = new Set(picked)
+  const many = all.length > MANY, searching = many && query.trim() !== '', onlyPicked = many && kept !== null
+  const count = all.filter(item => chosen.has(item.id)).length, unlisted = picked.length - count
+  const shown = groups.map(group => ({ ...group, total: group.items.length, chosen: group.items.filter(item => chosen.has(item.id)).length,
+    items: group.items.filter(item => onlyPicked ? chosen.has(item.id) || kept!.includes(item.id) : !searching || matches(query, [group.name, item.name])) })).filter(group => group.items.length)
+  const found = shown.flatMap(group => group.items)
+  const pickAll = (items: PickGroup['items'], which: string) => {
+    const on = items.some(item => !chosen.has(item.id))
+    return <Button size="sm" className="people-scope__all" onClick={() => pick(items.map(item => item.id), on)}>{`${on ? '全选' : '取消'}${which} ${items.length} ${unit}${what}`}</Button>
+  }
+  return (
+    <div className="people-scope__pick">
+      {many && <div className="people-scope__tools">
+        <PickSearch label={what} value={query} onChange={next => { setQuery(next); setKept(null) }} />
+        <Button size="sm" aria-pressed={onlyPicked} variant={onlyPicked ? 'primary' : 'secondary'} disabled={!count && !onlyPicked}
+          onClick={() => { setKept(onlyPicked ? null : picked); setQuery('') }}>{`只看已选（${count}）`}</Button>
+        {searching && found.length > 1 && pickAll(found, '搜到的')}
+      </div>}
+      {unlisted > 0 && <p className="people-muted">{`另外还选着 ${unlisted} ${unit}${what}，已停用或你看不到，这里没有列出。`}</p>}
+      {!found.length && <p className="people-muted" role="status">没有找到</p>}
+      {found.length > 0 && <div className="people-scope__ponds">
+        {shown.map(group => {
+          const fold = many && groups.length > 1 && !searching && !onlyPicked, unfolded = !fold || open.includes(group.id)
+          const tally = <span className="people-scope__tally">{group.chosen ? `已选 ${group.chosen} / ${group.total}` : `${group.total} ${unit}`}</span>
+          return (
+            <div key={group.id} className="people-scope__station" role="group" aria-label={group.name || what}>
+              {group.name && (fold
+                ? <button type="button" className="people-scope__head" aria-expanded={unfolded} onClick={() => setOpen(now => now.includes(group.id) ? now.filter(id => id !== group.id) : [...now, group.id])}><span>{group.name}</span>{tally}</button>
+                : <p className="people-scope__head"><span>{group.name}</span>{tally}</p>)}
+              {unfolded && <>
+                {many && !searching && !onlyPicked && group.items.length > 1 && pickAll(group.items, group.id && group.name ? `${group.name}的` : '这')}
+                <div className="people-scope__choices">
+                  {group.items.map(item => <Checkbox key={item.id} label={item.name} checked={chosen.has(item.id)} onChange={() => pick([item.id], !chosen.has(item.id))} />)}
+                </div>
+              </>}
+            </div>
+          )
+        })}
+      </div>}
+    </div>
   )
 }

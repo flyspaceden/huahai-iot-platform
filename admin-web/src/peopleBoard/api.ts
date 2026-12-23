@@ -20,13 +20,16 @@ export interface JoinRequest {
 
 /** 同公司里手机号相同、或姓名相同但登录方式不同的人，提示“可能是同一个人”。 */
 export function possibleDuplicates(members: Member[]) {
+  // 先按手机号、姓名归堆再比，上千人时也不卡
+  const phones = new Map<string, Member[]>(), names = new Map<string, Member[]>()
+  const put = (map: Map<string, Member[]>, key: string, member: Member) => { if (key) map.set(key, [...(map.get(key) ?? []), member]) }
+  const phoneOf = (m: Member) => (m.contact_phone ?? '').replace(/\D/g, ''), nameOf = (m: Member) => m.applicant_name || m.display_name
+  for (const m of members) { put(phones, phoneOf(m), m); put(names, nameOf(m), m) }
   const result = new Map<string, Member[]>()
   for (const a of members) {
-    const same = members.filter(b => b.membership_id !== a.membership_id && (
-      (a.contact_phone && b.contact_phone && a.contact_phone.replace(/\D/g, '') === b.contact_phone.replace(/\D/g, ''))
-      || (a.identity_kind !== b.identity_kind && (a.applicant_name || a.display_name) === (b.applicant_name || b.display_name))
-    ))
-    if (same.length) result.set(a.membership_id, same)
+    const same = new Set([...(phones.get(phoneOf(a)) ?? []), ...(names.get(nameOf(a)) ?? []).filter(b => b.identity_kind !== a.identity_kind)])
+    for (const b of same) if (b.membership_id === a.membership_id) same.delete(b)
+    if (same.size) result.set(a.membership_id, [...same])
   }
   return result
 }

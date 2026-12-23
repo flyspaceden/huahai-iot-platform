@@ -7,3 +7,9 @@
 .quality-lab-v2 .quality-lab-choices { display:flex; flex-wrap:wrap; gap:var(--sp-8) var(--sp-16); border:0; padding:0; margin:0; min-width:0; }
 .quality-lab-v2 .quality-lab-choices label { display:inline-flex; align-items:center; gap:var(--sp-4); }
 .quality-lab-v2 .quality-lab-choices input { width:auto; min-height:auto; }
+.quality-lab-v2 .quality-lab-units { min-width:0; margin:0; padding:0; border:0; }
+.quality-lab-units__box { max-height:min(360px, 45vh); overflow:auto; border:1px solid var(--line); border-radius:var(--r-6); background:var(--surface); }
+.quality-lab-units__box [role=group] > p { position:sticky; top:0; z-index:1; margin:0; padding:var(--sp-8) var(--sp-12); background:var(--surface-sunken); color:var(--muted); font-size:var(--fs-13); font-weight:600; }
+.quality-lab-units__box [role=group] > div { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:var(--sp-4) var(--sp-16); padding:var(--sp-8) var(--sp-12) var(--sp-12); }
+.quality-lab-v2 .quality-lab-units__box label { display:flex; align-items:center; gap:var(--sp-8); min-width:0; font-size:var(--fs-14); overflow-wrap:anywhere; }
+.quality-lab-v2 .quality-lab-units__box input { width:auto; min-height:auto; flex:0 0 auto; }

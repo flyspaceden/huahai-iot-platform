@@ -31,6 +31,12 @@ export function dateToInstant(day: string) {
   return `${day}T08:00:00${OFFSET}`
 }
 
+/** 记录会翻到很早以前：不是今年的带上年份，免得去年和今年的同一天分不清。 */
+export function recordTime(iso: string, now = new Date()) {
+  const year = shanghaiParts(new Date(iso)).y
+  return year === shanghaiParts(now).y ? shortTime(iso) : `${year}-${shortTime(iso)}`
+}
+
 export function shortTime(iso: string) {
   const p = shanghaiParts(new Date(iso))
   return `${pad(p.m)}-${pad(p.d)} ${pad(p.h)}:${pad(p.mi)}`

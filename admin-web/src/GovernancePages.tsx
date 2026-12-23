@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
 import Identifier from './Identifier'
 import { abbreviateIdentifier, isOpaqueIdentifier } from './identifierText'
 import { adminApi } from './api'
@@ -9,7 +9,7 @@ import { uiError } from './uiError'
 import { statusTone } from './statusTone'
 import { TimeText, shortDateTime } from './timeText'
 import { AdminRoleContext, MutationPanel, canRole, sourceSummary, type Detail, type MutationField } from './governanceShared'
-import { Button, PageHeader, Pill, Table, TextField, Toolbar } from './design'
+import { Button, ListFrame, PageHeader, Pill, Table, timeValue, useListView, useServerList } from './design'
 import type { AdminSnapshot, Advice, IngressMessage } from './types'
 import './governance.css'
 
@@ -35,25 +35,15 @@ function RowLink({ onClick, ariaLabel, id, children, sub }: { onClick: () => voi
   return <span className="identified-row"><button type="button" aria-label={ariaLabel} className="gov-link" onClick={onClick}>{children}{sub != null && <small>{sub}</small>}</button><Identifier className="identifier-tools-only" value={id} /></span>
 }
 
-/** 带搜索与分页的只读列表（沿用旧 ListPage 的文字与行为）。 */
-/** controls：放在标题下方、搜索条上方的页面操作（如接入消息的刷新与分页）。 */
-function GovList({ title, source, intro, columns, rows, loading = false, controls }: { title: string; source: string; intro?: string; columns: Array<{ title: string; minWidth?: number }>; rows: ReactNode[][]; loading?: boolean; controls?: ReactNode }) {
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(0)
-  const filtered = rows.filter(row => cellSearchText(row).toLocaleLowerCase().includes(query.toLocaleLowerCase()))
-  const pages = Math.max(1, Math.ceil(filtered.length / 20))
-  const current = Math.min(page, pages - 1)
-  const visible = filtered.slice(current * 20, current * 20 + 20)
+/** 演示模式几张只读列表共用：一行就是一排单元格，搜索找单元格里的文字。 */
+function GovList({ title, source, intro, columns, rows }: { title: string; source: string; intro?: string; columns: Array<{ title: string; minWidth?: number }>; rows: ReactNode[][] }) {
+  const list = useListView(rows, { id: `gov.${title}`, text: row => [cellSearchText(row)] })
   return <section className="page-section">
     <PageHeader title={title} description={intro} actions={<SourceBadge source={source} />} />
-    {controls}
-    <Toolbar end={<span role="status" className="gov-count">{query ? '本次加载匹配 ' : '已加载 '}{filtered.length} 条</span>}>
-      <TextField label={`搜索${title}`} placeholder="名称、状态或编号" value={query} onChange={e => { setQuery(e.target.value); setPage(0) }} />
-      {query && <Button type="button" onClick={() => { setQuery(''); setPage(0) }}>清除搜索</Button>}
-    </Toolbar>
-    <Table caption={`${title}列表`} rows={visible} rowKey={(_, i) => i} state={loading ? 'loading' : visible.length ? 'ready' : 'empty'} emptyText={query ? '没有匹配结果，请调整搜索条件。' : '当前范围暂无记录。'}
-      columns={columns.map((column, cellIndex) => ({ key: String(cellIndex), title: column.title, minWidth: column.minWidth ?? 140, render: (row: ReactNode[]) => { const cell = row[cellIndex]; return typeof cell === 'string' && isOpaqueIdentifier(cell) ? <Identifier value={cell} label={column.title} /> : cell } }))} />
-    {pages > 1 && <div className="gov-pager"><Button size="sm" disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</Button><span>第 {current + 1}/{pages} 页</span><Button size="sm" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>下一页</Button></div>}
+    <ListFrame list={list} label={title} search="名称、状态或编号" empty="当前范围暂无记录。">
+      <Table caption={`${title}列表`} rows={list.rows} rowKey={(_, i) => i}
+        columns={columns.map((column, cellIndex) => ({ key: String(cellIndex), title: column.title, minWidth: column.minWidth ?? 140, render: (row: ReactNode[]) => { const cell = row[cellIndex]; return typeof cell === 'string' && isOpaqueIdentifier(cell) ? <Identifier value={cell} label={column.title} /> : cell } }))} />
+    </ListFrame>
   </section>
 }
 
@@ -80,68 +70,64 @@ export function AdvicePage({ advice, roles, onRefresh, onDetail }: PageProps & {
 export function InspectionPage({ records, roles, onRefresh, onDetail }: PageProps & { records: AdminSnapshot['inspections'] }) {
   const currentRoles = roles ?? useContext(AdminRoleContext)
   const canInspect = canRole(currentRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'INSPECTOR'])
+  const list = useListView(records, {
+    id: 'inspections',
+    text: item => [item.item, item.batchId, item.id, item.attachment],
+    filters: { status: { all: '全部状态', of: item => item.status }, item: { all: '全部项目', of: item => item.item }, time: { all: '全部时间', kind: 'time', of: item => item.createdAt } },
+    sorts: { createdAt: { label: '建档时间', of: item => timeValue(item.createdAt), first: 'desc' }, batch: { label: '批次', of: item => item.batchId } }, sort: { key: 'createdAt', dir: 'desc' },
+  })
   return <section className="page-section"><PageHeader title="检测档案" actions={<SourceBadge source={sourceSummary(records)} />} />
-    <Table caption="检测档案列表" rows={records} rowKey="id" columns={[
+    <ListFrame list={list} label="检测档案" unit="份" search="检测项目、批次、编号" empty="当前范围暂无检测档案。"><Table caption="检测档案列表" rows={list.rows} rowKey="id" list={list} columns={[
       { key: 'item', title: '检测项目', minWidth: 240, render: item => <RowLink id={String(item.id ?? '—')} sub={abbreviateIdentifier(String(item.id ?? '—'))} onClick={() => onDetail({ title: item.item, subtitle: item.id, facts: [['基地', item.stationCode], ['批次', item.batchId], ['档案状态', item.status], ['报告文件', item.attachment], ['安全检查', item.quarantine]] })}>{item.item}</RowLink> },
       { key: 'batch', title: '批次', minWidth: 160, render: item => <Identifier value={String(item.batchId ?? '—')} /> },
       { key: 'status', title: '档案状态', minWidth: 120, render: item => <StatusPill>{item.status}</StatusPill> },
+      { key: 'createdAt', title: '建档时间', width: 170, render: item => <TimeText className="gov-time" value={item.createdAt} /> },
       { key: 'attachment', title: '报告文件', minWidth: 180, render: item => item.attachment },
       { key: 'quarantine', title: '安全检查', minWidth: 120, render: item => <StatusPill>{item.quarantine}</StatusPill> },
       { key: 'source', title: '来源', minWidth: 120, render: item => <SourceBadge source={item.source} /> },
-    ]} />
+    ]} /></ListFrame>
     <section className="mutation-stack"><MutationPanel title="新建检测档案" path="/inspections" fields={inspectionCreateFields} buildPayload={buildInspectionPayload} impact="新增待复核检测档案" enabled={canInspect} onSuccess={onRefresh} /><div className="boundary-note"><strong>检测报告文件上传暂未启用</strong><p>正确流程应直接上传 PDF、JPG 或 PNG 报告。当前服务器还没有配置文件存储与病毒隔离扫描，所以系统暂不接收文件内容，也不会再要求你手工填写JSON、文件名或哈希。完成文件安全链路后将在这里开放上传。</p></div></section></section>
 }
 
-export function IngressPage({ messages, onDetail, stationId }: { messages: AdminSnapshot['ingressMessages']; onDetail: (detail: Detail) => void; stationId?: string }) {
-  const [cursor, setCursor] = useState<string | null>(null)
-  const [previous, setPrevious] = useState<Array<string | null>>([])
-  const [result, setResult] = useState<{ cursor: string | null; rows: IngressMessage[]; next: string | null } | null>(null)
-  const [loading, setLoading] = useState(false), [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    if (adminApi.mode !== 'api' || !stationId) return
-    const controller = new AbortController()
-    let active = true, inFlight = false
-    const load = async () => {
-      if (inFlight || document.visibilityState === 'hidden') return
-      inFlight = true
-      setLoading(true)
-      try {
-        const query = new URLSearchParams({ station_id: stationId, limit: '20' })
-        if (cursor) query.set('cursor', cursor)
-        const page = await adminApi.readPage<Record<string, unknown>[]>(`/ingest/messages?${query}`,controller.signal)
-        if (!Array.isArray(page.data) || page.data.some(row => row.station_id !== stationId)) throw new Error('接入消息的基地归属无法确认，请重新读取。')
-        if (active) {
-          setResult({ cursor, rows: page.data.map(mapIngressMessage), next: page.nextCursor })
-          setError('')
-        }
-      } catch (reason) {
-        if (active) {
-          if (reason && typeof reason === 'object' && 'status' in reason && [401, 403, 404].includes(Number(reason.status))) setResult(null)
-          setError(uiError(reason, '接入消息暂时无法读取，请重试。'))
-        }
-      } finally {
-        inFlight = false
-        if (active) setLoading(false)
-      }
-    }
-    void load()
-    const timer = window.setInterval(() => { void load() }, snapshotRefreshMs)
-    return () => { active = false; controller.abort(); window.clearInterval(timer) }
-  }, [stationId, cursor, attempt])
-  const current = result?.cursor === cursor ? result : null
-  const rows = adminApi.mode === 'api' ? current?.rows ?? [] : messages
+/** 接口按这几种结果筛；同一个中文结果里的两种情况分开写，不然选了“处理中”会漏掉一半。 */
+const ingressStates = [
+  { value: 'PROCESSED', label: '已接收' }, { value: 'REJECTED', label: '已拒绝' }, { value: 'DEAD', label: '已拒绝（多次重试失败）' },
+  { value: 'RETRY', label: '需重试' }, { value: 'RECEIVED', label: '处理中（刚收到）' }, { value: 'PROCESSING', label: '处理中（正在处理）' },
+]
 
-  // 刷新与分页放在标题下方（GovList 的 controls），不再压在标题上面
-  const controls = <>{adminApi.mode === 'api' && <Toolbar label="接入消息分页">
-    <Button disabled={loading || !stationId} onClick={() => setAttempt(value => value + 1)}>刷新消息</Button>
-    <span role="status" className="gov-count">{loading || stationId && !current && !error ? '正在读取本基地消息…' : current ? `本页 ${rows.length} 条` : error ? '读取失败' : '请选择基地'}</span>
-    <Button disabled={loading || !previous.length} onClick={() => { setCursor(previous[previous.length - 1]); setPrevious(items => items.slice(0, -1)) }}>上一页</Button>
-    <span className="gov-count">第 {previous.length + 1} 页</span>
-    <Button disabled={loading || !current?.next} onClick={() => { setPrevious(items => [...items, cursor]); setCursor(current!.next) }}>下一页</Button>
-  </Toolbar>}{error && <p role="alert" className="gov-note gov-note--error">{error} <Button size="sm" variant="text" disabled={loading} onClick={() => setAttempt(value => value + 1)}>重试读取</Button></p>}</>
-  return <><GovList title="接入消息与拒绝" controls={controls} loading={adminApi.mode === 'api' && !current && (loading || !error)} source={sourceSummary(rows)} intro="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" columns={[{ title: '消息', minWidth: 200 }, { title: '网关' }, { title: '接收时间', minWidth: 170 }, { title: '结果', minWidth: 110 }, { title: '原因码', minWidth: 180 }, { title: '来源', minWidth: 120 }]} rows={rows.map((item) => [<RowLink id={String(item.id ?? '—')} onClick={() => onDetail({ title: '接入消息', subtitle: item.id, facts: [['基地', item.stationCode], ['网关', item.gateway], ['接收时间', item.receivedAt], ['结果', item.outcome], ['原因码', item.reasonCode], ['来源', sourceLabel(item.source)]], note: '拒绝记录是安全证据；此页面不提供重新投递或绕过隔离的操作。' })}>{abbreviateIdentifier(String(item.id ?? '—'))}</RowLink>, item.gateway, <TimeText className="gov-time" value={item.receivedAt} />, <StatusPill>{item.outcome}</StatusPill>, <code>{item.reasonCode}</code>, <SourceBadge source={item.source} />])} /></>
+/** 接入消息有上百万条：最新的在前，一页一页向后端取，接口只给下一页的游标、不给总数。 */
+export function IngressPage({ messages, onDetail, stationId }: { messages: AdminSnapshot['ingressMessages']; onDetail: (detail: Detail) => void; stationId?: string }) {
+  const online = adminApi.mode === 'api'
+  const list = useServerList({
+    id: 'ingress', scope: stationId, cursorOnly: true, every: snapshotRefreshMs, off: online && !stationId,
+    load: async ({ filters, limit, offset, cursor, signal }) => {
+      if (!online) return { items: messages.slice(offset, offset + limit), total: messages.length }
+      const query = new URLSearchParams({ station_id: stationId!, limit: String(limit) })
+      if (filters.status) query.set('status', filters.status)
+      if (cursor) query.set('cursor', cursor)
+      const page = await adminApi.readPage<Record<string, unknown>[]>(`/ingest/messages?${query}`, signal)
+      if (!Array.isArray(page.data) || page.data.some(row => row.station_id !== stationId)) throw new Error('接入消息的基地归属无法确认，请重新读取。')
+      return { items: page.data.map(mapIngressMessage), next_cursor: page.nextCursor }
+    },
+    filters: { status: { all: '全部结果', options: ingressStates } },
+    message: ingressError,
+  })
+  const open = (item: IngressMessage) => onDetail({ title: '接入消息', subtitle: item.id, facts: [['基地', item.stationCode], ['网关', item.gateway], ['接收时间', item.receivedAt], ['结果', item.outcome], ['原因码', item.reasonCode], ['来源', sourceLabel(item.source)]], note: '拒绝记录是安全证据；此页面不提供重新投递或绕过隔离的操作。' })
+  return <section className="page-section">
+    <PageHeader title="接入消息与拒绝" description="只读显示已接收与被拒绝的接入事实及稳定原因码；不包含原始凭证或报文密钥。" actions={<SourceBadge source={sourceSummary(list.rows)} />} />
+    {online && !stationId ? <p className="boundary-note">请选择基地</p> : <ListFrame list={list} label="接入消息" empty="当前范围暂无记录。" end={online && <Button disabled={list.busy || list.state === 'loading'} onClick={list.reload}>刷新消息</Button>}>
+      <Table caption="接入消息与拒绝列表" rows={list.rows} rowKey="id" list={list} columns={[
+        { key: 'id', title: '消息', minWidth: 200, render: item => <RowLink id={String(item.id ?? '—')} onClick={() => open(item)}>{abbreviateIdentifier(String(item.id ?? '—'))}</RowLink> },
+        { key: 'gateway', title: '网关', minWidth: 140, render: item => isOpaqueIdentifier(item.gateway) ? <Identifier value={item.gateway} label="网关" /> : item.gateway },
+        { key: 'receivedAt', title: '接收时间', minWidth: 170, render: item => <TimeText className="gov-time" value={item.receivedAt} /> },
+        { key: 'outcome', title: '结果', minWidth: 110, render: item => <StatusPill>{item.outcome}</StatusPill> },
+        { key: 'reasonCode', title: '原因码', minWidth: 180, render: item => <code>{item.reasonCode}</code> },
+        { key: 'source', title: '来源', minWidth: 120, render: item => <SourceBadge source={item.source} /> },
+      ]} />
+    </ListFrame>}
+  </section>
 }
+const ingressError = (reason: unknown) => uiError(reason, '接入消息暂时无法读取，请重试。')
 
 export function CorrectionPage({ corrections, roles, onRefresh, onDetail }: { corrections: AdminSnapshot['telemetryCorrections']; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
   const contextRoles = useContext(AdminRoleContext)

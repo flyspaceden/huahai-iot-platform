@@ -25,6 +25,13 @@ export function unitOptionLabel(item: { unit_type?: string; base_name: string; n
   return (word ? word + ' · ' : '') + item.base_name + ' / ' + item.name
 }
 
+/** 批次选项：系统编的批次号是一长串，光看它分不清，写上品种、在哪口塘、哪天开始，搜塘名也找得到。 */
+export function batchOptionLabel(batch: { batch_code: string; species_name: string | null; unit_ids: string[]; start_date: string | null; status: string }, units: Array<{ unit_id: string; name: string }>): string {
+  const names = units.filter(unit => batch.unit_ids.includes(unit.unit_id)).map(unit => unit.name), code = String(batch.batch_code || '')
+  return [batch.species_name || '品种未填写', names.length > 3 ? names.slice(0, 3).join('、') + '等 ' + names.length + ' 口' : names.join('、'), batch.start_date?.slice(0, 10),
+    code && '批次 ' + (code.startsWith('FARM-') ? code.slice(-8) : code), batch.status === 'COMPLETED' ? '已结束' : ''].filter(Boolean).join(' / ')
+}
+
 /** 单元级资料的归属标签：全是地块写“地块”，全是塘口保持原文字，两种都有写“塘口和地块”；有不知道类型的单元时保持原文字。 */
 export function unitScopeLabel(unitIds: readonly string[] | null | undefined, units: ReadonlyArray<{ unit_id: string; unit_type?: string }>, original: string): string {
   const types = (unitIds ?? []).map(id => units.find(item => item.unit_id === id)?.unit_type)

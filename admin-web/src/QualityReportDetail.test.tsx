@@ -209,3 +209,17 @@ it('历史天气的部分时段及供应商未提供字段按服务端限制展�
 })
 
 
+
+it('资料依据和检测结果分页看，按结果能直接筛出不符合的，依据序号翻页后接着数', async () => {
+  const value = reportDetail(), result = value.version!.summary.lab.results[0]
+  value.version!.evidence = Array.from({ length: 45 }, (_, i) => ({ ...value.version!.evidence[0], id: 'e' + i, label: '依据' + (i + 1) }))
+  value.version!.summary.lab.results = Array.from({ length: 23 }, (_, i) => ({ ...result, name: '项目' + (i + 1), outcome: i === 22 ? 'FAIL' as const : 'PASS' as const }))
+  const client = { request: vi.fn().mockResolvedValue(value), organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient
+  render(<QualityReportDetail client={client} company="A" reportId="report" onBack={vi.fn()} onEvidence={vi.fn()} />)
+  expect(await screen.findByText('依据20')).toBeInTheDocument(); expect(screen.queryByText('依据21')).toBeNull()
+  fireEvent.click(within(screen.getByRole('navigation', { name: '资料依据翻页', hidden: true })).getByRole('button', { name: '第 2 页', hidden: true }))
+  expect(screen.getByText('依据21').closest('li')).toHaveAttribute('value', '21')
+  expect(screen.queryByRole('cell', { name: '项目23', hidden: true })).toBeNull()
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: '产品检测结果', hidden: true })).getByRole('radio', { name: '不符合 1', hidden: true }))
+  expect(screen.getByRole('cell', { name: '项目23', hidden: true })).toBeInTheDocument(); expect(screen.queryByRole('cell', { name: '项目1', hidden: true })).toBeNull()
+})

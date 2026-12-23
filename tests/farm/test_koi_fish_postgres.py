@@ -403,6 +403,18 @@ def test_list_pages_join_to_full_natural_order(koi_clients, koi_unit, fresh):
     assert len(listing(koi_clients.admin, "?limit=100")["items"]) == 8
 
 
+def test_list_sorts_put_unknown_last(koi_clients, koi_unit, fresh):
+    for code, year in (("K-1", 2022), ("K-2", None), ("K-3", 2024)):
+        create(koi_clients.admin, koi_unit, code=code, **({"birth_year": year} if year else {}))
+
+    def codes(sort):
+        return [i["code"] for i in listing(koi_clients.admin, f"?sort={sort}")["items"]]
+
+    assert codes("birth_year") == ["K-1", "K-3", "K-2"] and codes("-birth_year") == ["K-3", "K-1", "K-2"]
+    assert codes("-photo") == codes("length") == ["K-1", "K-2", "K-3"]
+    assert koi_clients.admin.get(ORG_PATH + "/koi/fish?sort=code_or_1").status_code == 422
+
+
 def test_list_default_batch_is_50(koi_clients, koi_unit, fresh):
     with owner() as c:
         c.cursor().executemany(

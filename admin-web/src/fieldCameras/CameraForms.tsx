@@ -1,8 +1,9 @@
 // 摄像头的登记和设置：相机、视角、样本树、拍照计划；公司负责人另有存证。
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Button, Dialog, NumberField, Pill, Segmented, Select, Switch, Tabs, tabPanelProps, TextField } from '../design'
+import { Button, Dialog, ListFrame, NumberField, Pill, Segmented, Select, Switch, Tabs, tabPanelProps, TextField } from '../design'
 import { activeCameras, cameraError, isRejected, KIND_LABEL, minuteText, uploadTreePhoto, useMedia, type Camera, type CameraApi, type CameraBox, type CameraKind, type CameraSection, type CameraView, type CameraWrite, type PickedPhoto, type SampleTree, type Schedule } from './api'
 import { EvidenceTab } from './EvidenceTab'
+import { useViewList } from './viewList'
 
 type Shared = { api: CameraApi; section: CameraSection; onSaved: () => void }
 const SLOTS = [1, 2, 3, 4]
@@ -185,6 +186,7 @@ export function CameraSettings({ api, section, canEdit, onSaved }: Shared & { ca
   const [editing, setEditing] = useState<Editing>(null), [notice, setNotice] = useState('')
   const boxes = section.boxes.filter(box => activeCameras(box).length)
   const cameras = boxes.flatMap(box => activeCameras(box).map(camera => ({ box, camera })))
+  const views = useViewList('cameras.settings.views', section.unit.unit_id, section.views)
   const open = (next: Editing) => { setNotice(''); setEditing(next) }
   const close = () => setEditing(null)
   const saved = () => { setNotice('已保存。'); onSaved() }
@@ -198,8 +200,8 @@ export function CameraSettings({ api, section, canEdit, onSaved }: Shared & { ca
         {section.boxes.length ? <Button variant="primary" onClick={() => open({ type: 'camera' })}>登记相机</Button> : <p>这个基地还没有盒子，装好盒子后再登记相机。</p>}
       </>}
       {tab === 'view' && <>
-        {section.views.map(view => { const owner = cameras.find(row => row.camera.camera_id === view.camera_id); return <div className="field-cameras-row" key={view.view_id}><strong>{view.name}</strong><span>{view.camera_no}号相机{view.preset_no != null && ` 预置位${view.preset_no}`}{!view.active && <Pill>已停用</Pill>}{view.adjusted_at && <span>方向最后调整：{minuteText(view.adjusted_at)}</span>}</span>{owner ? <Button size="sm" onClick={() => open({ type: 'view', view })}>修改</Button> : <Pill>相机已拆</Pill>}</div> })}
-        {cameras.length ? <Button variant="primary" onClick={() => open({ type: 'view' })}>添加视角</Button> : <p>请先登记相机。</p>}
+        <ListFrame list={views} label="视角" unit="个" search="视角名称" sortable end={cameras.length > 0 && <Button variant="primary" onClick={() => open({ type: 'view' })}>添加视角</Button>}>{views.rows.map(view => { const owner = cameras.find(row => row.camera.camera_id === view.camera_id); return <div className="field-cameras-row" key={view.view_id}><strong>{view.name}</strong><span>{view.camera_no}号相机{view.preset_no != null && ` 预置位${view.preset_no}`}{!view.active && <Pill>已停用</Pill>}{view.adjusted_at && <span>方向最后调整：{minuteText(view.adjusted_at)}</span>}</span>{owner ? <Button size="sm" onClick={() => open({ type: 'view', view })}>修改</Button> : <Pill>相机已拆</Pill>}</div> })}</ListFrame>
+        {!cameras.length && <p>请先登记相机。</p>}
       </>}
       {tab === 'tree' && <>
         {section.sample_trees.map(tree => <div className="field-cameras-row" key={tree.tree_id}><strong>{tree.code} {tree.name}</strong><span>{tree.note}{tree.status === 'INACTIVE' && <Pill>已停用</Pill>}</span><Button size="sm" onClick={() => open({ type: 'tree', tree })}>修改</Button></div>)}

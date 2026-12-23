@@ -30,12 +30,18 @@ Object.assign(adminApi, { mode: 'api', read: async (path: string) => {
   if (path.startsWith('/alerts/')) { const id = decodeURIComponent(path.split('/')[2]); return { alert_id: id, status: 'ACKNOWLEDGED', message: long('后台登录异常：同一账号 10 分钟内连续多次密码错误，已临时锁定 30 分钟', 0), version: 4, disposition_conclusion: '已联系账号本人确认为误输入，已重置密码并开启双重验证。', disposition_evidence_ref: '工单 OPS-2026-11-18-0042（示例基地 IT 值班记录）' } }
   if (path.startsWith('/system/jobs/')) return { status: 'SUCCEEDED', input_hash: 'a3f1c9e0b7d24f6a8c1e5b9d0f2a4c6e8b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a', version: 2 }
   throw new Error('本机样张未提供此接口：' + path)
+}, readPage: async (path: string) => {
+  const query = new URL(path, 'http://local').searchParams, limit = Number(query.get('limit')), from = Number(query.get('cursor') ?? query.get('offset') ?? 0)
+  const rows = path.startsWith('/alerts')
+    ? alerts.map(row => ({ alert_id: row.id, station_id: row.stationCode, severity: { 高: 'HIGH', 中: 'MEDIUM', 低: 'LOW' }[row.severity], message: row.title, status: row.status === '已缓解' ? 'RESOLVED' : 'OPEN', source_type: row.source, version: row.version }))
+    : audit.map(row => ({ event_id: row.id, occurred_at: row.at, action: row.action, actor_hint: row.actor, target_hint: row.target, result: row.result, source_type: row.source }))
+  return { data: rows.slice(from, from + limit), nextCursor: from + limit < rows.length ? String(from + limit) : null, total: rows.length }
 }, mutate: async () => { throw new Error('本机样张不支持写入') } })
 const titles: Record<typeof page, string> = { security: '系统安全事件', health: '系统健康', recovery: '备份恢复与外部对接', audit: '系统审计' }
 function Local() {
   const [detail, setDetail] = useState<SystemDetail | null>(null)
   return <LocalShell page={page as AdminPage} title={titles[page]}>
-    {page === 'security' && <AlertWorkspace alerts={alerts} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => undefined} />}
+    {page === 'security' && <AlertWorkspace alerts={alerts} roles={['PLATFORM_SUPER_ADMIN']} />}
     {page === 'health' && <HealthPage health={health} />}
     {page === 'recovery' && <RecoveryPage items={recovery} jobs={jobs} roles={["PLATFORM_SUPER_ADMIN"]} onRefresh={() => undefined} onDetail={setDetail} />}
     {page === 'audit' && <AuditPage audit={audit} />}

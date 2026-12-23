@@ -38,7 +38,8 @@ function drawPage(title: string): Promise<Blob> {
   return new Promise(resolve => canvas.toBlob(blob => resolve(blob!), 'image/png'))
 }
 
-export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: number } = {}): StockTransport {
+/** bulk：再多造几十张单、几百台设备，看长列表用；测试里核对具体编号的不带。 */
+export function createDemoStockTransport({ readingMs = 6000, bulk = true }: { readingMs?: number; bulk?: boolean } = {}): StockTransport {
   let serial = 0
   const id = (kind: string) => `demo-${kind}-${++serial}`
   const now = () => new Date().toISOString()
@@ -168,14 +169,41 @@ export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: num
     return doc
   }
 
-  // 开场：几批存货、几张出库单、两份待核对的单据
   const blank = { contract_no: null, total_amount: null, note: null, document_id: null }
+  const PHOTO = (file_no: number) => ({ file_no, content_type: 'image/png', byte_size: 900_000 })
+  const pad = (value: number) => String(value).padStart(2, '0')
+  if (bulk) {
+    const BUILT: Array<[Kind, string]> = [['PROBE', '示例水质探头'], ['PROBE', '示例气象探头'], ['CAMERA', '示例枪机'], ['BOX', '示例盒子'], ['PART', '示例接头']]
+    for (let i = 1; i <= 20; i += 1) { const [kind, name] = BUILT[i % BUILT.length]; models.push(model(`m-x${i}`, kind, `${name} ${i} 型`, `示例厂家 ${i % 4 + 1}`, kind === 'PART' ? '个' : '台')) }
+    for (let i = 1; i <= 24; i += 1) companies.push({ organization_id: `demo-org-${i}`, name: `示例养殖公司 ${pad(i)}`, status: 'ACTIVE' })
+    for (let i = 1; i <= 36; i += 1) customers.push({ customer_id: `demo-c${i}`, name: `示例客户 ${pad(i)}`, phone: i % 3 ? `000-0000-00${pad(i)}` : null, organization_id: null, organization_name: null, device_count: 0, version: 1 })
+    // 早几个月的进货和出库，日期从早到晚；第一张进货单有 260 台，第一张出库单有 120 台
+    const waiting: string[] = []
+    for (let i = 0; i < 36; i += 1) {
+      const slip = receive({ ...blank, received_on: `2026-${pad(1 + Math.floor(i / 4))}-${pad(3 + i % 4 * 7)}`, supplier: `示例供应商 ${i % 6 + 1}`, contract_no: i % 3 ? `HT-示例-${pad(i)}` : null, lines: [
+        { model_id: `m-x${i % 20 + 1}`, quantity: String(i ? 6 + i % 9 : 260), unit_price: i % 5 ? `${120 + i * 7}.00` : null }, { model_id: `m-x${(i + 7) % 20 + 1}`, quantity: String(4 + i % 5), unit_price: `${80 + i * 3}.50` },
+      ] })
+      waiting.push(...slip.lines.flatMap(line => line.device_codes))
+    }
+    for (let i = 0; i < 48; i += 1) ship({ ...blank, recipient: i % 3 ? { customer_id: `demo-c${i % 36 + 1}` } : { organization_id: `demo-org-${i % 24 + 1}` }, method: i % 4 ? 'RETAIL' : 'CONTRACT', contract_no: i % 4 ? null : `XS-示例-${pad(i)}`, shipped_on: `2026-${pad(10 + Math.floor(i / 28))}-${pad(1 + i % 28)}`,
+      lines: waiting.splice(0, i ? 2 + i % 6 : 120).map(device_code => ({ device_code, unit_price: i % 7 ? `${300 + i * 10}.00` : null })) })
+  }
+  // 开场：几批存货、几张出库单、两份待核对的单据
   receive({ ...blank, received_on: '2026-11-20', supplier: '供应商乙', lines: [{ model_id: 'm-ed2', quantity: '20', unit_price: null }, { model_id: 'm-do', quantity: '12', unit_price: '260.00' }, { model_id: 'm-wire', quantity: '200', unit_price: '2.30' }] })
   receive({ ...blank, received_on: '2026-12-02', supplier: '供应商甲', contract_no: 'HT-2026-011', total_amount: '14100.00', lines: [{ model_id: 'm-soil', quantity: '30', unit_price: '380.00' }, { model_id: 'm-ptz', quantity: '3', unit_price: '900.00' }] })
   ship({ ...blank, recipient: { organization_id: 'demo-a' }, method: 'CONTRACT', contract_no: 'XS-2026-001', shipped_on: '2026-12-05', total_amount: '8000.00', lines: [...['B2611-0001', 'B2611-0002', 'T2611-0001', 'T2611-0002'].map(device_code => ({ device_code, unit_price: null })), { model_id: 'm-wire', quantity: '80', unit_price: '3.00' }] })
   ship({ ...blank, recipient: { customer_id: 'demo-r1' }, method: 'RETAIL', shipped_on: '2026-12-08', lines: [{ device_code: 'C2612-0001', unit_price: '1200.00' }] })
   move(stateOf('T2612-0030'), 'DAMAGED', 'DAMAGE', '外壳摔裂')
-  const PHOTO = (file_no: number) => ({ file_no, content_type: 'image/png', byte_size: 900_000 })
+  if (bulk) {
+    for (let i = 1; i <= 14; i += 1) addDocument(i % 2 ? 'RECEIPT' : 'SHIPMENT', i % 3 ? { state: 'FAILED', error_code: 'STOCK_RECOGNITION_FAILED', files: [PHOTO(1)] } : { files: [PHOTO(1)] })
+    for (let i = 1; i <= 8; i += 1) addDocument('RECEIPT', { state: 'READY', files: [PHOTO(1)], recognized: { ...RECEIPT_READ, party_name: `示例供应商 ${i}`, contract_no: `HT-示例待核对-${i}` } })
+    // 一份 36 行的单据：对不上型号的散在各页
+    const usual = models.filter(row => row.status === 'ACTIVE')
+    addDocument('RECEIPT', { state: 'READY', files: [PHOTO(1)], recognized: {
+      ...RECEIPT_READ, party_name: '示例长单供应商', contract_no: 'HT-示例-长单', total_amount: '7200.00', unclear: ['lines.33.unit_price'], pages: [{ file_no: 1, page_no: 1, ok: true }],
+      lines: Array.from({ length: 36 }, (_, i) => { const known = usual[i % usual.length], miss = i === 13 || i === 27; return { page_no: 1, name: miss ? `没见过的设备 ${i + 1}` : known.name, kind: known.kind, manufacturer: miss ? null : known.manufacturer, quantity: '2', unit: known.unit, unit_price: '100.00', amount: '200.00', serials: [] } }),
+    } })
+  }
   addDocument('RECEIPT', { state: 'FAILED', error_code: 'STOCK_RECOGNITION_FAILED', files: [PHOTO(1)] })
   addDocument('RECEIPT', { state: 'READY', files: [PHOTO(1), PHOTO(2)], recognized: RECEIPT_READ })
   addDocument('SHIPMENT', { state: 'READY', files: [PHOTO(1)], recognized: SHIPMENT_READ })

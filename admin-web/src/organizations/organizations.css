@@ -2,15 +2,21 @@
  * 公司管理（清透数据）：其余版面沿用 org-access.css；这里只写公司表格内的名称链接与“更多”展开区。
  * 只用 tokens.css 变量与设计断点 640。
  */
-.org-page .org-link {
+.org-page :is(.org-link, .org-who) {
   display: inline; min-height: 0; max-width: 100%; margin: 0; padding: 0; border: 0; border-radius: var(--r-6);
   background: transparent; color: var(--accent-strong); font: inherit; font-weight: var(--fw-semibold); text-align: left; cursor: pointer;
 }
-.org-page .org-link > span { word-break: normal; overflow-wrap: anywhere; }
-.org-page .org-link:hover { text-decoration: underline; }
-.org-page .org-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.org-page :is(.org-link, .org-who) > span { word-break: normal; overflow-wrap: anywhere; }
+.org-page .org-who { font-weight: inherit; }
+.org-page :is(.org-link, .org-who):hover { text-decoration: underline; }
+.org-page :is(.org-link, .org-who):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .org-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-8); min-width: 0; }
-.org-more { flex: 1 1 100%; min-width: 0; }
+/* 一行放得下；展开后内容铺在这一行下面，向左占到够用的宽度 */
+.org-more { flex: 1 1 0; min-width: 56px; }
+.org-more[open] { flex-basis: 100%; }
+.org-more__panel { --panel: 26rem; display: grid; justify-items: start; gap: var(--sp-8); box-sizing: border-box; width: var(--panel); margin-left: calc(100% - var(--panel)); }
+.org-more__panel > .ds-mutation { width: 100%; }
+.org-page tr:has(.org-more[open]) > td { vertical-align: top; }
 /* “更多”：整行都能点（以前只有“更多”两个字能点，点在同一行的空白处没有反应），左侧小三角表示可展开 */
 .org-more > summary {
   display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 32px; padding: var(--sp-4) 0;
@@ -70,12 +76,11 @@
 
 /* 刚开通的公司：名单里高亮 2 秒 */
 .org-page tr:has(.org-link[data-fresh]) > td { background: var(--accent-weak); transition: background-color .2s ease; }
-.org-page .org-sa-count { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .done-card__mark, .done-card__mark svg { animation: none; }
   .org-page tr > td { transition: none; }
 }
-/* 公司行的“AI 分析报告：已开通 / 未开通”与开通 / 关闭按钮（只有平台超级管理员看得到） */
+/* 公司表“AI 分析报告”一列：已开通 / 未开通与开通 / 关闭按钮（只有平台超级管理员看得到） */
 .org-ai-access { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); min-height: 32px; font-size: var(--fs-13); color: var(--ink); }
 .org-ai-access__warn { color: var(--warn-ink); font-weight: var(--fw-medium); }

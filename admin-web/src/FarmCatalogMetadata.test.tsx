@@ -39,7 +39,7 @@ openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '饲料与仓库' }))
   const summary = screen.queryByText('仓库与饲料档案'); if (summary) fireEvent.click(summary)
 }
-const row = (name: string) => within(screen.getByText(name).closest('.farm-resource-row') as HTMLElement)
+const row = (name: string) => within(screen.getByText(name).closest('tr') as HTMLElement)
 
 it('名称保存丢响应时锁外层并用同命令重试，随后停用恢复均按新版本提交', async () => {
   await open(); fireEvent.click(row('原仓库').getByRole('button', { name: '修改仓库名称' }))

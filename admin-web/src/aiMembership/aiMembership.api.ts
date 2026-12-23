@@ -26,7 +26,7 @@ export interface MembershipOverview {
   // 接口另带 pending_orders；页面统一用“我的申请”列表（/orders）一处来源，不读这一项
 }
 export interface MembershipObject {
-  unit_id: string; name: string; unit_type: 'POND' | 'FIELD'; verified: boolean
+  unit_id: string; name: string; station_name?: string | null; unit_type: 'POND' | 'FIELD'; verified: boolean
   category_code: string | null; category_name: string | null; area_value: string | number | null; area_unit: string | null
   units: number | null; monthly_fen: number | null; entitled: boolean; entitled_until: string | null
 }

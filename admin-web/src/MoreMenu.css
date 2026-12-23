@@ -1,6 +1,7 @@
 .more-menu { position: relative; }
 .more-menu .ds-btn svg { width: 18px; height: 18px; fill: currentColor; }
-.more-menu [role="menu"] { position: absolute; z-index: 5; top: calc(100% + var(--sp-4)); right: 0; width: max-content; min-width: 168px; padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); box-shadow: var(--shadow-2); }
+.more-menu [role="menu"] { position: absolute; z-index: 6; top: calc(100% + var(--sp-4)); right: 0; width: max-content; min-width: 168px; padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); box-shadow: var(--shadow-2); }
+.more-menu [role="menu"].is-up { top: auto; bottom: calc(100% + var(--sp-4)); }
 .admin-app .more-menu [role="menuitem"] { display: block; width: 100%; min-height: 40px; padding: 0 var(--sp-12); border: 0; border-radius: var(--r-6); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .admin-app .more-menu [role="menuitem"]:hover { background: var(--row-hover); }
 .admin-app .more-menu [role="menuitem"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }

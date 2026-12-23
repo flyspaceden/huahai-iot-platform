@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { PageHeader, Tabs, ToastProvider, tabPanelProps } from '../design'
+import { confirmLeave } from '../companySelection'
 import { billingErrorText, fetchFeatures, fetchModels } from './billing.api'
 import FeaturesTab from './FeaturesTab'
 import ModelsTab from './ModelsTab'
@@ -47,7 +48,7 @@ function BillingContent({ companyNames }: { companyNames: ReadonlyMap<string, st
     <section className="billing-page">
       <PageHeader eyebrow="人员与公司 · 平台" title="AI 用量与成本"
         description="各功能调用大模型的次数和成本。成本按调用当时登记的单价计算，单位是元；改单价不影响之前的用量。" />
-      <Tabs items={TABS} value={tab} onChange={key => setTab(key as TabKey)} label="AI 用量与成本" idPrefix="billing" />
+      <Tabs items={TABS} value={tab} onChange={key => { if (key !== tab && confirmLeave('换一栏')) setTab(key as TabKey) }} label="AI 用量与成本" idPrefix="billing" />
       <div {...tabPanelProps('billing', tab)} className="billing-panel">
         {tab === 'usage' && <UsageTab companyNames={companyNames} models={models.data} features={features.data} onGoModels={() => setTab('models')} />}
         {tab === 'models' && <ModelsTab state={models} onReload={reloadModels} />}

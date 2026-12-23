@@ -20,7 +20,7 @@ from huahai_iot_admin import (
     hash_admin_password,
 )
 from huahai_iot_admin.api import API_PREFIX, SESSION_COOKIE
-from huahai_iot_admin.models import AdminSession
+from huahai_iot_admin.models import AdminSession, AlertStatus
 from huahai_iot_admin.security import token_hash
 
 ORIGIN = "https://admin.test"
@@ -750,3 +750,40 @@ def test_preexisting_generic_approval_cannot_cancel_a_farm_managed_batch():
                                         at=NOW, command=command)
     assert rejected.value.reason_code == "BATCH_FARM_WORKFLOW_REQUIRED"
     assert repo.get_batch("BATCH-A").status.value == "ACTIVE"
+
+
+def test_security_alerts_by_page_number_put_open_and_severe_first_and_stay_in_scope():
+    repo = repository()
+    rows = [
+        ("c", "WARNING", "OPEN", None),
+        ("d", "CRITICAL", "ACKNOWLEDGED", None),
+        ("e", "CRITICAL", "OPEN", None),
+        ("f", "LOW", "RESOLVED", NOW - timedelta(days=2)),
+        ("g", "LOW", "SUPPRESSED", NOW - timedelta(days=1)),
+    ]
+    for name, severity, status, at in rows:
+        repo._alerts[f"alert-{name}"] = AlertRecord(
+            f"alert-{name}", "station-a", "LOGIN", severity, f"事件{name}", "DEVICE", AlertStatus(status),
+            resolved_at=at if status == "RESOLVED" else None,
+            suppressed_at=at if status == "SUPPRESSED" else None)
+    viewer, headers = client(repo, "viewer-a")
+
+    def read(query):
+        response = viewer.get(f"{API_PREFIX}/alerts?{query}", headers=headers)
+        return [row["alert_id"][-1] for row in response.json()["data"]], response.headers.get("X-Total-Count")
+
+    # 别的基地的 alert-b 不出现、也不算进总数
+    assert read("offset=0&limit=3") == (["e", "a", "c"], "6")
+    assert read("offset=3&limit=3") == (["d", "g", "f"], "6")
+    assert read("offset=0&severity=CRITICAL,HIGH&status=OPEN") == (["e", "a"], "2")
+    assert read("offset=0&q=事件G") == (["g"], "1")
+    assert read("offset=0&station_id=station-b") == ([], "0")
+    assert viewer.get(f"{API_PREFIX}/alerts?offset=0&cursor=YQ", headers=headers).status_code == 422
+    # 旧的游标读法：库里给的顺序是乱的，也不漏不重
+    repo.list_alerts = lambda: [repo._alerts[f"alert-{name}"] for name in "fgabcde"]
+    seen, cursor = [], ""
+    while cursor is not None:
+        page = viewer.get(f"{API_PREFIX}/alerts?limit=2{cursor}", headers=headers)
+        seen += [row["alert_id"][-1] for row in page.json()["data"]]
+        cursor = f"&cursor={page.headers['X-Next-Cursor']}" if "X-Next-Cursor" in page.headers else None
+    assert seen == list("acdefg")

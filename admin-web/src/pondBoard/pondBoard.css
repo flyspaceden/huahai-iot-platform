@@ -60,7 +60,7 @@
 .board-drawer .board-pond__stock { margin: 0; font-size: var(--fs-28); }
 .board-timeline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .board-timeline > li {
-  display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) fit-content(50%); align-items: baseline; gap: var(--sp-4) var(--sp-12);
+  display: grid; grid-template-columns: minmax(6.5rem, max-content) minmax(0, 1fr) fit-content(50%); align-items: baseline; gap: var(--sp-4) var(--sp-12);
   padding: var(--sp-8) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-14);
 }
 .board-timeline .board-time { color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -91,6 +91,13 @@
   .board-timeline :is(.board-note, .board-flag) { grid-column: 1 / -1; }
   .board-reconcile { grid-template-columns: minmax(0, 1fr); }
   .board-review__foot > .ds-btn { flex: 1 1 100%; }
+}
+
+/* 待核销喂料一笔一行：左边哪口塘哪一笔，右边选批号；选的是什么框里写着，标签只留给读屏 */
+.board-feeds { gap: var(--sp-8); }
+.board-feeds .ds-field .ds-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (min-width: 901px) {
+  .board-feeds .ds-card { display: grid; grid-template-columns: minmax(220px, 2fr) minmax(0, 3fr); align-items: center; gap: var(--sp-24); padding: var(--sp-12) var(--sp-16); }
 }
 
 /* 操作结果提示（role=status） */

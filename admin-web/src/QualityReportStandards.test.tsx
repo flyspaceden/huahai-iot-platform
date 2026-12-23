@@ -83,7 +83,7 @@ it('新增不预填国家阈值、实施日期或核实状态', async () => {
 it('标准分类在服务端过滤分页，不把当前一页当全部类别', async () => {
   const h = fixture(); render(<QualityReportStandards client={h.client} company="A" options={options} onPendingChange={vi.fn()} />)
   fireEvent.change(screen.getByLabelText('标准类别'), { target: { value: 'PRODUCT' } })
-  await waitFor(() => expect(h.request).toHaveBeenCalledWith('/organizations/A/report-standards?limit=50&category=PRODUCT', 'GET', undefined, expect.any(AbortSignal)))
+  await waitFor(() => expect(h.request).toHaveBeenCalledWith('/organizations/A/report-standards?limit=20&offset=0&sort=number&category=PRODUCT', 'GET', undefined, expect.any(AbortSignal)))
 })
 it('维护现有依据保留精确小数、未知值和条款，独立配置且无需复核', async () => {
   const h = fixture(); render(<QualityReportStandards client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit()

@@ -1,7 +1,7 @@
 // 探头型号：公司提的在最上面，中间是平台名单，下面是各公司自己加的，没核对完的草稿收在最后。
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { pickCompany, rememberedCompany, switchCompany, useMyCompanies, useSelectedCompanyId, useUnsavedGuard } from '../companySelection'
-import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Table } from '../design'
+import { Button, EmptyState, ErrorState, ListFrame, Loading, PageHeader, Pill, Select, Table, useListView } from '../design'
 import { day, when } from '../devices/box/Line'
 import { DialogForm } from '../devices/dialogs/shared'
 import { devicesApi, type ModelRequest, type PlatformModel } from '../devices/devices.api'
@@ -33,6 +33,14 @@ export function ProbeModels({ userId }: { userId?: string }) {
     }, reason => { if (live) setError(plainError(reason, '探头型号没有读取成功。')) })
     return () => { live = false }
   }, [revision])
+  const list = useListView(data?.models, {
+    id: 'probe.models', text: row => [row.display_name, row.model_name, row.manufacturer, measures(row.template, data!.metrics)],
+    filters: {
+      use: { all: '全部用处', kind: 'chips', of: row => row.use_kind, options: Object.entries(USE_KINDS).map(([value, label]) => ({ value, label })) },
+      status: { all: '全部状态', of: row => row.status, options: [{ value: 'LISTED', label: '公司能选' }, { value: 'HIDDEN', label: '公司选不到' }] },
+    },
+    sorts: { name: { label: '测什么', of: row => row.display_name }, model: { label: '型号', of: row => row.model_name }, in_use: { label: '在用', of: row => row.in_use, first: 'desc' } },
+  })
   const reload = () => setRevision(value => value + 1)
   const done = (message = '') => { setOpened(null); setStarting(null); setNotice(message); reload() }
   // 被拒绝过的多半是名单已经变了
@@ -52,14 +60,14 @@ export function ProbeModels({ userId }: { userId?: string }) {
           <div className="ops-model">{item.note && <span>{item.note}</span>}<span className="devices-muted">{[item.organization.name, item.requested_by_name, day(item.created_at)].filter(Boolean).join(' / ')}</span></div>
           <Button size="sm" variant="primary" className="devices-row__action" aria-label={`处理：${item.model_name}`} onClick={() => open({ kind: 'REQUEST', request: item })}>处理</Button>
         </li>)}</ul></section>}
-      <Table<PlatformModel> caption="平台名单" rows={data.models} rowKey={modelKey} emptyText="平台名单里还没有型号" columns={[
+      <ListFrame list={list} label="平台型号" unit="种" search="名字、型号、厂家、能测的项目"><Table<PlatformModel> caption="平台名单" rows={list.rows} list={list} rowKey={modelKey} emptyText="平台名单里还没有型号" columns={[
         { key: 'name', title: '测什么', minWidth: 150, render: row => <div className="ops-model"><strong>{row.display_name}</strong>{row.status === 'HIDDEN' && <span><Pill>公司选不到</Pill></span>}</div> },
         { key: 'model', title: '型号', minWidth: 160, render: row => <div className="ops-model"><span>{modelText(row)}</span><span className="devices-muted">{row.manufacturer}</span></div> },
         { key: 'use', title: '用在哪', width: 90, render: row => USE_KINDS[row.use_kind] },
         { key: 'measures', title: '能测的项目', minWidth: 180, render: row => measures(row.template, data.metrics) },
         { key: 'in_use', title: '在用', width: 90, render: row => `${row.in_use} 只` },
         { key: 'edit', title: '操作', width: 80, render: row => <Button size="sm" variant="text" aria-label={`改：${row.display_name}`} onClick={() => open({ kind: 'EDIT', model: row })}>改</Button> },
-      ]} />
+      ]} /></ListFrame>
       <CompanyModels org={org} userId={userId} mine={mine} revision={revision} data={data} onAdd={model => open({ kind: 'ADD', model })} draftView={draftView.current} onDraft={draftId => begin({ org, draftId })} />
     </>}
     {opened?.kind === 'REQUEST' && data && <HandleRequest request={opened.request} models={data.models} onNew={() => begin({ org: opened.request.organization.id, request: opened.request })} onClose={close} onDone={done} />}

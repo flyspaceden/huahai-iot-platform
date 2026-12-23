@@ -129,11 +129,53 @@ def digest(value):
 
 
 def items(rows):
+    total = getattr(rows, "total", None)
     return {
         "items": list(rows),
         "next_cursor": getattr(rows, "next_cursor", None),
         "has_more": getattr(rows, "has_more", False),
+        # 只有按页码取的列表才有总数，见 Tx.listing
+        **({} if total is None else {"total": total}),
     }
+
+
+def numbered(tx):
+    """请求带 offset（要按页码取）时给 (每页几条, 从第几条起)，否则 None。"""
+    pagination = getattr(tx, "pagination", None)
+    if not pagination or "offset" not in pagination[3]:
+        return None
+    offset = str(pagination[3]["offset"])
+    if pagination[1] or not re.fullmatch(r"[0-9]{1,7}", offset):
+        fail("VALIDATION_FAILED", "页码无效", 422)
+    return tx._page_limit(pagination[2]), int(offset)
+
+
+def narrow(*conditions):
+    """列表筛选：每条是 (SQL 片段, 值…)，请求里没给（值为 None）的整条不要。
+    返回 (接在 WHERE 后面的 SQL, 参数)。"""
+    used = [(sql, values) for sql, *values in conditions if values[0] is not None]
+    return "".join(f" AND {sql}" for sql, _ in used), [value for _, values in used for value in values]
+
+
+def by_number(column):
+    """名称、编号列按里面的数字大小排，“2号塘”在“10号塘”前面：每段数字都补零到 12 位再比。给 listing 的 sorts 用。"""
+    padded = rf"regexp_replace(q.{column},'([0-9]+)','000000000000\1','g')"
+    return rf"regexp_replace({padded},'0*([0-9]{{12}})(?![0-9])','\1','g')"
+
+
+def like(text, times=1):
+    """搜索词变成 ILIKE 的样式（% 和 _ 按原字算），重复 times 次；没填就全是 None。"""
+    text = (text or "").strip()
+    if len(text) > 64:
+        fail("VALIDATION_FAILED", "搜索内容太长，请缩短", 422)
+    return [("%" + re.sub(r"([\\%_])", r"\\\1", text) + "%") if text else None] * times
+
+
+def day_range(column, date_from, date_to):
+    """起止日期（含两头）两条筛选，给 narrow 用。"""
+    if date_from and date_to and date_from > date_to:
+        fail("VALIDATION_FAILED", "开始日期不能晚于结束日期", 422)
+    return (f"{column}>=%s", date_from), (f"{column}<=%s", date_to)
 
 
 def effective_photo(row):
@@ -202,7 +244,32 @@ class Tx:
     def all(self, sql, params=()):
         return self.connection.execute(sql, params).fetchall()
 
-    def page(self, sql, params=(), *, id_key=None):
+    def listing(self, sql, params=(), *, id_key, sorts, default, time_key=None):
+        """给人翻的列表：请求带 offset 就按页码取，附总数，可换排序；不带的照旧走游标（page），
+        老页面和旧版小程序不受影响。
+        sorts：{请求里的名字: 查询结果的列名，或 by_number(列名)}；default 和请求的 sort 前面加 - 是倒序。
+        空值不论正反都排最后；同值再按 id_key 排，翻页不重不漏。"""
+        window = numbered(self)
+        if window is None:
+            return self.page(sql, params, id_key=id_key, time_key=time_key)
+        if self.org:
+            self.membership()
+        limit, offset = window
+        sort = self.pagination[3].get("sort") or default
+        column, direction = sorts.get(sort.removeprefix("-")), "DESC" if sort.startswith("-") else "ASC"
+        if column is None:
+            fail("VALIDATION_FAILED", "排序方式无效", 422)
+        query = re.sub(r"\s+LIMIT\s+200\s*$", "", sql.strip(), flags=re.I)
+        total = self.one(f"SELECT count(*) AS n FROM ({query}) q", params)["n"]
+        key = column if "(" in column else f"q.{column}"
+        rows = self.all(
+            f"SELECT * FROM ({query}) q ORDER BY {key} {direction} NULLS LAST,q.{id_key} {direction}"
+            " LIMIT %s OFFSET %s",
+            [*params, limit, offset],
+        )
+        return PageRows(rows, None, offset + len(rows) < total, total)
+
+    def page(self, sql, params=(), *, id_key=None, time_key=None):
         pagination = getattr(self, "pagination", None)
         if pagination is None:
             return self.all(sql, params)
@@ -244,7 +311,7 @@ class Tx:
         )
         if id_key is None:
             return self.all(sql, params)
-        time_key = next(
+        time_key = time_key or next(
             (
                 name
                 for name in ["occurred_at", "created_at", "received_at", "start_date", "joined_at"]
@@ -290,14 +357,18 @@ class Tx:
         )
         return self.finish_page(rows, keys, key, limit, binding)
 
-    def pagination_state(self, query, params=()):
-        key, raw_cursor, requested_limit, filters = self.pagination
+    def _page_limit(self, requested):
         try:
-            limit = int(requested_limit or 50)
+            limit = int(requested or 50)
         except (ValueError, TypeError):
             fail("VALIDATION_FAILED", "分页大小无效", 422)
         if not 1 <= limit <= 200:
             fail("VALIDATION_FAILED", "分页大小必须在1至200之间", 422)
+        return limit
+
+    def pagination_state(self, query, params=()):
+        key, raw_cursor, requested_limit, filters = self.pagination
+        limit = self._page_limit(requested_limit)
         scopes = (
             sorted(self.insurer_units)
             if getattr(self, "insurer_units", None) is not None
@@ -1124,8 +1195,8 @@ class PostgresFarmRepository:
                         "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY" if read_only
                         else "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
                     )
-                    if read_only:
-                        connection.execute("SET LOCAL jit=off")
+                    # 网页的查询都很短，数据一多就触发 JIT 编译，反而每条多等半秒到一秒多
+                    connection.execute("SET LOCAL jit=off")
                     connection.execute(
                         """SELECT
 set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),set_config('farm.token_hash',%s,true),set_config('farm.admin_id',%s,true),set_config('farm.insurer_id',%s,true)""",
@@ -1325,7 +1396,8 @@ status='ACTIVE'""",
 
 
 class PageRows(list):
-    def __init__(self, rows, next_cursor=None, has_more=False):
+    def __init__(self, rows, next_cursor=None, has_more=False, total=None):
         super().__init__(rows)
         self.next_cursor = next_cursor
         self.has_more = has_more
+        self.total = total

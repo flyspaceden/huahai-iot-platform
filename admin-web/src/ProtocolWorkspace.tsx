@@ -2,8 +2,8 @@ import Identifier from './Identifier'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminApi } from './api'
-import type { AdminSnapshot } from './types'
-import { Button, Drawer, Checkbox, PageHeader, Pill, Select, Table, TextField, Textarea, Toolbar } from './design'
+import type { AdminSnapshot, ProtocolChange, ProtocolMetric } from './types'
+import { Button, Drawer, Checkbox, ListFrame, PageHeader, Pill, Select, Table, TextField, Textarea, useListView } from './design'
 import { statusTone } from './statusTone'
 import './governance.css'
 
@@ -34,7 +34,6 @@ function metadataText(value: unknown, depth = 0): string { if (depth > 4) return
 function useAlive() { const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false } }, []); return alive }
 
 export default function ProtocolWorkspace({ data, roles, onRefresh }: { data: AdminSnapshot; roles: string[]; onRefresh: () => void }) {
-  const [search, setSearch] = useState(''), [page, setPage] = useState(0), [requestPage, setRequestPage] = useState(0)
   const [opened, setOpened] = useState<{ kind: 'editor'; action: Action; code?: string } | { kind: 'request'; id: string } | null>(null)
   const [notice, setNotice] = useState('')
   const permission = usePermissionCheck()
@@ -44,29 +43,41 @@ export default function ProtocolWorkspace({ data, roles, onRefresh }: { data: Ad
     if (opened?.kind === 'request' && !data.protocolChanges.some(item => item.id === opened.id)) setOpened(null)
     if (opened?.kind === 'editor' && opened.code && !data.protocolMetrics.some(item => item.code === opened.code)) setOpened(null)
   }, [data.protocolChanges, data.protocolMetrics, data.moduleAvailability.protocol, opened])
-  const metrics = data.protocolMetrics.filter(item => `${item.code} ${item.name}`.toLowerCase().includes(search.toLowerCase()))
-  const requests = data.protocolChanges.filter(item => `${item.title} ${stateNames[item.rawStatus ?? ''] ?? ''}`.toLowerCase().includes(search.toLowerCase()))
-  const pageCount = Math.max(1, Math.ceil(metrics.length / 20)), rpCount = Math.max(1, Math.ceil(requests.length / 20))
-  const activePage = Math.min(page, pageCount - 1), activeRequestPage = Math.min(requestPage, rpCount - 1)
-  const metricRows = metrics.slice(activePage * 20, (activePage + 1) * 20), requestRows = requests.slice(activeRequestPage * 20, (activeRequestPage + 1) * 20)
+  const kindOf = (item: ProtocolMetric) => directionNames[direction(String(item.code)) ?? '']
+  const metrics = useListView(data.protocolMetrics, {
+    id: 'protocol.metrics',
+    text: item => [item.code, item.name, item.unit],
+    filters: { kind: { all: '全部类别', of: kindOf }, status: { all: '全部状态', of: item => item.status } },
+    sorts: { code: { label: '编码', of: item => item.code }, name: { label: '名称', of: item => item.name } }, sort: { key: 'code', dir: 'asc' },
+  })
+  const stateOf = (item: ProtocolChange) => stateNames[item.rawStatus ?? ''] ?? '状态待核验'
+  const waiting = (item: ProtocolChange) => item.rawStatus === 'PENDING_REVIEW' ? 0 : 1
+  const requests = useListView([...data.protocolChanges].sort((a, b) => waiting(a) - waiting(b)), {
+    id: 'protocol.requests',
+    text: item => [item.title, item.id],
+    filters: { status: { all: '全部状态', of: stateOf } },
+    natural: '待审批的在前',
+  })
   return <section className="workspace-block"><PageHeader title="协议指标与变更" description="指标编码依据正式协议登记，不由系统随意生成。变更仅更新受控目录，不执行数据库结构变更，也不直接下发设备命令。" />
     <p className="gov-note">基地类别和推荐场景不限制传感器采集；指标登记、单位、协议和权限校验仍保留。</p>
     {notice && <p role="status">{notice}</p>}
-    <Toolbar end={editable && <Button variant="primary" onClick={() => setOpened({ kind: 'editor', action: 'ADD' })}>依据协议新增指标</Button>}><TextField label="搜索指标或变更" type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0); setRequestPage(0) }} placeholder="指标名称或编码" /></Toolbar>
-    <Table caption="指标目录" rows={metricRows} rowKey="code" state={metricRows.length ? 'ready' : 'empty'} emptyText="没有符合条件的指标。" columns={[
-      { key: 'name', title: '指标', minWidth: 200, render: item => item.name },
-      { key: 'code', title: '编码', minWidth: 120, render: item => <Identifier value={String(item.code ?? '—')} /> },
-      { key: 'unit', title: '单位', minWidth: 120, render: item => item.unit || '单位未登记' },
-      { key: 'op', title: '操作', minWidth: 220, render: item => editable ? <div className="gov-actions"><Button size="sm" onClick={() => setOpened({ kind: 'editor', action: 'CHANGE', code: item.code })}>修改指标</Button><Button size="sm" onClick={() => setOpened({ kind: 'editor', action: 'DEPRECATE', code: item.code })}>停用指标</Button></div> : '只读' },
-    ]} />
-    {pageCount > 1 && <nav className="gov-pager" aria-label="指标目录分页"><Button size="sm" disabled={!activePage} onClick={() => setPage(activePage - 1)}>上一页</Button><span>第{activePage + 1}/{pageCount}页</span><Button size="sm" disabled={activePage + 1 === pageCount} onClick={() => setPage(activePage + 1)}>下一页</Button></nav>}
+    <ListFrame list={metrics} label="指标" search="指标名称、编码" empty="还没有登记指标。" end={editable && <Button variant="primary" onClick={() => setOpened({ kind: 'editor', action: 'ADD' })}>依据协议新增指标</Button>}>
+      <Table caption="指标目录" rows={metrics.rows} rowKey="code" list={metrics} columns={[
+        { key: 'name', title: '指标', minWidth: 200, render: item => item.name },
+        { key: 'code', title: '编码', minWidth: 120, render: item => <Identifier value={String(item.code ?? '—')} /> },
+        { key: 'unit', title: '单位', minWidth: 120, render: item => item.unit || '单位未登记' },
+        { key: 'status', title: '状态', minWidth: 100, render: item => item.status && <Pill tone={statusTone(item.status)}>{item.status}</Pill> },
+        { key: 'op', title: '操作', minWidth: 220, render: item => editable ? <div className="gov-actions"><Button size="sm" onClick={() => setOpened({ kind: 'editor', action: 'CHANGE', code: item.code })}>修改指标</Button><Button size="sm" onClick={() => setOpened({ kind: 'editor', action: 'DEPRECATE', code: item.code })}>停用指标</Button></div> : '只读' },
+      ]} />
+    </ListFrame>
     <h2 className="gov-section-title">协议变更申请</h2>
-    <Table caption="协议变更申请列表" rows={requestRows} rowKey="id" state={requestRows.length ? 'ready' : 'empty'} emptyText="没有符合条件的变更申请。" columns={[
-      { key: 'title', title: '变更内容', minWidth: 260, render: item => item.title },
-      { key: 'status', title: '状态', minWidth: 120, render: item => { const label = stateNames[item.rawStatus ?? ''] ?? '状态待核验'; return <Pill tone={statusTone(label)}>{label}</Pill> } },
-      { key: 'op', title: '操作', width: 120, render: item => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setOpened({ kind: 'request', id: item.id })}>查看变更</Button> },
-    ]} />
-    {rpCount > 1 && <nav className="gov-pager" aria-label="变更申请分页"><Button size="sm" disabled={!activeRequestPage} onClick={() => setRequestPage(activeRequestPage - 1)}>上一页</Button><span>第{activeRequestPage + 1}/{rpCount}页</span><Button size="sm" disabled={activeRequestPage + 1 === rpCount} onClick={() => setRequestPage(activeRequestPage + 1)}>下一页</Button></nav>}
+    <ListFrame list={requests} label="变更申请" search="变更内容、编号" empty="还没有变更申请。">
+      <Table caption="协议变更申请列表" rows={requests.rows} rowKey="id" list={requests} columns={[
+        { key: 'title', title: '变更内容', minWidth: 260, render: item => item.title },
+        { key: 'status', title: '状态', minWidth: 120, render: item => <Pill tone={statusTone(stateOf(item))}>{stateOf(item)}</Pill> },
+        { key: 'op', title: '操作', width: 120, render: item => <Button size="sm" disabled={adminApi.mode !== 'api'} onClick={() => setOpened({ kind: 'request', id: item.id })}>查看变更</Button> },
+      ]} />
+    </ListFrame>
     {opened?.kind === 'editor' && <MetricEditor key={`${opened.action}-${opened.code}`} action={opened.action} initialCode={opened.code} enabled={editable} onClose={() => setOpened(null)} onSaved={() => { setOpened(null); setNotice('指标变更已提交审批，尚未生效。'); onRefresh() }} />}
     {opened?.kind === 'request' && <MetricReview key={opened.id} id={opened.id} roles={roles} enabled={data.moduleAvailability.protocol !== false && adminApi.mode === 'api'} onClose={() => setOpened(null)} onSaved={() => { setNotice('操作已记录，请以重新读取的申请状态为准。'); onRefresh() }} />}
   </section>

@@ -15,8 +15,9 @@ from huahai_iot.metric_catalog import current_snapshot
 
 from . import koi_manual
 from . import models as m
+from .koi_board import _natural_key
 from .device_board import resolve_model, sensor_display_name, template_model_names
-from .repository import fail, items, serializable
+from .repository import PageRows, fail, items, like, numbered, serializable
 from .task_scopes import human_member_sql
 
 
@@ -387,6 +388,7 @@ def read(
     group_id=None,
     iot_enabled=False,
     now=None,
+    q=None,
 ):
     now = now or datetime.now(UTC)
     day = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
@@ -415,21 +417,6 @@ def read(
     selected_by_id = {str(u["unit_id"]): u for u in selected}
     configuration = settings(tx)
     codes = configuration["metric_codes"]
-    field_ids = [u["unit_id"] for u in selected if u.get("unit_type") == "FIELD"]
-    page = tx.page(
-        """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status FROM farm.production_units
- WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) ORDER BY unit_id""",
-        (tx.org, selected_ids),
-        id_key="unit_id",
-    )
-    rows = [
-        {
-            **row,
-            "responsible": str(row["unit_id"]) in responsible,
-            "followed": str(row["unit_id"]) in followed,
-        }
-        for row in page
-    ]
     modules = {}
     production = {}
     if "production.read" in permissions:
@@ -464,10 +451,22 @@ def read(
         tx, permissions, history_ids, whole_company, [selected_station] if selected_station else [], group_id
     )
     modules["alerts"], alert_counts = _current_alerts(tx, selected_ids, permissions)
+    page = _page(tx, selected, alert_counts, q)
+    # 按页码取时读数只查这一页：几百口塘一起查要十几秒，每翻一批都重来一遍
+    paged = numbered(tx) is not None
+    read_units = page if paged else selected
+    rows = [
+        {
+            **row,
+            "responsible": str(row["unit_id"]) in responsible,
+            "followed": str(row["unit_id"]) in followed,
+        }
+        for row in page
+    ]
     reading_rows, iot_error = [], None
     if iot_enabled and "iot.telemetry.read" in permissions:
-        field_set = set(field_ids)
-        others = [u for u in selected_ids if u not in field_set]
+        field_ids = [u["unit_id"] for u in read_units if u.get("unit_type") == "FIELD"]
+        others = [u["unit_id"] for u in read_units if u.get("unit_type") != "FIELD"]
         # 塘口按公司设置的指标查（没有地块时参数与改动前相同）；只选了地块时不查空的塘口
         if others or not field_ids:
             try:
@@ -508,6 +507,7 @@ def read(
         if state == "AVAILABLE"
         else None,
         "freshness_policy": "UNCONFIGURED",
+        **({"aggregation_basis": "PAGE_UNITS"} if paged else {}),
     }
     if state == "AVAILABLE" and not any(r["state"] == "AVAILABLE" for r in readings):
         modules["telemetry"]["state"] = "NO_DATA"
@@ -585,6 +585,34 @@ def read(
     }
 
 
+def _page(tx, selected, alert_counts, q=None):
+    """首页塘卡。请求带 offset 就按页码取：有预警的在前（sort=name 不分），再按名字里的数字排；不带的照旧走游标。
+    q 搜塘名和编号，只管这份名单，上面各项合计不跟着变。"""
+    like(q)  # 太长就拒绝
+    words = (q or "").lower().split()
+    if words:
+        selected = [
+            u for u in selected if all(w in f"{u['name']}|{u.get('code') or ''}".lower() for w in words)
+        ]
+    window = numbered(tx)
+    if window is None:
+        return tx.page(
+            """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status
+ FROM farm.production_units WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) ORDER BY unit_id""",
+            (tx.org, [u["unit_id"] for u in selected]),
+            id_key="unit_id",
+        )
+    limit, offset = window
+    sort = tx.pagination[3].get("sort")
+    if sort not in {None, "", "name"}:
+        fail("VALIDATION_FAILED", "排序方式无效", 422)
+    alerts = {} if sort else alert_counts
+    ordered = sorted(
+        selected, key=lambda u: (not alerts.get(str(u["unit_id"])), _natural_key(u["name"]), str(u["unit_id"]))
+    )
+    return PageRows(ordered[offset : offset + limit], None, offset + limit < len(ordered), len(ordered))
+
+
 def _empty_production():
     return {
         "active_cycle_count": 0,
@@ -629,8 +657,9 @@ def _production(tx, unit_ids, day, group_id=None):
  AND (r.occurred_at AT TIME ZONE 'Asia/Shanghai')::date=%s AND ({acl})
  AND (%s::uuid IS NULL OR EXISTS(SELECT 1 FROM farm.production_event_lines gl
  WHERE gl.revision_id=e.revision_id AND gl.cycle_id=e.primary_cycle_id AND ({feed_group})=%s)) GROUP BY c.unit_id)
- SELECT u.unit_id,coalesce(c.n,0) active_cycle_count,(SELECT count(*) FROM events e WHERE e.unit_id=u.unit_id) today_event_count,
- f.kg today_feed_kg,coalesce(f.feed_event_count,0) today_feed_event_count FROM units u LEFT JOIN cycles c USING(unit_id) LEFT JOIN feeds f USING(unit_id)""",
+ SELECT u.unit_id,coalesce(c.n,0) active_cycle_count,coalesce(e.n,0) today_event_count,
+ f.kg today_feed_kg,coalesce(f.feed_event_count,0) today_feed_event_count FROM units u LEFT JOIN cycles c USING(unit_id)
+ LEFT JOIN (SELECT unit_id,count(*) n FROM events GROUP BY unit_id) e USING(unit_id) LEFT JOIN feeds f USING(unit_id)""",
         (
             unit_ids,
             tx.org,

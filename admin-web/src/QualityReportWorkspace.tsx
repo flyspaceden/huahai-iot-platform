@@ -1,5 +1,5 @@
 import { isLabV2, type LabV2Detail } from './qualityLabV2'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { farmError, type FarmClient } from './api/farm'
 import { archiveRejectedQualityCommand, clearPendingReport, knownContinuationRejection, assertQualityCommandAccess, continueQualityCommand, pendingReport, preservePendingReport, type RejectedQualityCommand, type QualityRestoredDraft } from './qualityCommandRecovery'
 import { FarmRequestError } from './api/farm'
@@ -13,7 +13,7 @@ import { QualityReadStatus, useQualityRead } from './qualityReportRead'
 import { qualityDataPermissions, type QualityEvidence, type QualityOptions, type QualityPendingCommand, type QualityView } from './qualityReportTypes'
 import { timeZoneLabel } from './timeZoneLabel'
 import './quality-reports.css'
-import { Button } from './design'
+import { Button, compareValues } from './design'
 
 const flags = ['can_read', 'can_generate', 'can_download', 'can_read_lab', 'can_edit_lab', 'can_read_standards', 'can_configure_standards'] as const
 const validOptions = (data: QualityOptions) => Boolean(data && Array.isArray(data.unit_options) && Array.isArray(data.batch_options) && (!data.metric_options || Array.isArray(data.metric_options) && data.metric_options.every(metric => Number.isSafeInteger(metric.code) && typeof metric.label === 'string' && typeof metric.unit === 'string')) && data.permissions && flags.every(flag => typeof data.permissions[flag] === 'boolean') && data.unit_options.every(unit => typeof unit.unit_id === 'string' && typeof unit.station_id === 'string' && typeof unit.name === 'string' && typeof unit.base_name === 'string' && typeof unit.can_generate === 'boolean' && typeof unit.can_edit_lab === 'boolean' && (unit.business_timezone === null || typeof unit.business_timezone === 'string') && (unit.timezone_version === null || Number.isSafeInteger(unit.timezone_version))) && new Set(data.unit_options.map(unit => unit.unit_id)).size === data.unit_options.length && data.batch_options.every(batch => typeof batch.batch_id === 'string' && typeof batch.batch_code === 'string' && typeof batch.can_generate === 'boolean' && typeof batch.can_edit_lab === 'boolean' && Array.isArray(batch.unit_ids)))
@@ -73,7 +73,9 @@ function Workspace({ client, company, userId, permissions, view, onPendingChange
     } catch (reason) { setReportStorageError(farmError(reason)) }
   }
   const options = useQualityRead<QualityOptions>(client, qualityDataPermissions.some(code => permissions.includes(code)) || command || pending.labDocuments ? client.organizationPath(company, '/quality-report-options') : null, validOptions)
-  const shownOptions = options.data || (pending.labDocuments ? { unit_options: [], batch_options: [], permissions: { can_read: false, can_generate: false, can_download: false, can_read_lab: false, can_edit_lab: false, can_read_standards: false, can_configure_standards: false } } : null)
+  // 接口按编号给塘口：排成一个基地挨着一个基地、按名字
+  const places = useMemo(() => options.data && { ...options.data, unit_options: [...options.data.unit_options].sort((a, b) => compareValues(a.base_name, b.base_name, 'asc') || compareValues(a.name, b.name, 'asc')) }, [options.data])
+  const shownOptions = places || (pending.labDocuments ? { unit_options: [], batch_options: [], permissions: { can_read: false, can_generate: false, can_download: false, can_read_lab: false, can_edit_lab: false, can_read_standards: false, can_configure_standards: false } } : null)
   const available = (target: QualityView) => Boolean(shownOptions && (target === 'reports' ? shownOptions.permissions.can_read || shownOptions.permissions.can_generate || shownOptions.permissions.can_download : target === 'labDocuments' ? shownOptions.permissions.can_read_lab || shownOptions.permissions.can_edit_lab : shownOptions.permissions.can_read_standards || shownOptions.permissions.can_configure_standards))
   const reportPending = useCallback((value: boolean) => setPending(state => state.reports === value ? state : { ...state, reports: value }), [])
   const labPending = useCallback((value: boolean) => setPending(state => state.labDocuments === value ? state : { ...state, labDocuments: value }), [])

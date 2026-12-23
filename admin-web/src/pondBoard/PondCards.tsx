@@ -1,4 +1,5 @@
-import { Button, EmptyState, Pill, Truncate } from '../design'
+import { useMemo } from 'react'
+import { Button, EmptyState, ListFrame, Pill, Truncate, compareValues, useListView } from '../design'
 import type { PondCard, StockEstimate } from './api'
 import type { QuickKind } from './QuickRecordDialog'
 
@@ -16,19 +17,42 @@ export type PondAlertSummary = Record<string, { count: number; critical: boolean
 
 interface Props {
   items: PondCard[]
+  /** 公司 + 基地：换了就从头开始翻。 */
+  scope: string
   alerts?: PondAlertSummary
   canRecord: boolean
   onRecord: (pond: PondCard, kind: QuickKind) => void
   onOpen: (pond: PondCard) => void
 }
 
-export default function PondCards({ items, alerts, canRecord, onRecord, onOpen }: Props) {
+export default function PondCards({ items, scope, alerts, canRecord, onRecord, onOpen }: Props) {
+  // 我负责的在前，再在养的在前；接口按普通字符排塘名，这里让 2 号塘排在 10 号塘前面
+  const ponds = useMemo(() => [...items].sort((a, b) => Number(b.responsible) - Number(a.responsible)
+    || Number(Boolean(b.cycle)) - Number(Boolean(a.cycle)) || compareValues(a.name, b.name, 'asc')), [items])
+  const list = useListView(ponds, {
+    id: 'pondBoard.cards', scope,
+    text: pond => [pond.name, pond.code],
+    filters: {
+      state: {
+        all: '全部', label: '塘的情况', kind: 'chips',
+        of: pond => [alerts?.[pond.unit_id] || pond.cycle?.conflict || pond.cycle?.unreconciled_feeds ? 'todo' : '', pond.cycle ? 'stocked' : 'empty'],
+        options: [{ value: 'todo', label: '有预警或待办' }, { value: 'stocked', label: '在养' }, { value: 'empty', label: '空塘' }],
+      },
+    },
+    sorts: {
+      name: { label: '塘名', of: pond => pond.name },
+      days: { label: '养殖天数', of: pond => pond.cycle?.days, first: 'desc' },
+      alerts: { label: '预警多少', of: pond => alerts?.[pond.unit_id]?.count ?? 0, first: 'desc' },
+    },
+    natural: '我负责的在前',
+  })
   if (!items.length) {
     return <EmptyState title="还没有可以查看的塘" description="请先在“基地”里建好塘，或请公司负责人给你分配塘。" />
   }
   return (
+    <ListFrame list={list} label="塘" unit="口" search="塘名" sortable>
     <ul className="board-ponds" aria-label="塘列表">
-      {items.map(pond => {
+      {list.rows.map(pond => {
         const cycle = pond.cycle
         const alert = alerts?.[pond.unit_id]
         return (
@@ -76,5 +100,6 @@ export default function PondCards({ items, alerts, canRecord, onRecord, onOpen }
         )
       })}
     </ul>
+    </ListFrame>
   )
 }

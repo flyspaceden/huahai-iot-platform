@@ -5,6 +5,7 @@ import type { ModelRequest, PlatformModel } from '../devices/devices.api'
 import { boxDetail, boxRow, deviceBoard, ids, probeRow, twoBusDetail } from '../test/devicesMock'
 import { companies, metrics, modelRequest, modelTemplate, platformModel, requestId } from '../test/platformOpsMock'
 import { switchCompany } from '../companySelection'
+import { forgetLists } from '../design/useListView'
 import { ProbeModels } from './ProbeModels'
 
 const { api, request } = vi.hoisted(() => ({ api: { mode: 'api', read: vi.fn(), mutate: vi.fn() }, request: vi.fn() }))
@@ -23,7 +24,7 @@ const failure = (reasonCode: string, status: number) => Object.assign(new Error(
 const own = { organization_id: ids.org, manufacturer: '某厂', model_name: 'EC-9', template: modelTemplate('ec-own', 1, '℃'), display_name: 'EC-9', use_kind: null, factory_address: null, address_profile: null, platform: false }
 
 beforeEach(() => {
-  vi.stubGlobal('crypto', webcrypto); window.localStorage.clear()
+  vi.stubGlobal('crypto', webcrypto); forgetLists(); window.localStorage.clear()
   window.history.replaceState(null, '', '/?workspace=probe-models&company_id=' + ids.org)
   models = [platformModel()]; requests = [modelRequest()]; drafts = []
   api.read.mockReset().mockImplementation(async (path: string) => {
@@ -222,4 +223,14 @@ it('并成一行的各写自己原来的型号写法；看完一份返回，原�
   expect(group().open).toBe(true)
   expect(screen.getByText('没核对完 4 份').closest('details')!.open).toBe(true)
   await waitFor(() => expect(back).toHaveFocus())
+})
+
+it('平台名单很多：按能测的项目搜，按状态筛', async () => {
+  models = Array.from({ length: 30 }, (_, index) => platformModel({ template_id: `m${index}`, display_name: `探头 ${index}`, status: index < 3 ? 'HIDDEN' : 'LISTED', template: modelTemplate(`m${index}`, index === 1 ? 3 : 2) }))
+  render(<ProbeModels />)
+  const rows = () => within(screen.getByRole('region', { name: '平台名单' })).getAllByRole('button', { name: /^改：/ })
+  await screen.findByRole('region', { name: '平台名单' })
+  expect(rows()).toHaveLength(20)
+  type('状态', 'HIDDEN'); expect(rows()).toHaveLength(3)
+  type('搜索平台型号', 'pH'); expect(rows().map(item => item.getAttribute('aria-label'))).toEqual(['改：探头 1'])
 })

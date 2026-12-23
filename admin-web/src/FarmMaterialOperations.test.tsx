@@ -41,7 +41,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 function feedPage(rows: Array<Record<string, unknown>>, unitId = 'pond-a', next: string | null = null) { return response({ unit_id: unitId, items: rows.map(row => ({ issue_line_id: row.source_issue_line_id ?? row.line_id, source_binding_revision_id: row.source_binding_revision_id ?? row.revision_id, allocation_id: row.allocation_id ?? null, allocation_revision_id: row.allocation_id ? row.revision_id : null, lot_id: row.lot_id, feed_name: '配合饲料', brand: '品牌甲', lot_number: '六月饲料', source_quantity_kg: row.quantity_kg, occurred_at: '2026-10-23T10:00:00Z' })), has_more: Boolean(next), next_cursor: next }) }
-function save(path: string, init: RequestInit) { const body = JSON.parse(String(init.body)); posts.push({ path, body }); const record = path.match(/\/records\/([^/]+)\/corrections$/); return response(record ? { record_id: record[1], revision: body.expected_version + 1, revision_id: 'saved-revision', effect_status: 'POSTED', review_status: 'PENDING' } : path.endsWith('/material-allocations') ? { records: body.allocations.map((_: unknown, index: number) => ({ record_id: index ? 'saved-' + index : 'saved', revision_id: 'saved-v1-' + index, revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })) } : { record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+function save(path: string, init: RequestInit) { const body = JSON.parse(String(init.body)); posts.push({ path, body }); const record = path.match(/\/records\/([^/]+)\/corrections$/); return response(record ? { record_id: record[1], revision: body.expected_version + 1, revision_id: 'saved-revision', effect_status: 'POSTED', review_status: 'PENDING' } : path.split('?')[0].endsWith('/material-allocations') ? { records: body.allocations.map((_: unknown, index: number) => ({ record_id: index ? 'saved-' + index : 'saved', revision_id: 'saved-v1-' + index, revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })) } : { record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
 async function open(tab: string, action: string) {
   render(<FarmWorkspace />)
 openCompany(company)
@@ -119,7 +119,7 @@ it('组分料用塘与公斤多行填写，列出本基地授权塘并由服务�
 
 it('网络结果未知时锁定来源与数量，用原body和命令重试', async () => {
   const sent: unknown[] = []
-  handle = (path, init) => path.endsWith('/production/events') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), sent.length === 1 ? response({ reason_code: 'HTTP_503', message: '暂时不可用' }, 503) : save(path, init)) : undefined
+  handle = (path, init) => path.split('?')[0].endsWith('/production/events') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), sent.length === 1 ? response({ reason_code: 'HTTP_503', message: '暂时不可用' }, 503) : save(path, init)) : undefined
   const form = await feed(); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '8' } }); fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await form.findByRole('button', { name: '用原操作重试' }); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(form.getByLabelText('实际投喂（公斤）')).toBeDisabled()
   expect(companySwitchAsks()).toBe(true); expect(screen.getByRole('button', { name: '刷新工作台' })).toBeDisabled(); expect(screen.getByRole('button', { name: '饲料与仓库' })).toBeDisabled(); expect(form.getByRole('button', { name: /^关闭$/ })).toBeDisabled(); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); const unload = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent[1]).toEqual(sent[0]); await waitFor(() => expect(companySwitchAsks()).toBe(false))
 })
@@ -127,7 +127,7 @@ it('网络结果未知时锁定来源与数量，用原body和命令重试', asy
 it('更正投喂保留原历史来源；切回原来源不覆盖刚修改的数量', async () => {
   const old = { event_type: 'FEED', occurred_at: '2026-10-23T10:00:00Z', cycle_id: 'cycle-a', feeds: [{ lot_id: 'lot', quantity_kg: '10', issue_line_id: 'issue-old', source_binding_revision_id: 'old-v1', allocation_id: null, allocation_revision_id: null }] }
   handle = (path, init) => {
-    if (path.endsWith('/production/events') && init.method !== 'POST') return page([{ record_id: 'existing', event_type: 'FEED', occurred_at: old.occurred_at, unit_id: 'pond-a' }])
+    if (path.split('?')[0].endsWith('/production/events') && init.method !== 'POST') return page([{ record_id: 'existing', event_type: 'FEED', occurred_at: old.occurred_at, unit_id: 'pond-a' }])
     if (path.endsWith('/records/existing')) return response({ record: { record_id: 'existing', record_kind: 'FEED' }, current_revision: { occurred_at: old.occurred_at }, payload: old, production_lines: [{ unit_id: 'pond-a', cycle_id: 'cycle-a' }], revision: 2, allowed_actions: ['CORRECT'] })
     if (path.endsWith('/records/existing/corrections')) return save(path, init)
     return undefined
@@ -147,7 +147,7 @@ it('退料历史来源不能核实原仓时明确提示，保留人工核对入�
 
 it('成功状态却缺少保存回执时仍锁定原操作，不把可能已生效的记录当成未提交', async () => {
   const sent: unknown[] = []
-  handle = (path, init) => path.endsWith('/production/events') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), sent.length === 1 ? response(null) : save(path, init)) : undefined
+  handle = (path, init) => path.split('?')[0].endsWith('/production/events') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), sent.length === 1 ? response(null) : save(path, init)) : undefined
   const form = await feed(); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '8' } }); fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await form.findByText('保存回执尚未确认，请用原操作重试。'); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(companySwitchAsks()).toBe(true); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent[1]).toEqual(sent[0])
 })
 
@@ -225,7 +225,7 @@ it('必要目录403或错误操作回包时禁用新保存，不回退bootstrap�
 })
 it('纯操作保存未知后即使403也保持原body和UUID，不因目录重读而另起命令', async () => {
   const sent: unknown[] = []; let attempts = 0
-  pureInventory(['inventory.purchase'], (path, init) => path.endsWith('/inventory/documents') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), ++attempts === 1 ? response({ reason_code: 'HTTP_503', message: '结果未知' }, 503) : attempts === 2 ? response({ reason_code: 'SCOPE_FORBIDDEN', message: '权限已变' }, 403) : save(path, init)) : undefined)
+  pureInventory(['inventory.purchase'], (path, init) => path.split('?')[0].endsWith('/inventory/documents') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), ++attempts === 1 ? response({ reason_code: 'HTTP_503', message: '结果未知' }, 503) : attempts === 2 ? response({ reason_code: 'SCOPE_FORBIDDEN', message: '权限已变' }, 403) : save(path, init)) : undefined)
   const form = await open('饲料与仓库', '记录仓库单据'); await form.findByRole('option', { name: /六月饲料/ }); fireEvent.change(form.getByLabelText('批号'), { target: { value: 'lot' } }); fireEvent.change(form.getByLabelText('接收仓库'), { target: { value: 'warehouse' } }); fireEvent.change(form.getByLabelText('公斤'), { target: { value: '7.125' } }); fireEvent.click(form.getByRole('button', { name: '记录仓库单据' })); fireEvent.click(await form.findByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(sent).toHaveLength(2)); expect(form.getByLabelText('公斤')).toBeDisabled(); expect(form.getByRole('button', { name: '用原操作重试' })).toBeEnabled(); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent).toHaveLength(3); expect(sent[1]).toEqual(sent[0]); expect(sent[2]).toEqual(sent[0])
 })
 
@@ -276,7 +276,7 @@ function allocationCorrectionFixture(reply?: (attempt: number) => Response, unav
   const payload = { client_command_id: 'original-command', issue_line_id: 'issue-group', source_binding_revision_id: 'group-v1', occurred_at: '2026-10-23T10:00:00.123Z', note: originalNote, allocations: duplicateRows ? [{ unit_id: 'pond-a', quantity_kg: '50' }, { unit_id: 'pond-b', quantity_kg: '5' }] : [{ unit_id: 'pond-a', quantity_kg: '50' }] }
   const sent: Record<string, unknown>[] = []
   handle = (path, init) => {
-    if (path.endsWith('/production/events') && init.method !== 'POST') return page([{ record_id: 'allocation-record', event_type: 'ALLOCATION', occurred_at: payload.occurred_at, unit_id: 'pond-a' }])
+    if (path.split('?')[0].endsWith('/production/events') && init.method !== 'POST') return page([{ record_id: 'allocation-record', event_type: 'ALLOCATION', occurred_at: payload.occurred_at, unit_id: 'pond-a' }])
     if (path.endsWith('/records/allocation-record')) return response({ record: { record_id: 'allocation-record', record_kind: 'ALLOCATION' }, allocation: { ...allocation, unit_id: 'pond-a', station_id: 'base-a', from_group_id: 'group-a', brand: '旧品牌', feed_name: '旧饲料', lot_number: '冻结批号' }, current_revision: { occurred_at: payload.occurred_at }, payload, production_lines: [], revision: 2, allowed_actions: ['CORRECT'] })
     if (path.includes('/inventory/operation-options?')) { const query = new URL(path, 'http://127.0.0.1').searchParams, kind = query.get('kind'); return kind === 'sources' && unavailableSource ? response({ reason_code: 'SCOPE_FORBIDDEN', message: '无权读取' }, 403) : response({ operation: 'ALLOCATE', kind, items: kind === 'units' ? operationUnits : [{ ...operationSources[1], source_binding_revision_id: 'group-v2', lot_id: 'lot-new', lot_number: '新版批号' }], has_more: false, next_cursor: null }) }
     if (path.includes('/sync/receipts/')) return response({ reason_code: 'RESOURCE_NOT_FOUND', message: '尚无回执' }, 404)
@@ -368,7 +368,7 @@ function receiptCorrectionFixture(kind: 'production' | 'inventory' | 'attachment
   const feed = { event_type: 'FEED', occurred_at: '2026-10-23T10:00:00Z', cycle_id: 'cycle-a', ...(kind === 'attachment' ? { attachments: ['original-asset'] } : {}), feeds: [{ lot_id: 'lot', quantity_kg: '10', issue_line_id: 'issue-old', source_binding_revision_id: 'old-v1', allocation_id: null, allocation_revision_id: null }] }
   const inventory = { document_type: 'PURCHASE', occurred_at: feed.occurred_at, note: '', lines: [{ lot_id: 'lot', quantity_kg: '10', to_warehouse_id: 'warehouse' }] }, sent: Record<string, unknown>[] = [], lookups: string[] = []
   handle = (path, init) => {
-    if (path.endsWith('/production/events') && init.method !== 'POST') return page([{ record_id: 'record-a', event_type: kind === 'inventory' ? 'PURCHASE' : 'FEED', occurred_at: feed.occurred_at, unit_id: 'pond-a' }])
+    if (path.split('?')[0].endsWith('/production/events') && init.method !== 'POST') return page([{ record_id: 'record-a', event_type: kind === 'inventory' ? 'PURCHASE' : 'FEED', occurred_at: feed.occurred_at, unit_id: 'pond-a' }])
     if (path.endsWith('/records/record-a')) return response({ record: { record_id: 'record-a', record_kind: kind === 'inventory' ? 'PURCHASE' : 'FEED' }, current_revision: { occurred_at: feed.occurred_at }, payload: kind === 'inventory' ? inventory : feed, production_lines: [{ unit_id: 'pond-a', cycle_id: 'cycle-a' }], revision: 2, allowed_actions: ['CORRECT'] })
     if (path.endsWith('/records/record-a/corrections') && init.method === 'POST') { sent.push(JSON.parse(String(init.body))); return response(bad) }
     if (path.includes('/sync/receipts/')) { lookups.push(path); return response(lookups.length === 1 ? bad : { record_id: 'record-a', revision: 3, revision_id: 'revision-3', effect_status: 'POSTED', review_status: 'PENDING' }) }
@@ -440,7 +440,7 @@ it('强制重挂工作台后从原回执恢复普通作业，不重复提交', a
   let original: Record<string, unknown> | undefined
   const receiptPaths: string[] = []
   handle = (path, init) => {
-    if (path.endsWith('/production/events') && init.method === 'POST') {
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') {
       expect(original).toBeUndefined()
       original = JSON.parse(String(init.body))
       return response({ reason_code: 'HTTP_503', message: '结果未知' }, 503)

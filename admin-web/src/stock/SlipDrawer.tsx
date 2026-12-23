@@ -4,6 +4,7 @@ import { confirmLeave, useUnsavedGuard } from '../companySelection'
 import { Button, Dialog, Drawer, ErrorState, Loading, NumberField, Pill, TextField } from '../design'
 import { uiError } from '../uiError'
 import { useCommand } from '../useCommand'
+import { CodeList } from './CodeList'
 import { DocumentDialog } from './DocumentViewer'
 import type { LabelItem } from './Labels'
 import { LIMITS } from './match'
@@ -104,10 +105,12 @@ export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice,
       {(slip.document_id || !receiving && active) && <div className="stock-row__actions">
         {slip.document_id ? <Button onClick={() => setOpen('DOCUMENT')}>看原件</Button> : attaching ? <Button loading={save.busy} onClick={() => { void attach(attaching) }}>再试一次</Button> : <Button disabled={dirty || locked} onClick={() => setOpen('UPLOAD')}>补传原件</Button>}
       </div>}
-      {groups.filter(group => group.codes.length > 0).map(group => <section key={group.key} aria-label={`${group.model_name}的设备编号`}>
-        <h3 className="stock-section">{group.model_name}</h3>
-        <ul className="stock-codes">{group.codes.map(({ code, replaces }) => <li key={code}><button type="button" className="stock-code" onClick={() => onDevice(code)}>{code}</button>{replaces && <small>换下 {replaces}</small>}</li>)}</ul>
-      </section>)}
+      {labels.length > 0 && <CodeList items={groups.flatMap(group => group.codes.map(item => ({ ...item, group })))} text={item => [item.code, item.replaces]}>
+        {rows => groups.filter(group => rows.some(row => row.group.key === group.key)).map(group => <section key={group.key} aria-label={`${group.model_name}的设备编号`}>
+          <h3 className="stock-section">{group.model_name}</h3>
+          <ul className="stock-codes">{rows.filter(row => row.group.key === group.key).map(({ code, replaces }) => <li key={code}><button type="button" className="stock-code" onClick={() => onDevice(code)}>{code}</button>{replaces && <small>换下 {replaces}</small>}</li>)}</ul>
+        </section>)}
+      </CodeList>}
       {open === 'VOID' && !slip.can_void && <Dialog open size="sm" title="不能作废" onClose={() => setOpen('')} footer={<Button onClick={() => setOpen('')}>知道了</Button>}>
         <p>{receiving ? '已经出库或报损' : '已经报废'}：{slip.void_blockers.slice(0, SHOWN).join('、')}{slip.void_blockers.length > SHOWN && ` 等 ${slip.void_blockers.length} 个`}</p>
       </Dialog>}

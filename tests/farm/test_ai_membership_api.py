@@ -82,9 +82,10 @@ class FakeTx:
     def all(self, sql, params=()):
         assert "farm.production_units" in sql
         units = [
-            {"unit_id": MINE, "name": "1号塘", "unit_type": "POND", "area_value": "1.5", "area_unit": "MU"},
-            {"unit_id": str(uuid4()), "name": "东地块", "unit_type": "FIELD", "area_value": "3",
-             "area_unit": "MU"},
+            {"unit_id": MINE, "name": "1号塘", "station_name": "东平基地", "unit_type": "POND",
+             "area_value": "1.5", "area_unit": "MU"},
+            {"unit_id": str(uuid4()), "name": "东地块", "station_name": "西平基地", "unit_type": "FIELD",
+             "area_value": "3", "area_unit": "MU"},
         ]
         wanted = params[-1] if "unit_id=ANY" in sql else None
         return [u for u in units if wanted is None or u["unit_id"] in wanted]
@@ -173,6 +174,7 @@ def test_owner_objects_mark_unverified_without_price():
     pond, field = data["items"]
     assert pond["verified"] is True and pond["monthly_fen"] == 2000 and pond["category_name"] == "鱼塘"
     assert pond["entitled"] is True and pond["units"] == 2
+    assert [item["station_name"] for item in data["items"]] == ["东平基地", "西平基地"]
     assert field["verified"] is False and field["monthly_fen"] is None and field["category_code"] is None
     assert "points" not in json.dumps(data)
 

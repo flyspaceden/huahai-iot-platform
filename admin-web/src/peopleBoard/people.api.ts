@@ -151,6 +151,18 @@ export function screenError(reason: unknown, fallback = '操作没有成功，�
 }
 const screenScopeBody = (scope: ScreenAccountInput['scope']) => (scope.mode === 'STATIONS' ? { mode: 'STATIONS', station_ids: [...scope.station_ids] } : { mode: 'ALL_COMPANY' })
 
+/** 按游标一直读到最后一页：名单、查重、待批准都要用全部，不能只看第一页。 */
+async function readAll<T>(c: FarmClient, org: string, path: string) {
+  const items: T[] = []
+  let cursor = ''
+  for (;;) {
+    const page = await c.request<{ items: T[]; has_more?: boolean; next_cursor?: string | null }>(c.organizationPath(org, `${path}limit=200${cursor ? `&cursor=${enc(cursor)}` : ''}`))
+    items.push(...page.items)
+    if (!page.has_more || !page.next_cursor || page.next_cursor === cursor) return items
+    cursor = page.next_cursor
+  }
+}
+
 export const peopleApi = {
   screenAccounts: async (c: FarmClient, org: string) => (await c.request<{ items: ScreenAccount[] }>(c.organizationPath(org, '/screen-accounts'))).items,
   createScreenAccount: (c: FarmClient, org: string, input: ScreenAccountInput) =>
@@ -160,21 +172,9 @@ export const peopleApi = {
   resetScreenPassword: (c: FarmClient, org: string, id: string, password: string) =>
     c.request<unknown>(c.organizationPath(org, `/screen-accounts/${enc(id)}/password`), 'POST', { password }),
   authority: async (c: FarmClient, org: string) => normalizeAuthority(await c.request<Partial<MemberAuthority>>(c.organizationPath(org, '/me/member-authority'))),
-  members: async (c: FarmClient, org: string) => {
-    const items: MemberItem[] = []
-    let cursor = ''
-    for (let page = 0; page < 50; page += 1) {
-      const q = new URLSearchParams()
-      if (cursor) q.set('cursor', cursor)
-      const result = await c.request<{ items: MemberItem[]; has_more: boolean; next_cursor: string | null }>(c.organizationPath(org, '/members' + (q.size ? '?' + q : '')))
-      items.push(...result.items)
-      if (!result.has_more || !result.next_cursor) break
-      cursor = result.next_cursor
-    }
-    return items
-  },
+  members: (c: FarmClient, org: string) => readAll<MemberItem>(c, org, '/members?'),
   member: (c: FarmClient, org: string, id: string) => c.request<MemberItem>(c.organizationPath(org, `/members/${enc(id)}`)),
-  joinRequests: (c: FarmClient, org: string) => c.request<{ items: PendingRequest[] }>(c.organizationPath(org, '/join-requests?status=PENDING')),
+  joinRequests: (c: FarmClient, org: string) => readAll<PendingRequest>(c, org, '/join-requests?status=PENDING&'),
   phoneCheck: (c: FarmClient, org: string, phone: string) => c.request<PhoneCheck>(c.organizationPath(org, '/members/phone-check'), 'POST', { phone }),
   add: (c: FarmClient, org: string, input: AddInput) =>
     send<AddResult>(c, c.organizationPath(org, '/members'), 'POST', { ...input, ...(input.scope ? { scope: scopeBody(input.scope) } : {}) }),

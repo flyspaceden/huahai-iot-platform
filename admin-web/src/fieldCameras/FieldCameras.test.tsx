@@ -150,7 +150,7 @@ it('照片历史里在调整后的第一张照片前插“方向调整 12-20 14:
   // v3b 是存预置位加的版本，v3c 是之后改名加的版本（没拍到 v3b 的照片）
   const m = mockClient({
     'GET /units/u1/cameras': { ...SECTION, views: [{ ...PTZ_VIEW, view_id: 'v3c' }] },
-    'GET /units/u1/camera-photos?camera_id=c4&limit=12&preset_no=3': {
+    'GET /units/u1/camera-photos?camera_id=c4&limit=20&preset_no=3': {
       items: [photo('p3', 'v3c', '2026-12-20T15:00:00+08:00'), photo('p2', 'v3', '2026-12-20T13:00:00+08:00'), photo('p1', 'v3', '2026-12-20T11:00:00+08:00')],
       next_before: null,
       adjustments: [{ view_id: 'v3b', view_ids: ['v3b', 'v3c'], adjusted_at: '2026-12-20T14:05:00+08:00', adjusted_by: '示例管理员', position: { pan_deg: 120, tilt_deg: 5, zoom: 2 }, before: { pan_deg: 119, tilt_deg: 0, zoom: 1 } }],
@@ -169,7 +169,7 @@ it('照片历史里在调整后的第一张照片前插“方向调整 12-20 14:
   expect(screen.getByText('水平 120° 俯仰 5° 变倍 2')).toBeInTheDocument()
 })
 
-const PHOTO_KEY = 'GET /units/u1/camera-photos?camera_id=c4&limit=12&preset_no=3'
+const PHOTO_KEY = 'GET /units/u1/camera-photos?camera_id=c4&limit=20&preset_no=3'
 const AI_RESULT = { usable: true, unusable_reason: null, phenology: 'GREEN_FRUIT', flower: null, fruit: 'MEDIUM', leaf_drop: { level: 'NONE', where: '' }, dieback: { level: 'NONE', where: '' }, fruit_drop: { level: 'NONE', where: '' }, wind_damage: { level: 'NONE', where: '' }, diseases: [], summary: '' }
 const listPhoto = { photo_id: 'p1', view_id: 'v3', captured_at: '2026-12-11T07:02:00+08:00', kind: 'DAY_ROUND', asset_id: 'a1', thumb_asset_id: 'h1' }
 
@@ -192,6 +192,27 @@ it('换一张照片，结论跟着换', async () => {
   fireEvent.click(screen.getByRole('button', { name: /12-10 11:00$/ }))
   expect(screen.getByRole('region', { name: 'AI 分析' })).toHaveTextContent('转色成熟')
   expect(screen.getByRole('region', { name: 'AI 分析' })).not.toHaveTextContent('青果')
+})
+
+it('历史照片一页一页翻，能跳到某一天：从那天最后一张读起，大图跟着换', async () => {
+  const older = { ...listPhoto, photo_id: 'p0', asset_id: 'a0', thumb_asset_id: 'h0', captured_at: '2026-12-10T11:00:00+08:00' }
+  const target = { ...listPhoto, photo_id: 'p9', asset_id: 'a9', thumb_asset_id: 'h9', captured_at: '2026-11-05T17:00:00+08:00' }
+  const from = (before: string) => 'GET /units/u1/camera-photos?' + new URLSearchParams({ camera_id: 'c4', limit: '20', preset_no: '3', before })
+  const m = mockClient({
+    'GET /units/u1/cameras': SECTION, [PHOTO_KEY]: { items: [listPhoto], next_before: 'n1' }, [from('n1')]: { items: [older], next_before: null },
+    [from('2026-11-06T00:00:00+08:00|00000000-0000-0000-0000-000000000000')]: { items: [target], next_before: null },
+  })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
+  fireEvent.click(await screen.findByRole('button', { name: /S03 特写/ }))
+  const dialog = within(await screen.findByRole('dialog'))
+  await dialog.findByRole('button', { name: /12-11 07:02$/ })
+  fireEvent.click(dialog.getByRole('button', { name: '下一页' }))
+  expect(await dialog.findByRole('button', { name: /12-10 11:00$/ })).toBeInTheDocument()
+  expect(dialog.queryByRole('button', { name: /12-11 07:02$/ })).toBeNull()
+  fireEvent.change(dialog.getByLabelText('跳到某一天'), { target: { value: '2026-11-05' } })
+  expect(await dialog.findByRole('button', { name: /11-05 17:00$/, pressed: true })).toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: '回到最新' }))
+  expect(await dialog.findByRole('button', { name: /12-11 07:02$/, pressed: true })).toBeInTheDocument()
 })
 
 it('没有权限时不显示整季变化；读取失败时可以重试，不挡照片墙', async () => {

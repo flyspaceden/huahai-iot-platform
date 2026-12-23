@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button, Dialog, ErrorState, Loading, PageHeader, Pill, Select, Table, Tabs, TextField, Toolbar, Truncate, type TableColumn } from '../design'
+import { Button, Dialog, ErrorState, ListFrame, Loading, PageHeader, Pill, Table, Tabs, TextField, Truncate, optionsByName, useListView, type TableColumn } from '../design'
 import PermissionAdjustDrawer, { type AdjustTarget } from '../roles/PermissionAdjustDrawer'
 import { ROLE_LABELS, ROLE_ORDER, SELECTABLE_ROLES, useRoleCatalog, type RoleCode } from '../roles/roles.api'
 import '../roles/roles.css'
@@ -8,7 +8,7 @@ import '../pondBoard/pondBoard.css'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import '../organizations/organizations.css'
 import './peopleBoard.css'
-import { possibleDuplicates } from './api'
+import { possibleDuplicates, type Member } from './api'
 import AddPersonDrawer, { type AddMode } from './AddPersonDrawer'
 import ScreenAccounts from './ScreenAccounts'
 import PersonDrawer, { isSuperAdmin, memberName, roleText, scopeText, wechatText } from './PersonDrawer'
@@ -18,6 +18,8 @@ import { NO_AUTHORITY, PEOPLE_CHANGED_EVENT, peopleApi, peopleError, memberPhone
 const text = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : String(value))
 const active = (row: Record<string, unknown>) => row.status !== 'INACTIVE' && row.status !== 'ARCHIVED'
 const NOTICE_MS = 4000 // 操作提示停留时间
+const NO_REQUESTS: PendingRequest[] = []
+const JOIN_LIMIT = 200 // 接口一次最多给最近这么多个待批准
 
 /** 这个人管得到的基地、塘（场长只本基地；全公司场长 = 全部基地）。 */
 function scopeOptions(bootstrap: ReturnType<typeof useFarmCompany>['bootstrap'], authority: MemberAuthority) {
@@ -40,11 +42,26 @@ function assignable(authority: MemberAuthority): RoleCode[] {
 }
 
 /** 一个人落在哪些基地（筛选“基地”用）；'ALL' = 全公司。 */
-function stationsOf(m: MemberItem, units: ScopeUnit[]): Set<string> | 'ALL' {
+function stationsOf(m: MemberItem, units: Map<string, ScopeUnit>): Set<string> | 'ALL' {
   if (isSuperAdmin(m) || m.scope?.mode === 'ALL_COMPANY' || (!m.scope && m.scope_mode === 'ALL_COMPANY')) return 'ALL'
   const result = new Set(m.scope?.station_ids ?? [])
-  for (const id of m.scope?.unit_ids ?? []) { const station = units.find(u => u.id === id)?.station_id; if (station) result.add(station) }
+  for (const id of m.scope?.unit_ids ?? []) { const station = units.get(id)?.station_id; if (station) result.add(station) }
   return result
+}
+
+/** 界面上的职责：旧的照片管理员算养殖员，公司负责人算超级管理员。 */
+const roleOf = (m: MemberItem) => (isSuperAdmin(m) ? 'COMPANY_ADMIN' : m.role_code === 'PHOTO_MANAGER' ? 'FARMER' : m.role_code)
+
+/** 要处理的在前：可能是同一个人的挨着排最前，然后是在用的，停用的最后；各段里先加入的在前。 */
+function todoFirst(members: MemberItem[], duplicates: Map<string, Member[]>) {
+  const index = new Map(members.map((m, at) => [m.membership_id, at]))
+  const place = (m: MemberItem) => {
+    const at = index.get(m.membership_id)!
+    if (m.status !== 'ACTIVE') return [2, at]
+    const same = (duplicates.get(m.membership_id) ?? []).filter(other => other.status === 'ACTIVE')
+    return same.length ? [0, Math.min(at, ...same.map(other => index.get(other.membership_id)!))] : [1, at]
+  }
+  return members.filter(m => m.status !== 'LEFT').map(m => ({ m, at: place(m) })).sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]).map(({ m }) => m)
 }
 
 /** platformAdmin：平台超级管理员（进入公司后同公司超级管理员一样可做“个人调整”）。 */
@@ -52,14 +69,12 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
   const { client, org, bootstrap, error, reload } = useFarmCompany(local)
   // 平台超管才读平台职责定义；公司超管 / 场长直接读农事侧（平台接口只会 403、拖慢名单）
   const roleCatalog = useRoleCatalog(client, { platform: platformAdmin })
-  const [authority, setAuthority] = useState<MemberAuthority | null>(null)
-  const [members, setMembers] = useState<MemberItem[] | null>(null)
-  const [requests, setRequests] = useState<PendingRequest[]>([])
+  // 读到的东西记着是哪家公司的：换公司那一刻就不再显示上一家的人
+  const [held, setHeld] = useState<{ org: string; authority: MemberAuthority; members: MemberItem[] | null; requests: PendingRequest[] } | null>(null)
+  const now = held?.org === org ? held : null
+  const members = now?.members ?? null
+  const requests = now?.requests ?? NO_REQUESTS
   const [loadError, setLoadError] = useState('')
-  const [query, setQuery] = useState('')
-  const [roleFilter, setRoleFilter] = useState('')
-  const [stationFilter, setStationFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
   const [adding, setAdding] = useState<AddMode | null>(null)
   const [tab, setTab] = useState<'people' | 'screens'>('people')
   const [person, setPerson] = useState<{ id: string; edit: boolean } | null>(null)
@@ -70,6 +85,9 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
   const [rejectError, setRejectError] = useState('')
   const [notice, setNotice] = useState('')
   const [highlight, setHighlight] = useState('')
+  const [landing, setLanding] = useState('') // 刚加进来的人：名单读到后翻到所在页
+  const justAdded = useRef('')
+  const latest = useRef(0)
   const highlightTimer = useRef(0)
   const noticeTimer = useRef(0)
   // 操作提示只说“刚才做了什么”：显示几秒后自动消失；换公司时立刻清掉，免得挂在别家公司的名单上。
@@ -83,53 +101,107 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
   const fallback = useCallback((): MemberAuthority => (platformAdmin || bootstrap?.member.is_company_permission_owner || bootstrap?.member.role_code === 'COMPANY_ADMIN'
     ? { ...NO_AUTHORITY, kind: 'SUPER_ADMIN', all_company: true, can_adjust: true, assignable_roles: [...ROLE_ORDER] } : NO_AUTHORITY), [platformAdmin, bootstrap])
 
+  /** 读到了返回 true；换了公司或又读了一次，迟到的结果作废。 */
   const load = useCallback(async () => {
-    if (!org) return
+    if (!org) return false
+    const mine = ++latest.current, stale = () => mine !== latest.current
     setLoadError('')
     try {
-      const auth = await peopleApi.authority(client, org).catch(() => fallback())
-      setAuthority(auth)
-      setMembers(await peopleApi.members(client, org))
-      setRequests(auth.kind === 'NONE' ? [] : (await peopleApi.joinRequests(client, org).catch(() => ({ items: [] as PendingRequest[] }))).items)
+      const authority = await peopleApi.authority(client, org).catch(() => fallback())
+      if (stale()) return false
+      setHeld(last => (last?.org === org ? { ...last, authority } : { org, authority, members: null, requests: [] }))
+      const members = await peopleApi.members(client, org)
+      if (stale()) return false
+      setHeld(last => (last?.org === org ? { ...last, members } : last))
+      const requests = authority.kind === 'NONE' ? [] : await peopleApi.joinRequests(client, org).catch(() => [])
+      if (stale()) return false
+      setHeld(last => (last?.org === org ? { ...last, requests } : last))
+      return true
     } catch (failure) {
-      setLoadError(peopleError(failure, '人员名单没有读取成功。'))
+      if (!stale()) setLoadError(peopleError(failure, '人员名单没有读取成功。'))
+      return false
     }
   }, [client, org, fallback])
-  useEffect(() => { setMembers(null); setAuthority(null); void load() }, [load])
+  useEffect(() => { setHeld(null); void load(); return () => { latest.current += 1 } }, [load])
   useEffect(() => () => { window.clearTimeout(highlightTimer.current); window.clearTimeout(noticeTimer.current) }, [])
   useEffect(() => { showNotice('') }, [org, showNotice])
 
-  const auth = authority ?? NO_AUTHORITY
+  const auth = now?.authority ?? NO_AUTHORITY
   const canManage = auth.kind !== 'NONE'
   const view = canManage ? tab : 'people' // 切到不能管人的公司时回到人员名单
   const roles = useMemo(() => assignable(auth), [auth])
   const { stations, units } = useMemo(() => scopeOptions(bootstrap, auth), [bootstrap, auth])
-  const allStations = useMemo(() => (bootstrap?.stations ?? []).filter(active).map(s => ({ value: text(s.station_id), label: text(s.name) || '未命名基地' })), [bootstrap])
+  const allStations = useMemo(() => optionsByName((bootstrap?.stations ?? []).filter(active).map(s => [text(s.station_id), text(s.name) || '未命名基地'])), [bootstrap])
   const allUnits = useMemo(() => scopeOptions(bootstrap, { ...auth, kind: 'SUPER_ADMIN' }).units, [bootstrap, auth])
   const duplicates = useMemo(() => possibleDuplicates(members ?? []), [members])
 
-  const q = query.trim()
-  const digits = q.replace(/\D/g, '')
-  const shown = (members ?? []).filter(m => {
-    if (m.status === 'LEFT') return false
-    if (statusFilter && m.status !== statusFilter) return false
-    if (roleFilter && (roleFilter === 'COMPANY_ADMIN' ? !isSuperAdmin(m) : isSuperAdmin(m) || (m.role_code === 'PHOTO_MANAGER' ? 'FARMER' : m.role_code) !== roleFilter)) return false
-    if (stationFilter) { const at = stationsOf(m, allUnits); if (at !== 'ALL' && !at.has(stationFilter)) return false }
-    if (!q) return true
-    const phone = (m.phone ?? '') + ' ' + (m.phone_masked ?? '') + ' ' + (m.contact_phone ?? '')
-    return memberName(m).includes(q) || (digits.length >= 3 && phone.replace(/\D/g, '').includes(digits))
+  const people = useMemo(() => members && todoFirst(members, duplicates), [members, duplicates])
+  // 每个人能看哪些基地、哪些塘：几百口塘时只算一次
+  const seen = useMemo(() => {
+    const byId = new Map(allUnits.map(u => [u.id, u]))
+    const everywhere = allUnits.map(u => u.name).join('\n')
+    return new Map((people ?? []).map(m => {
+      const at = stationsOf(m, byId)
+      const whole = new Set(at === 'ALL' ? [] : m.scope?.station_ids), own = new Set(m.scope?.unit_ids)
+      return [m.membership_id, {
+        stations: at === 'ALL' ? allStations.map(s => s.value) : [...at],
+        ponds: at === 'ALL' ? everywhere : allUnits.filter(u => whole.has(u.station_id) || own.has(u.id)).map(u => u.name).join('\n'),
+      }]
+    }))
+  }, [people, allUnits, allStations])
+  const rolesHere = ROLE_ORDER.filter(code => people?.some(m => roleOf(m) === code))
+  const list = useListView(people, {
+    id: 'people', scope: org, natural: '要处理的在前',
+    // 手机号只搜名单上看得到的那几位
+    text: m => [memberName(m), memberPhone(m), seen.get(m.membership_id)?.ponds],
+    filters: {
+      status: { all: '全部状态', kind: 'chips', of: m => m.status, options: [{ value: 'ACTIVE', label: '在用' }, { value: 'SUSPENDED', label: '已停用' }] },
+      role: { all: '全部职责', of: roleOf, options: rolesHere.map(value => ({ value, label: ROLE_LABELS[value] })) },
+      ...(allStations.length > 1 ? { station: { all: '全部基地', of: (m: MemberItem) => seen.get(m.membership_id)?.stations, options: allStations } } : {}),
+    },
+    sorts: {
+      name: { label: '姓名', of: memberName },
+      role: { label: '职责', of: m => ROLE_ORDER.findIndex(code => code === roleOf(m)) },
+    },
+  })
+  const requestPhone = (r: PendingRequest) => (platformAdmin && showPhone(r.contact_phone)) || showPhone(r.phone_masked) || r.contact_phone || ''
+  const pending = useListView(requests, {
+    id: 'people.pending', scope: org, size: 10, text: r => [memberName(r), requestPhone(r), r.station_name, r.note],
+    filters: new Set(requests.map(r => r.station_name)).size > 1 ? { station: { all: '全部基地', of: r => r.station_name } } : {},
+  })
+  // 待批准的总数以服务端为准；名单比它短时照实说
+  const pendingTotal = requests.length >= JOIN_LIMIT ? Math.max(requests.length, auth.pending_count) : requests.length
+
+  const flash = useCallback((id: string) => {
+    setHighlight(id)
+    window.clearTimeout(highlightTimer.current)
+    highlightTimer.current = window.setTimeout(() => setHighlight(''), 4000)
+  }, [])
+  useEffect(() => {
+    if (!landing) return
+    if (!people?.some(m => m.membership_id === landing)) { setLanding(''); return }
+    // 正在筛选、新加的人不在结果里：先清掉筛选
+    if (!list.matched.some(m => m.membership_id === landing)) { list.clear(); return }
+    list.reveal(m => m.membership_id === landing); flash(landing); setLanding('')
   })
 
-  function changed(message: string, member?: MemberItem) {
+  function changed(message: string, member?: MemberItem, added = false) {
     if (message) showNotice(message)
-    if (member?.membership_id && message) {
-      setHighlight(member.membership_id)
-      window.clearTimeout(highlightTimer.current)
-      highlightTimer.current = window.setTimeout(() => setHighlight(''), 4000)
-    }
     window.dispatchEvent(new Event(PEOPLE_CHANGED_EVENT))
-    void load()
+    const id = message ? member?.membership_id : undefined
+    if (id && !added) flash(id)
+    void load().then(done => { if (done && id && added) setLanding(id) })
   }
+  // 添加人员的抽屉盖着名单，关上时再翻过去、亮一次，并滚到看得见的地方
+  function closeAdding() {
+    setAdding(null)
+    if (justAdded.current) setLanding(justAdded.current)
+  }
+  useEffect(() => {
+    if (adding || !highlight || highlight !== justAdded.current) return
+    justAdded.current = ''
+    document.querySelector('.people-table tr[data-tone="ok"]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [adding, highlight, list.page])
 
   async function reject(event: FormEvent) {
     event.preventDefault()
@@ -173,14 +245,15 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
 
       {org && view === 'people' && requests.length > 0 && (
         <section className="board-panel people-pending" aria-label="待批准">
-          <h2 className="board-section-title">待批准（<span className="people-count">{requests.length}</span>）</h2>
-          <ul className="board-list">
-            {requests.map(r => (
+          <h2 className="board-section-title">待批准（<span className="people-count">{pendingTotal}</span>）</h2>
+          {pendingTotal > requests.length && <p className="people-muted">先列出最近的 {requests.length} 个，处理后再列出其余的。</p>}
+          <ListFrame list={pending} label="待批准" unit="人" search="姓名、手机号后四位、基地"><ul className="board-list">
+            {pending.rows.map(r => (
               <li key={r.request_id} className="board-row" data-tone="warn">
                 <div className="board-row__main">
                   <span className="board-row__title"><Truncate text={memberName(r)} /></span>
                   <p className="board-row__meta">
-                    <span className="people-mono">{(platformAdmin && showPhone(r.contact_phone)) || showPhone(r.phone_masked) || r.contact_phone || '未留手机号'}</span>
+                    <span className="people-mono">{requestPhone(r) || '未留手机号'}</span>
                     {' · '}{r.station_name ? `申请加入${r.station_name}` : '申请加入本公司'}{r.note ? ` · “${r.note}”` : ''}
                   </p>
                 </div>
@@ -191,30 +264,23 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
                 </div>
               </li>
             ))}
-          </ul>
+          </ul></ListFrame>
         </section>
       )}
 
       {org && view === 'people' && (
         <section className="board-panel" aria-label="公司成员">
-          <Toolbar label="筛选">
-            <TextField label="搜索" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="姓名或手机号" />
-            <Select label="职责" value={roleFilter} placeholder="全部职责" onChange={e => setRoleFilter(e.target.value)} options={ROLE_ORDER.map(code => ({ value: code, label: ROLE_LABELS[code] }))} />
-            {allStations.length > 1 && <Select label="基地" value={stationFilter} placeholder="全部基地" onChange={e => setStationFilter(e.target.value)} options={allStations} />}
-            <Select label="状态" value={statusFilter} placeholder="全部状态" onChange={e => setStatusFilter(e.target.value)} options={[{ value: 'ACTIVE', label: '在用' }, { value: 'SUSPENDED', label: '已停用' }]} />
-          </Toolbar>
-          {loadError ? <ErrorState title="人员名单没有读到" message={loadError} onRetry={() => void load()} />
-            : !members ? <Loading label="正在读取人员…" />
-              : <Table className="people-table" label="人员名单" columns={columns} rows={shown} rowKey="membership_id"
-                onRowClick={m => setPerson({ id: m.membership_id, edit: false })}
-                rowTone={m => (m.membership_id === highlight ? 'ok' : undefined)}
-                emptyText={members.filter(m => m.status !== 'LEFT').length === 0 ? (canManage ? '还没有人员。点“添加人员”把第一个人加进来。' : '还没有人员。') : q ? `没有找到“${q}”` : '没有符合条件的人'} />}
+          <ListFrame list={{ ...list, failed: loadError || undefined, retry: () => void load() }} label="人员" unit="人" search="姓名、手机号后四位、塘名" empty={canManage ? '还没有人员。点“添加人员”把第一个人加进来。' : '还没有人员。'}>
+            <Table className="people-table" label="人员名单" columns={columns} rows={list.rows} rowKey="membership_id" list={list}
+              onRowClick={m => setPerson({ id: m.membership_id, edit: false })}
+              rowTone={m => (m.membership_id === highlight ? 'ok' : undefined)} />
+          </ListFrame>
         </section>
       )}
 
       {adding && org && (
-        <AddPersonDrawer key={adding.kind === 'approve' ? adding.request.request_id : 'add'} mode={adding} onClose={() => setAdding(null)} client={client} org={org} authority={auth} allowedRoles={roles}
-          catalog={roleCatalog.catalog} roles={roleCatalog.roles} stations={stations} units={units} onDone={changed}
+        <AddPersonDrawer key={adding.kind === 'approve' ? adding.request.request_id : 'add'} mode={adding} onClose={closeAdding} client={client} org={org} authority={auth} allowedRoles={roles}
+          catalog={roleCatalog.catalog} roles={roleCatalog.roles} stations={stations} units={units} onDone={(message, member) => { if (adding.kind === 'add') justAdded.current = member?.membership_id ?? ''; changed(message, member, true) }}
           onEditExisting={member => { setAdding(null); setPerson({ id: member.membership_id, edit: true }) }} />
       )}
       {open && (

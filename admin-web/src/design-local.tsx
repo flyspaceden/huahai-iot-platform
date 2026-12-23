@@ -6,7 +6,7 @@ import './admin-responsive.css'
 import './design/base.css'
 import './design/components.css'
 import {
-  Button, Card, Checkbox, Dialog, Drawer, EmptyState, ErrorState, IconButton, KPI, KPIGrid, Loading, NumberField, PageHeader, Pill, Segmented, Select, Switch, Table, Tabs, TextField, Textarea, ToastProvider, Toolbar, useToast,
+  Button, Card, Checkbox, Dialog, Drawer, EmptyState, ErrorState, IconButton, KPI, KPIGrid, ListFrame, Loading, NumberField, PageHeader, Pill, Segmented, Select, Switch, Table, Tabs, TextField, Textarea, ToastProvider, Toolbar, compareValues, timeValue, useListView, useServerList, useToast,
   type TableColumn, type TableState, type Tone,
 } from './design'
 
@@ -32,6 +32,51 @@ const columns: TableColumn<AlertRow>[] = [
   { key: 'owner', title: '处理人', minWidth: 140, truncate: true },
   { key: 'op', title: '操作', width: 112, render: () => <Button size="sm" variant="text">我来处理</Button> },
 ]
+
+// 长列表样张：236 条，看筛选、排序、翻页和窄屏
+interface DeviceRow { id: string; name: string; base: string; state: Tone; stateText: string; battery: number; seen: string }
+const STATES: Array<[Tone, string]> = [['crit', '离线'], ['warn', '没装完'], ['ok', '正常']]
+const deviceRows: DeviceRow[] = Array.from({ length: 236 }, (_, index) => {
+  const [state, stateText] = STATES[index % 11 === 0 ? 0 : index % 7 === 0 ? 1 : 2]
+  return { id: `d${index}`, name: `${index + 1} 号塘监测盒`, base: ['示例基地东区', '示例基地西区', LONG_POND][index % 3], state, stateText, battery: (index * 37) % 100, seen: new Date(Date.now() - index * 5_400_000).toISOString() }
+})
+const deviceColumns: TableColumn<DeviceRow>[] = [
+  { key: 'name', title: '设备', minWidth: 180, truncate: true },
+  { key: 'base', title: '基地', minWidth: 180, truncate: true },
+  { key: 'state', title: '状态', width: 110, render: row => <Pill tone={row.state}>{row.stateText}</Pill> },
+  { key: 'battery', title: '电量 %', width: 110, align: 'right' },
+  { key: 'seen', title: '最近联系', width: 170, render: row => new Date(row.seen).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) },
+]
+const deviceStates = STATES.map(([value, label]) => ({ value, label }))
+
+function LocalList() {
+  const list = useListView(deviceRows, {
+    id: 'sample.devices', text: row => [row.name, row.base],
+    filters: { state: { all: '全部', label: '状态', kind: 'chips', of: row => row.state, options: deviceStates }, base: { all: '全部基地', of: row => row.base }, seen: { all: '全部时间', kind: 'time', of: row => row.seen } },
+    sorts: { name: { label: '名称', of: row => row.name }, battery: { label: '电量', of: row => row.battery }, seen: { label: '最近联系', of: row => timeValue(row.seen), first: 'desc' } },
+  })
+  return <ListFrame list={list} label="设备" unit="台" search="设备名、基地" end={<Button variant="primary">加设备</Button>}><Table label="设备" columns={deviceColumns} rows={list.rows} rowKey="id" list={list} onRowClick={() => undefined} /></ListFrame>
+}
+
+function RemoteList() {
+  const list = useServerList({
+    id: 'sample.remote', filters: { state: { all: '全部状态', options: deviceStates } }, sorts: { battery: { label: '电量' }, seen: { label: '最近联系', first: 'desc' } }, sort: { key: 'seen', dir: 'desc' }, size: 10,
+    load: async ({ q, filters, sort, offset, limit }) => {
+      await new Promise(done => window.setTimeout(done, 700))
+      if (q === '断网') throw new Error('网络中断，请稍后重试')
+      const found = deviceRows.filter(row => row.name.includes(q) && (!filters.state || row.state === filters.state))
+      if (sort) found.sort((a, b) => compareValues(a[sort.key as 'battery'], b[sort.key as 'battery'], sort.dir))
+      return { items: found.slice(offset, offset + limit), total: found.length }
+    },
+  })
+  return (
+    <ListFrame list={list} label="记录" search="设备名（输入“断网”看出错）" sortable>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: 'var(--sp-12)' }}>
+        {list.rows.map(row => <Card key={row.id} title={row.name} description={row.base} actions={<Pill tone={row.state}>{row.stateText}</Pill>}>{`电量 ${row.battery}%`}</Card>)}
+      </div>
+    </ListFrame>
+  )
+}
 
 function Showcase() {
   const toast = useToast()
@@ -77,6 +122,10 @@ function Showcase() {
 
       <Segmented label="表格状态（样张切换）" value={tableState} onChange={value => setTableState(value as TableState)} options={[{ value: 'ready', label: '有数据' }, { value: 'loading', label: '加载中' }, { value: 'empty', label: '空' }, { value: 'error', label: '出错' }]} />
       <Table caption="预警列表" columns={columns} rows={alertRows} rowKey="id" state={tableState} rowTone={row => row.level} onRowClick={() => setDrawer(true)} onRetry={() => setTableState('ready')} emptyText="当前筛选条件下没有预警" maxHeight={360} />
+
+      <PageHeader title="长列表" description="上面一份数据全在网页里，下面一份每次只向接口要一页（故意慢 0.7 秒）。" />
+      <LocalList />
+      <RemoteList />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 'var(--sp-16)' }}>
         <Card title={`${LONG_POND} · 溶氧提醒`} description="预警线和严重线可以分别设置；留空表示不检查该方向。" tone="crit" actions={<><Pill tone="crit">严重 · 持续 12 分钟</Pill><Button size="sm">查看曲线</Button></>}>

@@ -123,6 +123,22 @@ def test_create_list_void(scene):
     assert data(list_records(scene.owner, field, include_voided=True))["items"][0]["voided"] is True
 
 
+def test_numbered_pages_by_type(scene):
+    field = make_field(scene)
+    for record_type in ("IRRIGATE", "PATROL", "PATROL"):
+        data(post_record(scene.owner, field, record_type=record_type))
+
+    def page(query):
+        return data(scene.owner.get(_org_path(scene.owner, url(field, query))))
+
+    first, rest = page("?offset=0&limit=2"), page("?offset=2&limit=2")
+    assert first["total"] == rest["total"] == 3 and first["next_cursor"] is None
+    assert len({r["record_id"] for r in first["items"] + rest["items"]}) == 3
+    assert page("?offset=0&record_type=PATROL")["total"] == 2
+    assert page("?offset=0&date_to=2020-01-01")["total"] == 0
+    assert "total" not in page("?limit=2")
+
+
 def test_same_command_id_returns_same_record(scene):
     field = make_field(scene)
     cid = str(uuid4())

@@ -11,7 +11,9 @@ from typing import Any
 from psycopg.rows import dict_row
 
 MAX_UNITS = 10000
-UNIT_FIELDS = ("unit_id", "name", "unit_type", "area_value", "area_unit", "status", "business_type")
+UNIT_FIELDS = (
+    "unit_id", "name", "station_name", "unit_type", "area_value", "area_unit", "status", "business_type",
+)
 
 
 def list_company_units(connection_factory, organization_id: str) -> list[dict[str, Any]]:
@@ -26,9 +28,10 @@ def list_company_units(connection_factory, organization_id: str) -> list[dict[st
             (str(organization_id),),
         )
         rows = connection.execute(
-            "SELECT u.unit_id::text AS unit_id,u.name,u.unit_type,u.area_value,u.area_unit,u.status,"
-            "o.business_type FROM farm.production_units u "
+            "SELECT u.unit_id::text AS unit_id,u.name,s.name AS station_name,u.unit_type,u.area_value,"
+            "u.area_unit,u.status,o.business_type FROM farm.production_units u "
             "JOIN iot.organizations o ON o.organization_id=u.organization_id "
+            "LEFT JOIN iot.stations s ON s.station_id=u.station_id "
             "WHERE u.organization_id=%s ORDER BY u.unit_type<>'POND',u.code,u.unit_id LIMIT %s",
             (str(organization_id), MAX_UNITS),
         ).fetchall()

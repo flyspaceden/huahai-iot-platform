@@ -1,6 +1,6 @@
 // 公司管理：详情抽屉“编辑名称”（仅平台超级管理员）与行内“更多”整行可点。
 import { readFileSync } from 'node:fs'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import OrganizationPage from './OrganizationPage'
 import { resetCompanyNames, rememberCompanyNames, useCompanyNames } from '../companyContext'
@@ -174,6 +174,12 @@ it('改类型：版本冲突给出可读说明；结果不明时重读公司，�
   expect(read).toHaveBeenCalledWith('/organizations/o1')
 })
 
+it('点“超级管理员”那一列就能看名单、换人；还没有的也能点进去加', async () => {
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: '超级管理员：还没有' }))
+  expect(await screen.findByRole('dialog', { name: /东海渔业/ })).toBeInTheDocument()
+})
+
 it('不是平台超级管理员时公司行没有“改类型”', async () => {
   const access = await import('../PermissionContext')
   const owner = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access'], organization_id: 'o1', is_company_permission_owner: true, route_permissions: [] }
@@ -190,6 +196,30 @@ it('平台超级管理员在公司行里看到 AI 分析报告的开通状态（
     : base(path))
   mount()
   const row = (await screen.findByRole('button', { name: '东海渔业' })).closest('tr') as HTMLElement
-  expect(await within(row).findByText('AI 分析报告：未开通')).toBeInTheDocument()
+  expect(await within(row).findByText('未开通')).toBeInTheDocument()
   expect(within(row).getByRole('button', { name: '开通' })).toBeInTheDocument()
+})
+
+it('公司很多：读完所有页，按名称分页；能筛类型、按开通时间排；没读全就报错，不拿半份当全部', async () => {
+  const all = Array.from({ length: 30 }, (_, i) => ({ ...row(`公司${30 - i}`), organization_id: `c${i}`, business_type: i % 10 ? 'AQUACULTURE' : 'KOI' }))
+  let broken = false
+  read.mockImplementation(async (path: string) => {
+    if (!path.startsWith('/organizations?')) return {}
+    if (path.includes('cursor=c2')) { if (broken) throw new AdminRequestError('NETWORK_UNAVAILABLE', undefined, 'down', 0); return { items: all.slice(18), next_cursor: null, has_more: false } }
+    return { items: all.slice(0, 18), next_cursor: 'c2', has_more: true }
+  })
+  mount()
+  const names = () => [...document.querySelectorAll('.org-link')].map(link => link.textContent)
+  await waitFor(() => expect(names()).toHaveLength(20))
+  expect(names().slice(0, 2)).toEqual(['公司1', '公司2'])
+  fireEvent.change(screen.getByLabelText('排序'), { target: { value: 'opened' } })
+  expect(names()[0]).toBe('公司1') // 最后开通的在前
+  fireEvent.change(screen.getByLabelText('类型'), { target: { value: 'KOI' } })
+  expect(names()).toEqual(['公司10', '公司20', '公司30'])
+  broken = true
+  cleanup()
+  mount()
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  expect(names()).toEqual([])
+  expect(screen.queryByText(/还没有公司/)).not.toBeInTheDocument()
 })

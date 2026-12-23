@@ -1,17 +1,18 @@
-import {abbreviateIdentifier} from './identifierText'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { farmError, FarmRequestError, type FarmClient } from './api/farm'
-import type { FarmPage } from './farmTypes'
-import { QualityReadStatus, useQualityRead } from './qualityReportRead'
+import { dayParams, farmPage } from './farmList'
+import { QualityReadStatus, checkedPage, readDenied, useQualityRead } from './qualityReportRead'
 import { qualityStatusLabels, type QualityGeneration, type QualityJob, type QualityOptions, type QualityReport, type QualityPreview, type QualityPendingCommand, type QualityUnit } from './qualityReportTypes'
 import { AssetDialog } from './AssetDialog'
+import { batchOptionLabel } from './labDocumentCategory'
 import { archiveRejectedQualityCommand, assertQualityCommandAccess, knownContinuationRejection, continueQualityCommand, type RejectedQualityCommand, type QualityRestoredDraft } from './qualityCommandRecovery'
 import { ComparisonWindowLabel, validComparisonWindow } from './QualityReportComparison'
 import { timeZoneLabel } from './timeZoneLabel'
-import { Button } from './design'
+import { recordTime } from './pondBoard/time'
+import { Button, EmptyState, ListFrame, useServerList } from './design'
 import { refreshAiQuota } from './aiMembership/aiQuota'
 
-const validList = (data: FarmPage<QualityReport>) => Boolean(data && Array.isArray(data.items) && typeof data.has_more === 'boolean' && (!data.has_more || typeof data.next_cursor === 'string' && data.next_cursor) && data.items.every(row => row && typeof row.report_id === 'string' && typeof row.title === 'string' && ['POND_PERIOD', 'BATCH'].includes(row.report_type) && Array.isArray(row.unit_ids) && (row.awaiting_batch_completion === undefined || typeof row.awaiting_batch_completion === 'boolean') && (row.latest_version === null || Number.isSafeInteger(row.latest_version))))
+const validReport = (row: QualityReport) => Boolean(row && typeof row.report_id === 'string' && typeof row.title === 'string' && ['POND_PERIOD', 'BATCH'].includes(row.report_type) && Array.isArray(row.unit_ids) && (row.awaiting_batch_completion === undefined || typeof row.awaiting_batch_completion === 'boolean') && (row.latest_version === null || Number.isSafeInteger(row.latest_version)))
 const validJob = (data: QualityJob) => Boolean(data && typeof data.job_id === 'string' && typeof data.report_id === 'string' && Object.hasOwn(qualityStatusLabels, data.status))
 const validPreview = (data: QualityPreview) => Boolean(data && typeof data.available === 'boolean' && data.counts && (['production_records', 'photos', 'lab_documents', 'valid_samples'] as const).every(key => data.counts[key] === null || Number.isSafeInteger(data.counts[key]) && Number(data.counts[key]) >= 0) && Array.isArray(data.issues) && data.issues.every(issue => typeof issue.message === 'string') && (data.comparison === undefined || validComparisonWindow(data.comparison)) && (data.current_period === undefined || validComparisonWindow(data.current_period)))
 const uncertainError = (reason: unknown) => {
@@ -25,11 +26,9 @@ export default function QualityReportCenter({ client, company, userId, options, 
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden')
   useEffect(() => { const update = () => setPageVisible(document.visibilityState !== 'hidden'); document.addEventListener('visibilitychange', update); return () => document.removeEventListener('visibilitychange', update) }, [])
   const completedJob = useRef('')
-  const waitingList = useRef<{ path: string | null; pending: boolean; awaiting: boolean }>({ path: null, pending: false, awaiting: false })
-  const [cursor, setCursor] = useState(''), [previous, setPrevious] = useState<string[]>([])
   const restored = restoredDraft?.command.kind === 'REPORT' ? restoredDraft.command.body : null
-  const [compose, setCompose] = useState(Boolean(restored)), [filterUnit, setFilterUnit] = useState(''), [filterFrom, setFilterFrom] = useState(''), [filterTo, setFilterTo] = useState('')
-  const [kind, setKind] = useState<'POND_PERIOD' | 'BATCH'>('POND_PERIOD'), [batchId, setBatchId] = useState('')
+  const [compose, setCompose] = useState(Boolean(restored))
+  const [kind, setKind] = useState<'POND_PERIOD' | 'BATCH'>('POND_PERIOD')
   const [unitId, setUnitId] = useState(String(restored?.unit_id || '')), [from, setFrom] = useState(String(restored?.date_from || '')), [to, setTo] = useState(String(restored?.date_to || ''))
   const restoredComparison = restored?.comparison && typeof restored.comparison === 'object' ? restored.comparison as { mode?: string; date_from?: string; date_to?: string } : null
   const [compare, setCompare] = useState(Boolean(restoredComparison)), [compareMode, setCompareMode] = useState(restoredComparison?.mode === 'CUSTOM' ? 'CUSTOM' : 'PREVIOUS_EQUAL_DAYS'), [referenceFrom, setReferenceFrom] = useState(restoredComparison?.date_from || ''), [referenceTo, setReferenceTo] = useState(restoredComparison?.date_to || '')
@@ -40,8 +39,21 @@ export default function QualityReportCenter({ client, company, userId, options, 
   const [conflict, setConflict] = useState(false), [checkingSettings, setCheckingSettings] = useState(false), [latestUnit, setLatestUnit] = useState<QualityUnit | null>(null), [acceptedUnit, setAcceptedUnit] = useState<QualityUnit | null>(null)
   const owner = useRef({ company, userId }), currentOwner = useRef({ company, userId, allowed: options.permissions.can_generate }); currentOwner.current = { company, userId, allowed: options.permissions.can_generate }
   const path = client.organizationPath(company, '/quality-reports')
-  const query = new URLSearchParams({ limit: '50', report_type: kind }); if (kind === 'BATCH' && batchId) query.set('batch_id', batchId); if (cursor) query.set('cursor', cursor); if (kind === 'POND_PERIOD' && filterUnit) query.set('unit_id', filterUnit); if (kind === 'POND_PERIOD' && filterFrom) query.set('date_from', filterFrom); if (kind === 'POND_PERIOD' && filterTo) query.set('date_to', filterTo)
-  const list = useQualityRead<FarmPage<QualityReport>>(client, active && pageVisible && options.permissions.can_read ? path + '?' + query : null, validList)
+  // 养殖报告只适用于塘口：地块只挂检测资料，不进报告中心的选塘下拉；旧后端不返回 unit_type 时都是塘口
+  const pondUnits = options.unit_options.filter(unit => unit.unit_type === undefined || unit.unit_type === 'POND')
+  // 有报告在生成时多久重读一次眼前这一页；没有权限后停下
+  const [every, setEvery] = useState<number>(), [denied, setDenied] = useState(false)
+  const readReports = checkedPage(farmPage<QualityReport>(client, path + '?report_type=' + kind), validReport)
+  const list = useServerList({
+    id: 'quality.reports', scope: [userId, company, kind].join('|'), off: !active || !pageVisible || !options.permissions.can_read, every: denied ? undefined : every,
+    load: query => readReports(query).then(data => { if (!query.signal.aborted) setDenied(false); return data }, reason => { if (!query.signal.aborted && readDenied(reason)) setDenied(true); throw reason }),
+    filters: kind === 'BATCH'
+      ? { batch_id: { all: '全部授权批次', label: '报告批次', options: options.batch_options.map(batch => ({ value: batch.batch_id, label: batchOptionLabel(batch, options.unit_options) })) } }
+      : { unit_id: { all: '全部塘口', label: '报告塘口', options: pondUnits.map(unit => ({ value: unit.unit_id, label: unit.base_name + ' / ' + unit.name })) }, time: { all: '全部日期', label: '报告日期', kind: 'time' as const } },
+    sorts: { created_at: { label: '生成时间', first: 'desc' }, date_to: { label: '报告截止日期', first: 'desc' }, title: { label: '报告名' } }, sort: { key: 'created_at', dir: 'desc' },
+    message: farmError,
+  })
+  const filtered = (key: string) => list.filters.find(filter => filter.key === key)?.value ?? ''
   const previewQuery = new URLSearchParams({ report_type: 'POND_PERIOD', unit_id: unitId, date_from: from, date_to: to })
   if (compare) { previewQuery.set('comparison_mode', compareMode); if (compareMode === 'CUSTOM') { previewQuery.set('reference_date_from', referenceFrom); previewQuery.set('reference_date_to', referenceTo) } }
   const comparisonReady = !compare || compareMode === 'PREVIOUS_EQUAL_DAYS' || Boolean(referenceFrom && referenceTo && referenceFrom <= referenceTo)
@@ -62,26 +74,19 @@ export default function QualityReportCenter({ client, company, userId, options, 
     if (['PENDING', 'RUNNING'].includes(job.data.status)) { completedJob.current = ''; return }
     const key = job.data.job_id + ':' + job.data.status
     if (completedJob.current !== key) { completedJob.current = key; list.reload() }
-  }, [job.data?.job_id, job.data?.status, job.denied, created?.job_id, list.reload])
+  }, [job.data?.job_id, job.data?.status, job.denied, created?.job_id])
   useEffect(() => {
-    if (waitingList.current.path !== list.path) waitingList.current = { path: list.path, pending: false, awaiting: false }
-    if (list.data) {
-      const localRunning = created && !job.denied && ['PENDING', 'RUNNING'].includes(job.data?.status || created.status)
-      waitingList.current.pending = list.data.items.some(row => !row.awaiting_batch_completion && ['PENDING', 'RUNNING'].includes(row.update_state || '') && (!localRunning || row.report_id !== created.report_id || Boolean(row.current_job_id && row.current_job_id !== created.job_id)))
-    }
-    if (list.data) waitingList.current.awaiting = list.data.items.some(row => row.report_type === 'BATCH' && row.awaiting_batch_completion)
-    if (list.denied || !options.permissions.can_read) { waitingList.current.pending = false; waitingList.current.awaiting = false }
-    if (!active || !pageVisible || !list.path || list.loading || list.denied || !(waitingList.current.pending || waitingList.current.awaiting)) return
-    let current = true
-    const timer = window.setTimeout(() => { if (current && document.visibilityState !== 'hidden') list.reload() }, waitingList.current.pending ? 3000 : 30000)
-    return () => { current = false; window.clearTimeout(timer) }
-  }, [active, pageVisible, options.permissions.can_read, list.path, list.data, list.loading, list.denied, list.reload, created?.job_id, created?.report_id, created?.status, job.data?.status, job.denied])
+    const localRunning = created && !job.denied && ['PENDING', 'RUNNING'].includes(job.data?.status || created.status)
+    const pending = list.rows.some(row => !row.awaiting_batch_completion && ['PENDING', 'RUNNING'].includes(row.update_state || '') && (!localRunning || row.report_id !== created.report_id || Boolean(row.current_job_id && row.current_job_id !== created.job_id)))
+    const awaiting = list.rows.some(row => row.report_type === 'BATCH' && row.awaiting_batch_completion)
+    setEvery(pending ? 3000 : awaiting ? 30000 : undefined)
+  }, [list.rows, created, job.data?.status, job.denied])
+  // 自动重读没读到时不打扰；但如果是没有权限了，要正式读一次，把眼前的报告换成提示
+  useEffect(() => { if (denied && !list.failed) list.reload() }, [denied])
   const selectedFromOptions = options.unit_options.find(unit => unit.unit_id === unitId)
   const selectedUnit = acceptedUnit?.unit_id === unitId && selectedFromOptions?.can_generate ? { ...selectedFromOptions, business_timezone: acceptedUnit.business_timezone, timezone_version: acceptedUnit.timezone_version } : selectedFromOptions
   const canGenerate = options.permissions.can_generate && !generationBlocked
   const canView = options.permissions.can_read
-  // 养殖报告只适用于塘口：地块只挂检测资料，不进报告中心的选塘下拉；旧后端不返回 unit_type 时都是塘口
-  const pondUnits = options.unit_options.filter(unit => unit.unit_type === undefined || unit.unit_type === 'POND')
   const writableUnits = pondUnits.filter(unit => unit.can_generate === true)
   function change(set: (value: string) => void, value: string) { if (!busy && !uncertain && !conflict && !checkingSettings) { set(value); body.current = null; if (set === setUnitId) setAcceptedUnit(null); setError('') } }
   useEffect(() => { if (!canGenerate) { setLatestUnit(null); setAcceptedUnit(null) } }, [canGenerate])
@@ -133,10 +138,8 @@ export default function QualityReportCenter({ client, company, userId, options, 
       }
     } finally { lock.current = false; if (alive.current) setBusy(false) }
   }
-  return <section className="quality-workspace" aria-label="报告中心"><header><h1>报告中心</h1><div className="quality-actions">{options.permissions.can_read && <Button onClick={list.reload}>刷新报告</Button>}{canGenerate && kind === 'POND_PERIOD' && <Button variant="primary" disabled={!writableUnits.length || busy || uncertain} onClick={() => { if (!unitId && writableUnits.some(unit => unit.unit_id === filterUnit)) setUnitId(filterUnit); if (!from) setFrom(filterFrom); if (!to) setTo(filterTo); setCompose(true) }}>生成报告</Button>}</div></header>
-    {canView && <div className="quality-tabs" role="group" aria-label="报告类别">{([['POND_PERIOD', '塘口时段'], ['BATCH', '批次报告']] as const).map(([key, label]) => <button type="button" className={kind === key ? 'primary' : 'secondary'} aria-pressed={kind === key} disabled={busy || uncertain} key={key} onClick={() => { setKind(key); setCursor(''); setPrevious([]) }}>{label}</button>)}</div>}
-    {kind === 'BATCH' && <div className="quality-toolbar"><label>批次<select aria-label="报告批次" value={batchId} onChange={event => { setBatchId(event.target.value); setCursor(''); setPrevious([]) }}><option value="">全部授权批次</option>{options.batch_options.map(batch => <option key={batch.batch_id} value={batch.batch_id}>{abbreviateIdentifier(String(batch.batch_code??'—'))}{batch.species_name ? ' / ' + batch.species_name : ''}</option>)}</select></label></div>}
-    {canView && kind === 'POND_PERIOD' && <div className="quality-toolbar" aria-label="报告筛选"><label>查看塘口<select aria-label="报告塘口" value={filterUnit} onChange={event => { setFilterUnit(event.target.value); setCursor(''); setPrevious([]) }}><option value="">全部塘</option>{pondUnits.map(unit => <option key={unit.unit_id} value={unit.unit_id}>{unit.base_name} / {unit.name}</option>)}</select></label><label>开始日期<input aria-label="筛选开始日期" type="date" value={filterFrom} onChange={event => { setFilterFrom(event.target.value); setCursor(''); setPrevious([]) }} /></label><label>结束日期<input aria-label="筛选结束日期" type="date" value={filterTo} onChange={event => { setFilterTo(event.target.value); setCursor(''); setPrevious([]) }} /></label></div>}
+  return <section className="quality-workspace" aria-label="报告中心"><header><h1>报告中心</h1><div className="quality-actions">{options.permissions.can_read && <Button onClick={list.reload}>刷新报告</Button>}{canGenerate && kind === 'POND_PERIOD' && <Button variant="primary" disabled={!writableUnits.length || busy || uncertain} onClick={() => { const days = dayParams(filtered('time')); if (!unitId && writableUnits.some(unit => unit.unit_id === filtered('unit_id'))) setUnitId(filtered('unit_id')); if (!from) setFrom(days.date_from ?? ''); if (!to) setTo(days.date_to ?? ''); setCompose(true) }}>生成报告</Button>}</div></header>
+    {canView && <div className="quality-tabs" role="group" aria-label="报告类别">{([['POND_PERIOD', '塘口时段'], ['BATCH', '批次报告']] as const).map(([key, label]) => <button type="button" className={kind === key ? 'primary' : 'secondary'} aria-pressed={kind === key} disabled={busy || uncertain} key={key} onClick={() => setKind(key)}>{label}</button>)}</div>}
     {compose && <AssetDialog title="生成报告" closeDisabled={busy || uncertain} onClose={() => { if (!busy && !uncertain) setCompose(false) }}><div className="quality-workspace">
     {canGenerate && <form id={generateFormId} className="quality-form quality-generation-fields" aria-label="生成塘口报告" onSubmit={event => { event.preventDefault(); void generate() }}><label>塘口<select aria-label="生成报告塘口" disabled={busy || uncertain || conflict || checkingSettings} value={unitId} onChange={event => change(setUnitId, event.target.value)}><option value="">请选择可生成报告的塘</option>{writableUnits.map(unit => <option key={unit.unit_id} value={unit.unit_id}>{unit.base_name} / {unit.name || (unit.code ? unit.code + '号塘' : '塘')}</option>)}</select></label><label>开始日期<input aria-label="报告开始日期" type="date" disabled={busy || uncertain || conflict || checkingSettings} value={from} onChange={event => change(setFrom, event.target.value)} /></label><label>结束日期<input aria-label="报告结束日期" type="date" disabled={busy || uncertain || conflict || checkingSettings} value={to} onChange={event => change(setTo, event.target.value)} /></label></form>}
     {canGenerate && <div className="quality-comparison-input"><label><input type="checkbox" aria-label="加入时段对比" checked={compare} disabled={busy || uncertain || conflict || checkingSettings} onChange={event => { if (!busy && !uncertain && !conflict && !checkingSettings) { setCompare(event.target.checked); body.current = null; setError('') } }} />加入时段对比</label>{compare && <div className="quality-toolbar"><label>对比期<select aria-label="对比期选择" value={compareMode} disabled={busy || uncertain || conflict || checkingSettings} onChange={event => change(setCompareMode, event.target.value)}><option value="PREVIOUS_EQUAL_DAYS">上一等长时段</option><option value="CUSTOM">自选时段</option></select></label>{compareMode === 'CUSTOM' && <><label>对比开始日期<input type="date" aria-label="对比开始日期" value={referenceFrom} disabled={busy || uncertain || conflict || checkingSettings} onChange={event => change(setReferenceFrom, event.target.value)} /></label><label>对比结束日期<input type="date" aria-label="对比结束日期" value={referenceTo} disabled={busy || uncertain || conflict || checkingSettings} onChange={event => change(setReferenceTo, event.target.value)} /></label></>}</div>}{compare && preview.data?.current_period && <p className="quality-note">本期：<ComparisonWindowLabel value={preview.data.current_period} /></p>}{compare && preview.data?.comparison && <p className="quality-note">对比期：<ComparisonWindowLabel value={preview.data.comparison} /></p>}</div>}
@@ -146,6 +149,6 @@ export default function QualityReportCenter({ client, company, userId, options, 
     <div className="quality-form-footer">{canGenerate && <Button variant="primary" type="submit" form={generateFormId} disabled={busy || conflict || checkingSettings}>{busy ? '正在提交…' : uncertain ? rejectedInput.current ? '保存失败记录' : '核对原操作结果' : '开始生成'}</Button>}</div>
     </div></AssetDialog>}
     {created && <div ref={taskReceipt} tabIndex={-1} className="quality-document" aria-label="本次报告任务"><div className="quality-list-row"><div><strong>{job.error ? '暂不能核对生成状态' : qualityStatusLabels[job.data?.status ?? created.status]}</strong>{job.data?.error && <p role="alert">{job.data.error}</p>}</div><Button onClick={() => { job.reload(); list.reload() }}>更新进度</Button>{options.permissions.can_read && <Button variant="primary" onClick={() => onOpen(created.report_id)}>{(job.data?.status ?? created.status) === 'SUCCEEDED' ? '查看报告' : '查看任务详情'}</Button>}</div><QualityReadStatus {...job} /></div>}
-    {options.permissions.can_read ? <><QualityReadStatus {...list} />{list.data && <>{list.data.items.length ? <ul className="quality-list">{list.data.items.map(report => <li key={report.report_id}><div className="quality-list-row"><div><strong>{report.title}</strong><p>{report.date_from} 至 {report.date_to} · {timeZoneLabel(report.time_zone)}</p><div className="quality-meta"><span>{report.report_type === 'BATCH' ? '批次报告' : '塘口时段报告'}</span>{report.comparison && <span>对比期：{report.comparison.date_from} 至 {report.comparison.date_to}</span>}<span>{report.latest_version === null ? report.awaiting_batch_completion ? '等待再次结批' : report.update_state === 'FAILED' ? '生成失败' : report.update_state === 'RUNNING' ? '正在生成' : '排队生成' : '第 ' + report.latest_version + ' 版'}</span>{report.awaiting_batch_completion && report.latest_version !== null && <span className="quality-state quality-state--warning">仍在养殖，完整批次报告待再次结批</span>}{report.awaiting_batch_completion && report.latest_version !== null && report.pending_update && <span className="quality-state quality-state--warning">{report.update_state === 'FAILED' ? '原统计期更正暂未完成，旧版仍可查看' : '原统计期有资料待更新，旧版仍可查看'}{report.update_error && <span>：{report.update_error}</span>}</span>}{!report.awaiting_batch_completion && report.latest_version !== null && (report.pending_update || report.update_state === 'FAILED') && <span className="quality-state quality-state--warning">{report.update_state === 'FAILED' ? '有新资料，更新失败' : '有新资料待更新'}</span>}{!report.awaiting_batch_completion && report.update_state === 'FAILED' && report.update_error && <span>{report.update_error}</span>}</div></div><Button onClick={() => onOpen(report.report_id)}>阅读报告</Button></div></li>)}</ul> : <p className="quality-empty">还没有报告。选择塘和日期生成；批次结束后，批次报告会自动出现在这里。</p>}<div className="quality-pagination">{previous.length > 0 && <Button onClick={() => { setCursor(previous.at(-1) ?? ''); setPrevious(items => items.slice(0, -1)) }}>上一页</Button>}{list.data.has_more && <Button onClick={() => { setPrevious(items => [...items, cursor]); setCursor(list.data!.next_cursor!) }}>下一页</Button>}</div></>}</> : <p role="status" className="quality-empty">当前没有报告查看权限，已提交任务会在后台继续生成。</p>}
+    {options.permissions.can_read ? <ListFrame list={list} label="报告" unit="份" search="报告名" sortable empty={<EmptyState compact title="还没有报告" description={kind === 'BATCH' ? '批次结束后，报告会自动出现在这里。' : '选择塘口和日期就能生成。'} />}><ul className="quality-list">{list.rows.map(report => <li key={report.report_id}><div className="quality-list-row"><div><strong>{report.title}</strong><p>{report.date_from} 至 {report.date_to} · {timeZoneLabel(report.time_zone)}</p><div className="quality-meta"><span>{report.report_type === 'BATCH' ? '批次报告' : '塘口时段报告'}</span>{report.created_at && <span>{recordTime(report.created_at)} 生成</span>}{report.comparison && <span>对比期：{report.comparison.date_from} 至 {report.comparison.date_to}</span>}<span>{report.latest_version === null ? report.awaiting_batch_completion ? '等待再次结批' : report.update_state === 'FAILED' ? '生成失败' : report.update_state === 'RUNNING' ? '正在生成' : '排队生成' : '第 ' + report.latest_version + ' 版'}</span>{report.awaiting_batch_completion && report.latest_version !== null && <span className="quality-state quality-state--warning">仍在养殖，完整批次报告待再次结批</span>}{report.awaiting_batch_completion && report.latest_version !== null && report.pending_update && <span className="quality-state quality-state--warning">{report.update_state === 'FAILED' ? '原统计期更正暂未完成，旧版仍可查看' : '原统计期有资料待更新，旧版仍可查看'}{report.update_error && <span>：{report.update_error}</span>}</span>}{!report.awaiting_batch_completion && report.latest_version !== null && (report.pending_update || report.update_state === 'FAILED') && <span className="quality-state quality-state--warning">{report.update_state === 'FAILED' ? '有新资料，更新失败' : '有新资料待更新'}</span>}{!report.awaiting_batch_completion && report.update_state === 'FAILED' && report.update_error && <span>{report.update_error}</span>}</div></div><Button onClick={() => onOpen(report.report_id)}>阅读报告</Button></div></li>)}</ul></ListFrame> : <p role="status" className="quality-empty">当前没有报告查看权限，已提交任务会在后台继续生成。</p>}
   </section>
 }

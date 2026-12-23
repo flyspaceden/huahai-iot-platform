@@ -1009,6 +1009,504 @@ button.ds-switch {
   opacity: .5;
 }
 
+/* ———————————————— 长列表：工具条 / 可点的表头 / 吸底翻页条 ———————————————— */
+.ds-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  min-width: 0;
+  scroll-margin-top: 72px; /* 顶栏 56 + 一点空 */
+}
+
+.ds-overlay__body .ds-list {
+  scroll-margin-top: var(--sp-16);
+}
+
+.ds-list__body {
+  min-width: 0;
+  transition: opacity .15s ease;
+}
+
+/* 换页、换条件时旧的行先留着、变淡，不闪成空白 */
+.ds-list.is-busy > .ds-list__body {
+  opacity: .5;
+}
+
+.ds-list__none {
+  border: 1px solid var(--line);
+  border-radius: var(--r-10);
+  background: var(--surface);
+}
+
+.ds-listbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.ds-listbar > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ds-listbar__find {
+  position: relative;
+  flex: 1 1 200px;
+  max-width: 300px;
+}
+
+.ds-listbar__find > svg {
+  position: absolute;
+  top: 50%;
+  left: var(--sp-12);
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.ds-listbar__find:focus-within > svg {
+  stroke: var(--accent);
+}
+
+.ds-listbar .ds-listbar__find input.ds-control {
+  padding-left: var(--sp-32);
+}
+
+/* 只在窄屏出现，见文件末尾 */
+button.ds-listbar__more {
+  display: none;
+}
+
+.ds-listbar__pick {
+  flex: 0 1 auto;
+  max-width: 220px;
+}
+
+/* 正在起作用的条件染成强调色，一眼看得出筛了什么 */
+.ds-listbar .ds-listbar__pick.is-on select.ds-control {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent-strong);
+  font-weight: var(--fw-semibold);
+}
+
+.ds-listbar__pick.is-on > .ds-select::after {
+  border-color: var(--accent-strong);
+}
+
+.ds-listbar__days {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--muted);
+}
+
+.ds-listbar .ds-listbar__days input.ds-control {
+  flex: 1 1 132px;
+  width: auto;
+  padding: 0 var(--sp-8);
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-listbar__order {
+  display: flex;
+  gap: var(--sp-4);
+}
+
+button.ds-listbar__dir {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-md);
+  height: var(--control-md);
+  min-height: var(--control-md);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-6);
+  background: var(--surface);
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+
+button.ds-listbar__dir:hover {
+  background: var(--accent-weak);
+}
+
+.ds-listbar__dir svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ds-listbar__sum {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ds-listbar__sum b {
+  color: var(--ink);
+  font-size: var(--fs-14);
+}
+
+.ds-listbar__sum button {
+  height: var(--control-sm);
+  min-height: var(--control-sm);
+  margin: 0;
+  padding: 0 var(--sp-8);
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--accent-strong);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+
+.ds-listbar__sum button:hover {
+  background: var(--accent-weak);
+}
+
+.ds-listbar__end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-left: auto;
+}
+
+/* 可点的表头：没排到它时箭头很淡，鼠标移上去才显出来；排到它时整格染成强调色 */
+button.ds-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  max-width: 100%;
+  height: 20px;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ds-sort svg {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 13px;
+  fill: var(--line-strong);
+  opacity: .7;
+}
+
+button.ds-sort:hover,
+button.ds-sort.is-active {
+  color: var(--accent-strong);
+}
+
+.ds-sort:hover svg,
+.ds-sort.is-active svg {
+  opacity: 1;
+}
+
+.ds-sort svg path.is-on {
+  fill: var(--accent);
+}
+
+.ds-sort:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* 翻页条吸在窗口底部：列表再长，也不用拉到末尾才能翻页 */
+.ds-pager {
+  position: sticky;
+  bottom: var(--sp-12);
+  z-index: 5;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8) var(--sp-16);
+  min-width: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-14);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  box-shadow: 0 -10px 24px -18px var(--scrim), var(--shadow-1);
+  backdrop-filter: blur(12px) saturate(1.4);
+  color: var(--muted);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 翻页条下面那条缝不露出半行字 */
+.ds-pager::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: -1px;
+  left: -1px;
+  height: calc(var(--sp-12) + 2px);
+  background: linear-gradient(color-mix(in srgb, var(--pager-under, var(--bg)) 88%, transparent), var(--pager-under, var(--bg)));
+  pointer-events: none;
+}
+
+:is(.ds-card, .ds-overlay__body) .ds-pager {
+  --pager-under: var(--surface);
+}
+
+/* 顶边的细线：这一页在全部里占哪一段；读取时变成来回扫的光 */
+.ds-pager__track {
+  position: absolute;
+  top: -1px;
+  right: var(--sp-16);
+  left: var(--sp-16);
+  height: 2px;
+  overflow: hidden;
+  border-radius: var(--r-pill);
+}
+
+.ds-pager__track > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 14px;
+  border-radius: inherit;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+  transition: left .28s cubic-bezier(.2, .7, .2, 1), width .28s ease;
+}
+
+.ds-list.is-busy .ds-pager__track > i {
+  opacity: .25;
+}
+
+.ds-list.is-busy .ds-pager__track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 32%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: ds-pager-sweep .9s ease-in-out infinite;
+}
+
+@keyframes ds-pager-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(320%); }
+}
+
+.ds-pager__range {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.ds-pager__range b {
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+}
+
+.ds-pager__size {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.ds-pager__size .ds-segmented {
+  border-color: transparent;
+  background: var(--surface-sunken);
+}
+
+.ds-pager__size .ds-segmented__opt {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 var(--sp-8);
+}
+
+.ds-pager__size .ds-segmented__opt.is-active {
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  color: var(--accent-strong);
+}
+
+.ds-pager__pages {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-left: auto;
+}
+
+button.ds-pager__step,
+button.ds-pager__num {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 var(--sp-4);
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+
+button.ds-pager__step:hover:not(:disabled),
+button.ds-pager__num:hover:not(:disabled):not(.is-active) {
+  background: var(--accent-weak);
+  color: var(--accent-strong);
+}
+
+button.ds-pager__num.is-active {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+  font-weight: var(--fw-semibold);
+  cursor: default;
+}
+
+button.ds-pager__step:disabled {
+  color: var(--line-strong);
+  cursor: not-allowed;
+}
+
+.ds-pager__step svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ds-pager__gap {
+  min-width: 20px;
+  text-align: center;
+}
+
+.ds-pager__of {
+  display: none;
+  padding: 0 var(--sp-8);
+  color: var(--ink);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+
+.ds-pager__of--always {
+  display: inline;
+}
+
+/* 放在一栏窄列表下面（那一栏自己滚动）：不写页码，只写第几页 */
+.ds-pager--narrow {
+  position: static;
+  flex: none;
+  justify-content: space-between;
+  gap: var(--sp-4) var(--sp-8);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-12);
+}
+.ds-pager--narrow::before,
+.ds-pager--narrow :is(button.ds-pager__num, .ds-pager__gap, .ds-pager__jump) {
+  display: none;
+}
+.ds-pager--narrow .ds-pager__of {
+  display: inline;
+  padding: 0;
+}
+
+/* 普通宽度的抽屉、弹窗里也只写第几页，翻页条不折成两行 */
+:is(.ds-drawer:not(.ds-drawer--lg), .ds-dialog:not(.ds-dialog--lg)) :is(button.ds-pager__num, .ds-pager__gap, .ds-pager__jump) {
+  display: none;
+}
+:is(.ds-drawer:not(.ds-drawer--lg), .ds-dialog:not(.ds-dialog--lg)) .ds-pager__of {
+  display: inline;
+}
+
+.ds-pager__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: 0 0 0 var(--sp-8);
+}
+
+.ds-pager__jump input.ds-control {
+  box-sizing: border-box;
+  width: 56px;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 var(--sp-8);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-6);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  text-align: center;
+}
+
+button.ds-pager__go {
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 var(--sp-8);
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--accent-strong);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+
+button.ds-pager__go:disabled {
+  color: var(--line-strong);
+  cursor: default;
+}
+
+.ds-listbar button:focus-visible,
+.ds-pager button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-list__body,
+  .ds-pager__track > i { transition: none; }
+  .ds-list.is-busy .ds-pager__track::after { animation: none; width: 100%; opacity: .5; }
+}
+
 /* ———————————————— Drawer / Dialog ———————————————— */
 .ds-layer {
   position: fixed;
@@ -1303,5 +1801,114 @@ button.ds-switch {
     left: var(--sp-8);
     bottom: var(--sp-8);
     width: auto;
+  }
+
+  /* 搜索占一行；筛选两个一排；页码只写“3 / 12”，箭头放大到手指好按 */
+  .ds-listbar__find {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+
+  .ds-listbar__pick {
+    flex: 1 1 calc(50% - var(--sp-8));
+    max-width: 100%;
+  }
+
+  .ds-listbar > .ds-segmented {
+    width: 100%;
+  }
+
+  .ds-listbar__days,
+  .ds-listbar__order {
+    flex: 1 1 100%;
+  }
+
+  .ds-listbar__sum {
+    flex: 1 1 auto;
+    justify-content: space-between;
+  }
+
+  /* 下拉多的工具条收成“搜索 + 筛选”一行，点开才铺出来 */
+  .ds-listbar--fold > .ds-listbar__find {
+    flex: 1 1 0;
+  }
+
+  .ds-listbar--fold:not(.is-open) > :is(.ds-listbar__pick, .ds-listbar__days, .ds-listbar__order) {
+    display: none;
+  }
+
+  button.ds-listbar__more {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--sp-4);
+    height: var(--control-md);
+    min-height: var(--control-md);
+    margin: 0;
+    padding: 0 var(--sp-12);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-6);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: var(--fs-14);
+    cursor: pointer;
+  }
+
+  button.ds-listbar__more:is(.is-on, [aria-expanded='true']) {
+    border-color: var(--accent);
+    background: var(--accent-weak);
+    color: var(--accent-strong);
+  }
+
+  .ds-listbar__more svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+
+  .ds-pager {
+    bottom: var(--sp-8);
+    justify-content: space-between;
+    gap: var(--sp-4) var(--sp-8);
+    padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-12);
+  }
+
+  .ds-pager__pages {
+    gap: 0;
+  }
+
+
+  button.ds-pager__num,
+  .ds-pager__gap,
+  .ds-pager__jump {
+    display: none;
+  }
+
+  .ds-pager__of {
+    display: inline;
+    padding: 0;
+  }
+
+  button.ds-pager__step {
+    min-width: var(--control-touch);
+    height: var(--control-touch);
+    min-height: var(--control-touch);
+  }
+
+  .ds-pager__size > span {
+    display: none;
+  }
+
+  .ds-pager__size .ds-segmented {
+    gap: 0;
+  }
+
+  .ds-pager__size .ds-segmented__opt {
+    height: 36px;
+    min-height: 36px;
   }
 }

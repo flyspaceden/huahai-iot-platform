@@ -1,4 +1,4 @@
-// 公司行里的“AI 分析报告：已开通 / 未开通”和“开通 / 关闭”（只有平台超级管理员看得到）。
+// 公司表“AI 分析报告”一列：已开通 / 未开通，和“开通 / 关闭”（只有平台超级管理员看得到）。
 // 改之前要填原因（1–200 字）；状态刚被别人改过时提示一句并重新读取。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Dialog, Textarea } from '../design'
@@ -45,8 +45,8 @@ export default function CompanyAiReportSwitch({ roles, organizationId, name, acc
   const keys = useRef(createCommandKeys(newKey))
   if (!isPlatform(roles)) return null
   if (!access.list) return access.failed
-    ? <span className="org-ai-access acc-muted">AI 分析报告：没读到<Button size="sm" variant="text" onClick={access.reload}>重新读取</Button></span>
-    : <span className="org-ai-access acc-muted">AI 分析报告：正在读取…</span>
+    ? <span className="org-ai-access acc-muted">没读到<Button size="sm" variant="text" onClick={access.reload}>重新读取</Button></span>
+    : <span className="org-ai-access acc-muted">正在读取…</span>
 
   const current = accessOf(access.list, organizationId)
   const target = !current.enabled
@@ -83,8 +83,8 @@ export default function CompanyAiReportSwitch({ roles, organizationId, name, acc
   const close = () => { if (!busy) { setOpen(false); setError('') } }
   return <>
     <span className="org-ai-access">
-      <span>{`AI 分析报告：${current.enabled ? '已开通' : '未开通'}`}</span>
-      <Button size="sm" variant={current.enabled ? 'secondary' : 'primary'} onClick={() => { setError(''); setMessage(''); setOpen(true) }}>{action}</Button>
+      <span>{current.enabled ? '已开通' : '未开通'}</span>
+      <Button size="sm" onClick={() => { setError(''); setMessage(''); setOpen(true) }}>{action}</Button>
       {message && <span className="acc-muted" role="status">{message}</span>}
     </span>
     <Dialog open={open} onClose={close} role="alertdialog" closeDisabled={busy} title={`${action} AI 分析报告 · ${name}`}

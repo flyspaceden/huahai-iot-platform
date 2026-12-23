@@ -56,6 +56,20 @@ describe('换地方', () => {
     expect(second[2]).toEqual(first[2])
   })
 
+  it('塘很多时能搜，已经选中的不因为搜别的不见；按回车不会提交', async () => {
+    const view = setup(path => path.startsWith('/collection/options') ? { units: Array.from({ length: 20 }, (_, index) => ({ unit_id: 'u' + index, station_id: ids.station, name: `${20 - index} 号塘` })) } : deviceBoard([]))
+    render(<MoveBoxDialog {...view.props} detail={boxDetail()} />)
+    fireEvent.click(await screen.findByRole('radio', { name: '3 号塘' }))
+    const names = () => screen.getAllByRole('radio').map(item => item.closest('label')!.textContent)
+    expect(names().slice(0, 3)).toEqual(['1 号塘', '2 号塘', '3 号塘'])
+    const search = screen.getByRole('searchbox', { name: '搜索塘或地块' })
+    fireEvent.change(search, { target: { value: '15' } })
+    expect(names()).toEqual(['3 号塘', '15 号塘'])
+    expect(screen.getByRole('radio', { name: '3 号塘' })).toBeChecked()
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false)
+    expect(view.posts()).toHaveLength(0)
+  })
+
   it('只带气象站的盒子可以直接装在基地上；带水质探头的没有这一项', async () => {
     const base_target = { station_id: ids.station, station_name: '示例基地' }
     const view = setup((path, method, body) => path.startsWith('/collection/options') ? { units, base_target } : reads([])(path, method, body))

@@ -10,9 +10,10 @@ import secrets
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -67,6 +68,7 @@ from .security import (
 )
 
 API_PREFIX = "/api/iot/admin/v1"
+CHINA = ZoneInfo("Asia/Shanghai")
 SESSION_COOKIE = "__Host-huai_admin_session"
 MFA_COOKIE = "__Host-huai_admin_mfa"
 # 保险电脑账号能用的全部带会话接口（登录本身不带会话、不经 require_session）：其余一律 INSURER_SCREEN_ONLY
@@ -1901,29 +1903,55 @@ def create_admin_app(
         organization_id: str | None = Query(default=None, max_length=128),
         station_id: str | None = Query(default=None, max_length=128),
         limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0, le=10_000_000),
+        action: str | None = Query(default=None, max_length=128),
+        result: str | None = Query(default=None, max_length=32),
+        actor: str | None = Query(default=None, max_length=128),
+        q: str | None = Query(default=None, max_length=64),
+        date_from: date | None = None,
+        date_to: date | None = None,
+        oldest_first: bool = False,
     ):
+        # 总数放在响应头 X-Total-Count：正文一直是数组，旧页面和小程序照常读
         require_global_auditor(request, principal)
+
+        def named(event):  # 有些写操作存成“动作|接口地址”：只认前面的动作名，中文名和筛选才对得上
+            return event.action.partition("|")[0]
+
+        wanted = (q or "").strip().casefold()
         events = [
             event
             for event in repo.list_audit_events()
             if (organization_id is None or event.organization_id == organization_id)
+            and (action is None or named(event) == action)
+            and (result is None or event.result == result)
+            and (actor is None or event.actor_hint == actor)
+            and (date_from is None or event.occurred_at.astimezone(CHINA).date() >= date_from)
+            and (date_to is None or event.occurred_at.astimezone(CHINA).date() <= date_to)
+            and (not wanted or any(wanted in (text or "").casefold() for text in (
+                event.actor_hint, event.action, event.target_hint, event.reason_code, event.trace_id)))
             and (station_id is None or event.station_id == station_id)
             and (
                 (event.organization_id is None and principal.user.has_global_read_scope)
                 or (event.organization_id is not None and can_access_organization(principal.user, event.organization_id)
                     and (not principal.user.has_station_scope_limit or event.station_id in principal.user.station_scopes))
             )
-        ][:limit]
-        return _success(
+        ]
+        if oldest_first:
+            events.reverse()
+        response = _success(
             request,
             [
                 {
                     **asdict(event),
+                    "action": named(event),
                     "occurred_at": event.occurred_at.isoformat(),
                 }
-                for event in events
+                for event in events[offset : offset + limit]
             ],
         )
+        response.headers["X-Total-Count"] = str(len(events))
+        return response
 
     install_phase2_routes(
         app,

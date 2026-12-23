@@ -4,7 +4,7 @@ import {readFarmOperation} from './FarmOperationRecovery'
 const company='10000000-0000-4000-8000-000000000001'
 const response=(value:unknown,status=200)=>new Response(JSON.stringify(status<400?{data:value}:{error:value}),{status,headers:{'Content-Type':'application/json'}})
 afterEach(()=>{vi.unstubAllGlobals();window.history.replaceState(null,'','/');sessionStorage.clear()})
-async function start(options:{noGroupPermission?:boolean;readFailure?:boolean;malformedRead?:boolean;unknownForbidden?:boolean;wrongBaseOnce?:boolean;networkOnce?:boolean;multipleBases?:boolean}={}){
+async function start(options:{noGroupPermission?:boolean;readFailure?:boolean;malformedRead?:boolean;unknownForbidden?:boolean;wrongBaseOnce?:boolean;networkOnce?:boolean;multipleBases?:boolean;lateOptions?:Promise<void>}={}){
  let created=false,failedRead=false,actor='member',unitAllowed=true,groupAllowed=true;const bodies:Record<string,unknown>[]=[]
  const rights=['structure.unit.read','structure.unit.create','structure.station.read','structure.group.read',...(options.noGroupPermission?[]:['structure.group.create'])]
  const stations=[{station_id:'base',name:'本基地'},...(options.multipleBases?[{station_id:'other-base',name:'同公司另一基地'}]:[])]
@@ -15,7 +15,7 @@ async function start(options:{noGroupPermission?:boolean;readFailure?:boolean;ma
   if(path.split('?')[0].endsWith('/me/companies'))return response({items:[{organization_id:company,name:'本公司'}],has_more:false,next_cursor:null})
   if(path.endsWith('/auth/company-context'))return response({access_token:'scoped'})
   if(path.endsWith('/bootstrap'))return response({organization:{organization_id:company,name:'本公司'},member:{user_id:actor,role_code:'FARMER',scope_mode:'ALL',is_reviewer:false,permissions:rights.filter(code=>(unitAllowed||code!=='structure.unit.create')&&(groupAllowed||code!=='structure.group.create'))},stations,groups:created?[group]:[],units:[],species:[],warehouses:[],feed_products:[],feed_lots:[],capabilities:{},business_timezones:{}})
-  if(path.endsWith('/pond-maps/options')){if(created&&options.readFailure&&!failedRead){failedRead=true;return options.malformedRead?response({stations:[null],groups:[null]}):response({reason_code:'TEMPORARY_UNAVAILABLE',message:'只读刷新失败'},500)}return response({stations,groups:created?[group]:[]})}
+  if(path.endsWith('/pond-maps/options')){if(created&&options.lateOptions)await options.lateOptions;if(created&&options.readFailure&&!failedRead){failedRead=true;return options.malformedRead?response({stations:[null],groups:[null]}):response({reason_code:'TEMPORARY_UNAVAILABLE',message:'只读刷新失败'},500)}return response({stations,groups:created?[group]:[]})}
   if(path.includes('/sync/receipts/'))return created?response(group):response({reason_code:'RESOURCE_NOT_FOUND',message:'尚未查到回执'},404)
   if(path.endsWith('/groups')&&init.method==='POST'){bodies.push(JSON.parse(String(init.body)));if((options.unknownForbidden||options.networkOnce)&&bodies.length===1)throw new TypeError('synthetic lost response');if(options.unknownForbidden&&bodies.length===2)return response({reason_code:'SCOPE_FORBIDDEN',message:'资格已撤回'},403);created=true;return response(options.wrongBaseOnce&&bodies.length===1?{...group,station_id:'other-base'}:group)}
   return response({items:[],has_more:false,next_cursor:null})
@@ -44,8 +44,14 @@ it('补建组未知卸载后不同actor不可见，原actor即使unit.create撤�
 it('补建组未知后group.create撤回隐藏原资料且不重放，原操作仍保留',async()=>{
  const f=await start({networkOnce:true});const dialog=await groupDialog();await dialog.findByRole('button',{name:'用原操作重试'});const original=f.bodies[0];f.view.unmount();f.setGroupCreate(false);const view=render(<FarmWorkspace/>);await screen.findByText('新增管理组 · 保存结果待核对');expect(screen.queryByText('新组')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'核对原操作回执'}));await screen.findByRole('alert');expect(screen.queryByRole('button',{name:'继续本次保存'})).not.toBeInTheDocument();expect(f.bodies).toHaveLength(1);expect(readFarmOperation({company,actorId:'member',local:false})?.body).toEqual(original);view.unmount()
 })
-it('传统结构操作默认收起且保持挂载，不隐藏主塘档案和缺组入口',async()=>{
- const f=await start();const legacy=screen.getByText('管理组与采样位置',{selector:'summary'}).closest('details')!;expect(legacy).not.toHaveAttribute('open');expect(within(legacy).getByRole('button',{name:'新增管理组'})).not.toBeVisible();expect(within(screen.getByRole('region',{name:'塘档案管理'})).getByRole('button',{name:'新增管理组'})).toBeVisible();fireEvent.click(screen.getByText('管理组与采样位置',{selector:'summary'}));expect(within(legacy).getByRole('button',{name:'新增管理组'})).toBeVisible();expect(f.bodies).toHaveLength(0);f.view.unmount()
+it('分标签看：先看到塘档案，没点开的不读不显示；填着塘草稿时切不走，放弃后才能切',async()=>{
+ const f=await start();const groups=document.getElementById(company+'-structure-view-groups')!,tab=()=>screen.getByRole('button',{name:'管理组与采样位置'});expect(groups).toBeEmptyDOMElement();expect(within(screen.getByRole('region',{name:'塘档案管理'})).getByRole('button',{name:'新增管理组'})).toBeVisible();expect(tab()).toBeDisabled()
+ fireEvent.click(screen.getByRole('button',{name:'取消新增塘'}));await waitFor(()=>expect(tab()).toBeEnabled());fireEvent.click(tab());expect(within(groups).getByRole('button',{name:'新增管理组'})).toBeVisible();expect(screen.queryByRole('region',{name:'塘档案管理'})).not.toBeInTheDocument();expect(f.bodies).toHaveLength(0);f.view.unmount()
+})
+
+it('补建的管理组晚一步自动填进塘草稿时，页面回到塘档案，不会锁在别的标签里',async()=>{
+ let arrive=()=>{};const f=await start({lateOptions:new Promise<void>(done=>{arrive=done})});fireEvent.click(screen.getByRole('button',{name:'取消新增塘'}));fireEvent.click(await screen.findByRole('button',{name:'新增塘'}));await groupDialog();await waitFor(()=>expect(screen.queryByRole('dialog',{name:'新增管理组'})).not.toBeInTheDocument())
+ const fields=()=>screen.getByRole('button',{name:'地块'});await waitFor(()=>expect(fields()).toBeEnabled());fireEvent.click(fields());expect(screen.queryByRole('region',{name:'塘档案管理'})).not.toBeInTheDocument();arrive();await waitFor(()=>expect(screen.getByLabelText('塘所属管理组')).toBeVisible());expect(screen.getByLabelText('塘所属管理组')).toHaveValue('10000000-0000-4000-8000-000000000010');expect(fields()).toBeDisabled();f.view.unmount()
 })
 
 it.each([false,true])('重进新塘草稿恢复旧group：同权保稿，unit权限撤回不沿旧权（撤回=%s）',async revokeUnit=>{

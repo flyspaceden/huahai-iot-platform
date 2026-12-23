@@ -395,10 +395,21 @@ def unit_items(tx, unit_id, now=None, probe=None, *, with_swings=True) -> list[d
     return build_items(probe, koi_manual.latest(tx, unit_id), day_series, now)
 
 
+_DIGITS = "零一二三四五六七八九"
+# “二组”“十二号塘”先换成“2组”“12号塘”，中文数字也按大小排
+_SPELLED = re.compile(r"([一二三四五六七八九]?)十([一二三四五六七八九]?)(?=[组号塘池棚区队班期场排栋舍园片块])"
+                      r"|([一二三四五六七八九])(?=[组号塘池棚区队班期场排栋舍园片块])")
+
+
+def _spelled(found: re.Match) -> str:
+    tens, ones, single = found.groups(default="")
+    return str(_DIGITS.index(single) if single else (_DIGITS.index(tens) if tens else 1) * 10 + (_DIGITS.index(ones) if ones else 0))
+
+
 def _natural_key(name: str | None) -> list:
     """按名字里的数字自然排序：1号 < 2号 < 10号（数字段按数值比，其余按字符串比）。"""
     # re.split 带分组：奇数位是数字段，偶数位是其余文字（不用 isdigit，免得“²”之类被当成数字）
-    return [int(part) if i % 2 else part for i, part in enumerate(re.split(r"(\d+)", name or ""))]
+    return [int(part) if i % 2 else part for i, part in enumerate(re.split(r"(\d+)", _SPELLED.sub(_spelled, name or "")))]
 
 
 # ---------------------------------------------------------------- 接口

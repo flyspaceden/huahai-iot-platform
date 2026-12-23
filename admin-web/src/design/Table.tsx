@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import { cx, plainText, type Tone } from './cx'
 import { EmptyState, ErrorState, Loading } from './EmptyState'
 import { Truncate } from './Truncate'
+import type { ListModel } from './useListView'
 
 export interface TableColumn<T> {
   key: string
@@ -43,6 +44,8 @@ export interface TableProps<T> {
   label?: string
   /** 设置后表格在框内纵向滚动，表头吸顶。 */
   maxHeight?: number | string
+  /** 长列表：list.sorts 里有的列（按列的 key 对上）表头可以点着排序；换页时标成正在读取。 */
+  list?: Pick<ListModel, 'sorts' | 'sort' | 'toggleSort' | 'busy'>
   /** 行左侧 3px 色条（例如严重预警标红）。 */
   rowTone?: (row: T, index: number) => Tone | undefined
   className?: string
@@ -83,13 +86,23 @@ function useHorizontalScroll(ref: { current: HTMLElement | null }): boolean {
   return scrolls
 }
 
+/** 可排序的表头：没排到它时两个小箭头都淡，排到时亮一个。 */
+function SortHead({ title, dir, onClick }: { title: string; dir?: 'asc' | 'desc'; onClick: () => void }) {
+  return (
+    <button type="button" className={cx('ds-sort', dir && 'is-active')} onClick={onClick}>
+      <Truncate text={title} />
+      <svg viewBox="0 0 10 14" aria-hidden="true"><path className={dir === 'asc' ? 'is-on' : undefined} d="M5 1.5 8.5 5.5h-7z" /><path className={dir === 'desc' ? 'is-on' : undefined} d="M5 12.5 1.5 8.5h7z" /></svg>
+    </button>
+  )
+}
+
 const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="switch"], [role="checkbox"]'
 
 /**
  * 数据表：外层容器自己横向滚动（页面不出现横向滚动条），固定布局 + 列宽；
  * 表头吸顶；数字列右对齐等宽；加载/出错/空三态都保留表头。
  */
-export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText = '暂无数据', emptyAction, errorText = '数据读取失败，请稍后重试。', onRetry, loadingText = '正在加载…', caption, label, maxHeight, rowTone, className }: TableProps<T>) {
+export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText = '暂无数据', emptyAction, errorText = '数据读取失败，请稍后重试。', onRetry, loadingText = '正在加载…', caption, label, maxHeight, list, rowTone, className }: TableProps<T>) {
   const effective: TableState = state ?? (rows.length === 0 ? 'empty' : 'ready')
   const keyOf = (row: T, index: number) => (typeof rowKey === 'function' ? rowKey(row, index) : String(row[rowKey]))
   const wrapStyle: CSSProperties | undefined = maxHeight != null ? { maxHeight: cssLength(maxHeight) } : undefined
@@ -152,18 +165,21 @@ export function Table<T>({ columns, rows, rowKey, state, onRowClick, emptyText =
       // 只有真的需要横向滚动时才成为键盘可达的滚动区，避免多出无意义的 Tab 停留
       tabIndex={scrollsX ? 0 : undefined}
     >
-      <table className="ds-table" style={{ minWidth: tableMinWidth(columns) }} aria-busy={effective === 'loading' || undefined} aria-label={caption ? undefined : label}>
+      <table className="ds-table" style={{ minWidth: tableMinWidth(columns) }} aria-busy={effective === 'loading' || list?.busy || undefined} aria-label={caption ? undefined : label}>
         {caption && <caption className="ds-visually-hidden">{caption}</caption>}
         <colgroup>
           {columns.map(column => <col key={column.key} style={column.width != null ? { width: cssLength(column.width) } : undefined} />)}
         </colgroup>
         <thead>
           <tr>
-            {columns.map(column => (
-              <th key={column.key} scope="col" className={column.align === 'right' ? 'ds-cell--right' : undefined}>
-                <Truncate text={column.title} />
-              </th>
-            ))}
+            {columns.map(column => {
+              const dir = list?.sort?.key === column.key ? list.sort.dir : undefined
+              return (
+                <th key={column.key} scope="col" className={column.align === 'right' ? 'ds-cell--right' : undefined} aria-sort={dir && (dir === 'asc' ? 'ascending' : 'descending')}>
+                  {list?.sorts.some(sort => sort.key === column.key) ? <SortHead title={column.title} dir={dir} onClick={() => list.toggleSort(column.key)} /> : <Truncate text={column.title} />}
+                </th>
+              )
+            })}
           </tr>
         </thead>
         <tbody>{body}</tbody>

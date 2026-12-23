@@ -24,8 +24,8 @@ it('有判断权限默认看全公司，筛选拼进查询', async () => {
   const listJobs = vi.fn().mockResolvedValue({ items: [kbJob()], next_cursor: 'c2' })
   setup({ listJobs }, { config: kbConfig({ caps: { create: true, review: true } }) })
   await screen.findByText('小瓜虫 · 可能性较高'); expect(listJobs).toHaveBeenLastCalledWith({ scope: 'all', limit: 20 }, expect.any(AbortSignal))
-  fireEvent.change(screen.getByLabelText('判断'), { target: { value: 'no' } }); fireEvent.click(screen.getByRole('button', { name: '查询' }))
-  await waitFor(() => expect(listJobs).toHaveBeenLastCalledWith({ scope: 'all', reviewed: 'no', limit: 20 }, expect.any(AbortSignal)))
+  fireEvent.click(within(screen.getByRole('group', { name: '识别记录筛选' })).getByText('待判断'))
+  await waitFor(() => expect(listJobs).toHaveBeenLastCalledWith({ scope: 'all', reviewed: 'no', state: 'SUCCEEDED', limit: 20 }, expect.any(AbortSignal)))
 })
 
 it('caps.review=false 不显示范围、只查 mine', async () => {
@@ -36,25 +36,26 @@ it('caps.review=false 不显示范围、只查 mine', async () => {
   expect(listJobs).toHaveBeenCalledWith({ scope: 'mine', limit: 20 }, expect.any(AbortSignal))
 })
 
-it('加载更多带 cursor 并追加', async () => {
-  const listJobs = vi.fn()
-    .mockResolvedValueOnce({ items: [kbJob()], next_cursor: 'c2' })
-    .mockResolvedValueOnce({ items: [kbJob({ job_id: 'x2', created_by: { name: '王五', is_me: false } })], next_cursor: null })
+it('下一页带 cursor、只看这一页，能翻回来；不写总数', async () => {
+  const listJobs = vi.fn(async ({ cursor }: { cursor?: string }) => cursor ? { items: [kbJob({ job_id: 'x2', created_by: { name: '王五', is_me: false } })], next_cursor: null } : { items: [kbJob()], next_cursor: 'c2' })
   setup({ listJobs })
-  fireEvent.click(await screen.findByRole('button', { name: '加载更多' }))
-  expect(await screen.findByText('王五')).toBeVisible(); expect(screen.getByText('我')).toBeVisible()
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  expect(await screen.findByText('王五')).toBeVisible(); expect(screen.queryByText('我')).toBeNull()
   expect(listJobs).toHaveBeenLastCalledWith({ scope: 'mine', cursor: 'c2', limit: 20 }, expect.any(AbortSignal))
-  expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull()
+  expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled(); expect(screen.queryByText(/共.*条|\/ \d+ 条/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '上一页' })); expect(await screen.findByText('我')).toBeVisible()
 })
 
-it('开始日期晚于结束日期不发请求', async () => {
+it('自选日期换成 from / to；开始日期晚于结束日期不发请求', async () => {
   const listJobs = vi.fn().mockResolvedValue({ items: [kbJob()], next_cursor: null })
   setup({ listJobs })
   await screen.findByText('小瓜虫 · 可能性较高')
-  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-12-05' } })
-  fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-12-01' } })
-  fireEvent.click(screen.getByRole('button', { name: '查询' }))
-  expect(screen.getByText('开始日期不能晚于结束日期')).toBeVisible(); expect(listJobs).toHaveBeenCalledTimes(1)
+  fireEvent.change(screen.getByLabelText('日期'), { target: { value: 'custom' } })
+  fireEvent.change(screen.getByLabelText('日期从'), { target: { value: '2026-12-05' } })
+  await waitFor(() => expect(listJobs).toHaveBeenLastCalledWith({ scope: 'mine', from: '2026-12-05', limit: 20 }, expect.any(AbortSignal)))
+  const calls = listJobs.mock.calls.length
+  fireEvent.change(screen.getByLabelText('日期到'), { target: { value: '2026-12-01' } })
+  expect(await screen.findByText('开始日期不能晚于结束日期')).toBeVisible(); expect(listJobs).toHaveBeenCalledTimes(calls)
 })
 
 it('行带 model 才多一列模型', async () => {

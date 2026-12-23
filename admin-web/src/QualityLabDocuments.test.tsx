@@ -143,6 +143,8 @@ it('列表显示分类、归属与过期，按分类筛选请求带 category', a
   expect(within(rows[1]).getByText('检测报告')).toBeVisible(); expect(within(rows[1]).getByText('本塘')).toBeVisible()
   fireEvent.change(screen.getByLabelText('检测资料分类'), { target: { value: 'QUALIFICATION' } })
   await waitFor(() => expect(h.request.mock.calls.some(([path]) => String(path).includes('category=QUALIFICATION'))).toBe(true))
+  fireEvent.change(screen.getByLabelText('检测资料有效期'), { target: { value: 'soon' } })
+  await waitFor(() => expect(h.request.mock.calls.at(-1)![0]).toContain('expiry=soon'))
 })
 
 it('旧版编辑器的单元下拉与新版一致：所属塘口或地块、带类型、空选项请选择塘口或地块', async () => {
@@ -153,4 +155,13 @@ it('旧版编辑器的单元下拉与新版一致：所属塘口或地块、带�
   expect(within(select).getByRole('option', { name: '塘口 · 海湾基地 / 34号塘' })).toBeInTheDocument()
   expect(within(select).getByRole('option', { name: '地块 · 海湾基地 / 荔枝一区' })).toBeInTheDocument()
   expect(within(screen.getByLabelText('关联对象')).getByRole('option', { name: '塘口或地块' })).toBeInTheDocument()
+})
+
+it('资质证照快到期时写出还有几天，离得远的只写有效期', async () => {
+  const until = (days: number) => new Date(Date.now() + 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10)
+  const paper = (document_id: string, valid_until: string) => ({ ...original.document, document_id, title: document_id, category: 'QUALIFICATION', valid_until })
+  const h = fixture(path => path.includes('/lab-documents?') ? { items: [paper('近', until(12)), paper('远', until(90))], total: 2, has_more: false, next_cursor: null } : undefined)
+  render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />)
+  const rows = await screen.findAllByRole('listitem')
+  expect(within(rows[0]).getByText('还有 12 天到期')).toBeVisible(); expect(within(rows[1]).getByText('有效期至 ' + until(90))).toBeVisible(); expect(within(rows[1]).queryByText(/天到期/)).toBeNull()
 })

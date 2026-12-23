@@ -65,16 +65,16 @@ export function cameraApi(client: FarmClient, company: string, unitId: string) {
   return {
     client, company,
     section: (signal?: AbortSignal) => client.request<CameraSection>(path('/cameras'), 'GET', undefined, signal),
-    photos: (view: CameraView, before: string | null, signal?: AbortSignal) => {
-      const query = new URLSearchParams({ camera_id: view.camera_id, limit: '12' })
+    photos: (view: CameraView, before: string | null, limit: number, signal?: AbortSignal) => {
+      const query = new URLSearchParams({ camera_id: view.camera_id, limit: String(limit) })
       if (view.preset_no != null) query.set('preset_no', String(view.preset_no))
       if (before) query.set('before', before)
       return client.request<{ items: CameraPhoto[]; next_before: string | null; adjustments?: PhotoAdjustment[] }>(path('/camera-photos?' + query), 'GET', undefined, signal)
     },
     season: (days: number, signal?: AbortSignal) => client.request<CameraSeason>(path(`/camera-season?days=${days}`), 'GET', undefined, signal),
     /** 每天的存证摘要是全公司的，不按地块分；before 为空时从最新的一天读起。 */
-    evidence: (before: string | null, signal?: AbortSignal) => {
-      const query = new URLSearchParams({ limit: '30' })
+    evidence: (before: string | null, limit: number, signal?: AbortSignal) => {
+      const query = new URLSearchParams({ limit: String(limit) })
       if (before) query.set('before', before)
       return client.request<{ items: EvidenceDay[]; next_before: string | null }>(client.organizationPath(company, '/camera-evidence?' + query), 'GET', undefined, signal)
     },
