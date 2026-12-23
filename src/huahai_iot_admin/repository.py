@@ -23,6 +23,7 @@ from .models import (
     AdminSession,
     AdminUser,
     AlertRecord,
+    AuditEventFilter,
     DataTruth,
     DecisionAdviceRecord,
     FeedingCommandDraftRecord,
@@ -189,6 +190,10 @@ class AdminRepository(Protocol):
     def record_security_event(self, event: SecurityAuditEvent) -> None: ...
 
     def list_audit_events(self) -> list[SecurityAuditEvent]: ...
+
+    def page_audit_events(
+        self, wanted: AuditEventFilter, *, limit: int, offset: int
+    ) -> tuple[list[SecurityAuditEvent], int]: ...
 
 
 class InMemoryAdminRepository(
@@ -699,6 +704,11 @@ class InMemoryAdminRepository(
                 key=lambda event: (event.occurred_at, event.event_id),
                 reverse=True,
             )
+
+    def page_audit_events(
+        self, wanted: AuditEventFilter, *, limit: int, offset: int
+    ) -> tuple[list[SecurityAuditEvent], int]:
+        return wanted.page(self.list_audit_events(), limit, offset)
 
 
 __all__ = ["AdminRepository", "InMemoryAdminRepository"]
