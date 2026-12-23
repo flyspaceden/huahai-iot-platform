@@ -22,6 +22,7 @@ from .device_facts import COMPANY_VIEW, POND_VIEW  # noqa: F401  别处按 devic
 from .device_facts import company_wide as _company_wide
 from .device_state import DELAYED_AFTER, OFFLINE_AFTER
 from .effective_permissions import is_company_wide
+from .koi_board import _natural_key
 from .repository import FarmError, base_units, fail
 
 REPORT = "repairs.report"  # 报修
@@ -455,7 +456,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
         ))
     items.sort(key=lambda i: (
         i["scrapped"], STATUS_ORDER[i["board_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"],
-        i["name"] or "",
+        _natural_key(i["name"]), i["name"] or "",
     ))
     counted = [i for i in items if not i["scrapped"]]
     summary = {key: sum(1 for i in counted if i["board_status"] == key) for key in STATUS_LABELS}

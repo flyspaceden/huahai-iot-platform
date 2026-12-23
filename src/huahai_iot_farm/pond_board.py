@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from .koi_board import _natural_key
 from .overview import _my_ids, visible_units
 from .record_lists import seen_whole
 from .repository import day_range, fail, items, narrow
@@ -163,7 +164,7 @@ def cards(tx, *, station_id=None, group_id=None, mine=False, day=None):
                 },
             }
         )
-    items.sort(key=lambda i: (not i["responsible"], i["status"] != "STOCKED", i["name"] or ""))
+    items.sort(key=lambda i: (not i["responsible"], i["status"] != "STOCKED", _natural_key(i["name"]), i["name"] or ""))
     return {"date": day.isoformat(), "items": items}
 
 
