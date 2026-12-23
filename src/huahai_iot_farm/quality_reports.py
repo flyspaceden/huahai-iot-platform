@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from psycopg.types.json import Jsonb
 
+from .koi_board import _natural_key
 from .permission_items import SCREEN_VIEWER
 from .repository import FarmError, digest, fail, items, like, narrow, serializable
 
@@ -182,6 +183,10 @@ def options(tx):
     )
     if len(units) > 5000:
         fail("DEPENDENCY_NOT_READY", "授权塘口和地块目录过多，请先缩小资源范围", 409)
+    # 下拉里一个基地挨着一个基地，塘在前、地块在后，2 号塘在 10 号塘前面
+    units.sort(key=lambda row: (
+        _natural_key(row["base_name"]), row["unit_type"] != "POND", _natural_key(row["name"]), str(row["unit_id"])
+    ))
     for row in units:
         # 地块只能挂检测资料，养殖报告只适用于塘口
         row.update(

@@ -1,10 +1,10 @@
-import {abbreviateIdentifier} from './identifierText'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { farmError, FarmRequestError, type FarmClient } from './api/farm'
 import { dayParams, farmPage } from './farmList'
 import { QualityReadStatus, checkedPage, readDenied, useQualityRead } from './qualityReportRead'
 import { qualityStatusLabels, type QualityGeneration, type QualityJob, type QualityOptions, type QualityReport, type QualityPreview, type QualityPendingCommand, type QualityUnit } from './qualityReportTypes'
 import { AssetDialog } from './AssetDialog'
+import { batchOptionLabel } from './labDocumentCategory'
 import { archiveRejectedQualityCommand, assertQualityCommandAccess, knownContinuationRejection, continueQualityCommand, type RejectedQualityCommand, type QualityRestoredDraft } from './qualityCommandRecovery'
 import { ComparisonWindowLabel, validComparisonWindow } from './QualityReportComparison'
 import { timeZoneLabel } from './timeZoneLabel'
@@ -48,7 +48,7 @@ export default function QualityReportCenter({ client, company, userId, options, 
     id: 'quality.reports', scope: [userId, company, kind].join('|'), off: !active || !pageVisible || !options.permissions.can_read, every: denied ? undefined : every,
     load: query => readReports(query).then(data => { if (!query.signal.aborted) setDenied(false); return data }, reason => { if (!query.signal.aborted && readDenied(reason)) setDenied(true); throw reason }),
     filters: kind === 'BATCH'
-      ? { batch_id: { all: '全部授权批次', label: '报告批次', options: options.batch_options.map(batch => ({ value: batch.batch_id, label: abbreviateIdentifier(String(batch.batch_code ?? '—')) + (batch.species_name ? ' / ' + batch.species_name : '') })) } }
+      ? { batch_id: { all: '全部授权批次', label: '报告批次', options: options.batch_options.map(batch => ({ value: batch.batch_id, label: batchOptionLabel(batch, options.unit_options) })) } }
       : { unit_id: { all: '全部塘口', label: '报告塘口', options: pondUnits.map(unit => ({ value: unit.unit_id, label: unit.base_name + ' / ' + unit.name })) }, time: { all: '全部日期', label: '报告日期', kind: 'time' as const } },
     sorts: { created_at: { label: '生成时间', first: 'desc' }, date_to: { label: '报告截止日期', first: 'desc' }, title: { label: '报告名' } }, sort: { key: 'created_at', dir: 'desc' },
     message: farmError,
