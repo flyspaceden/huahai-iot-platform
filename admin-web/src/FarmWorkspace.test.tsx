@@ -442,7 +442,7 @@ it('非塘单元保留旧新增入口及前导零编号，塘使用专门档案�
     if (path.endsWith('/units') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ unit_id: 'new-unit' }) }
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '高级：分组与采样位置' })); fireEvent.click(screen.getByRole('button', { name: '新增生产单元' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '高级：分组与采样位置' })); fireEvent.click(await screen.findByRole('button', { name: '管理组与采样位置' })); fireEvent.click(screen.getByRole('button', { name: '新增生产单元' }))
   fireEvent.change(screen.getByLabelText('管理组'), { target: { value: 'group' } }); fireEvent.change(screen.getByLabelText('单元名称'), { target: { value: '东侧鸡舍' } }); fireEvent.change(screen.getByLabelText('单元编号（基地内唯一）'), { target: { value: '0034' } }); fireEvent.change(screen.getByLabelText('单元类型'), { target: { value: 'COOP' } })
   expect(within(screen.getByLabelText('单元类型')).queryByRole('option', { name: '塘' })).not.toBeInTheDocument()
   fireEvent.click(within(screen.getByRole('dialog', { name: '新增生产单元' })).getByRole('button', { name: '新增生产单元' }))
@@ -455,8 +455,8 @@ it('只授权换组也可打开独立表单，正文不展开技术档案', asyn
     return original(path, init)
   }))
   await selectCompany()
-  fireEvent.click(screen.getByRole('button', { name: '高级：分组与采样位置' }))
-  fireEvent.click(screen.getByRole('button', { name: '调整管理组' }))
+  fireEvent.click(screen.getByRole('button', { name: '高级：分组与采样位置' })); fireEvent.click(await screen.findByRole('button', { name: '管理组与采样位置' }))
+  fireEvent.click(screen.getByRole('button', { name: /^调整管理组：/ }))
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByRole('combobox', { name: '目标管理组' })).toBeVisible()
   expect(dialog.queryByText('private-technical-time')).not.toBeInTheDocument()
@@ -1071,7 +1071,7 @@ it.each(['2026-03-08T02:30', '2026-11-01T01:30'])('照片更正拒绝不存在�
 it('基地业务时区标签使用中文且保留原配置值', async () => {
   const original = globalThis.fetch, settings = { station_id: 'base', business_timezone: 'Asia/Shanghai', version: 0 }
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/bootstrap') && path.includes('/organizations/') ? data({ ...bootstrap, stations: [{ station_id: 'base', name: '清水基地' }], member: { ...bootstrap.member, permissions: [...bootstrap.member.permissions, 'structure.station.configure'] } }) : path.endsWith('/stations/base/settings') ? data(settings) : original(path, init)))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '高级：分组与采样位置' })); fireEvent.click(await screen.findByRole('button', { name: '业务时区设置' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '高级：分组与采样位置' })); fireEvent.click(await screen.findByRole('button', { name: '管理组与采样位置' })); fireEvent.click(await screen.findByRole('button', { name: '业务时区：清水基地' }))
   const detail = within(await screen.findByRole('dialog', { name: '基地业务时区' }))
   expect(detail.getByText('基地业务时区', { selector: 'dt' })).toBeVisible(); expect(detail.getByText('北京时间')).toBeVisible(); expect(detail.queryByText('business_timezone')).not.toBeInTheDocument(); expect(settings.business_timezone).toBe('Asia/Shanghai')
 })

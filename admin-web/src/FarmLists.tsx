@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { farmError, type FarmClient } from './api/farm'
 import { Button, compareValues, ListFrame, Pill, Table, useListView, useServerList, type ListModel, type ListOption, type ServerPage, type TableColumn, type Tone } from './design'
 import { farmPage } from './farmList'
+import MoreMenu, { type MenuItem } from './MoreMenu'
 import { materialOptions } from './FarmMaterialSource'
 import { destinationName, Facts, factText, listTime, photoCycleNotice, photoDay, photoZone, plain, str, terms } from './farmDisplay'
 import type { FarmBootstrap, FarmResource } from './farmTypes'
@@ -368,7 +369,7 @@ function useUnits(data: FarmBootstrap, names: Map<string, string>, id: string) {
     { key: 'place', title: '基地和管理组', minWidth: 180, render: row => place(row) || '—' },
     { key: 'status', title: '状态', width: 100, render: row => row.status === 'INACTIVE' ? <Pill>已停用</Pill> : row.status === 'ACTIVE' ? <Pill tone="ok">在用</Pill> : '—' },
   ]
-  return { list, base }
+  return { list, base, place }
 }
 export function UnitRecords({ data, names, onDaily, onCycles }: { data: FarmBootstrap; names: Map<string, string>; onDaily: Open; onCycles: Open }) {
   const { list, base } = useUnits(data, names, 'farm.unit-records'), word = unitWord(data)
@@ -378,21 +379,27 @@ export function UnitRecords({ data, names, onDaily, onCycles }: { data: FarmBoot
   ]
   return <Section title="日汇总与塘期"><ListFrame list={list} label={word} unit="个" search="名称、编号" empty={'还没有' + word}><Table label="日汇总与塘期" columns={columns} rows={list.rows} rowKey="unit_id" list={list} /></ListFrame></Section>
 }
-/** 左边基地和管理组，点一组右边只列这组；每个单元的操作都在它自己那一行。 */
-export function FarmStructure({ data, names, tools, stationActions, groupActions, unitActions, onOpen }: { data: FarmBootstrap; names: Map<string, string>; tools: ReactNode; stationActions: (row: Row) => ReactNode; groupActions: (row: Row) => ReactNode; unitActions: (row: Row) => ReactNode; onOpen: Open }) {
-  const { list, base } = useUnits(data, names, 'farm.structure'), group = list.filters.find(filter => filter.key === 'group')!
+/** 左边基地和管理组，点一组右边只列这组；每个单元一行，常用的一个操作直接点，其余收进“更多”。 */
+type RowAct = MenuItem | false | null
+const acts = (all: RowAct[]) => all.filter((item): item is MenuItem => !!item)
+const textAct = (item: MenuItem, name: string, text = item.label) => <Button key={item.label} variant="text" size="sm" disabled={item.disabled} aria-label={item.label + '：' + name} onClick={item.onSelect}>{text}</Button>
+export function FarmStructure({ data, names, tools, stationActions, groupActions, unitActions, onOpen }: { data: FarmBootstrap; names: Map<string, string>; tools: ReactNode; stationActions: (row: Row) => RowAct[]; groupActions: (row: Row) => RowAct[]; unitActions: (row: Row) => RowAct[]; onOpen: Open }) {
+  const { list, place } = useUnits(data, names, 'farm.structure'), group = list.filters.find(filter => filter.key === 'group')!
   const sizes = new Map<string, number>(); for (const unit of data.units) sizes.set(str(unit.group_id), (sizes.get(str(unit.group_id)) ?? 0) + 1)
-  const columns: TableColumn<Row>[] = [
-    { key: 'name', title: '生产单元', minWidth: 150, render: row => <Button className="farm-btn-wrap" variant="text" size="sm" onClick={() => onOpen(row)}>{str(row.name)}</Button> },
-    { key: 'unit_type', title: '类型', width: 90, render: row => factText(row.unit_type, 'unit_type', names) || '—' }, ...base,
-    { key: '_actions', title: '操作', minWidth: 380, render: row => <div className="farm-row-actions">{unitActions(row)}</div> },
-  ]
   const groupRow = (row: Row) => {
     const id = str(row.group_id), size = sizes.get(id) ?? 0, picked = group.value === id
-    return <div className="farm-group-pick" key={id}><Button className="farm-btn-wrap" variant={picked ? 'primary' : 'text'} size="sm" aria-pressed={picked} disabled={!size} onClick={() => group.set(picked ? '' : id)}>{str(row.name)}（{size}）</Button>{groupActions(row)}</div>
+    return <li className="farm-group-pick" key={id}><Button className="farm-btn-wrap" variant={picked ? 'primary' : 'text'} size="sm" aria-pressed={picked} disabled={!size} onClick={() => group.set(picked ? '' : id)}>{str(row.name)}（{size}）</Button>{acts(groupActions(row)).map(item => textAct(item, str(row.name), '编辑'))}</li>
   }
   return <div className="farm-structure">
-    <aside>{data.stations.map(station => <section key={str(station.station_id)}><strong className="farm-base-label">{str(station.name)}</strong>{stationActions(station)}{data.groups.filter(row => row.station_id === station.station_id).sort((a, b) => compareValues(str(a.name), str(b.name), 'asc')).map(groupRow)}</section>)}</aside>
-    <section>{tools}<ListFrame list={list} label="生产单元" unit="个" search="名称、编号" empty="还没有生产单元"><Table label="生产单元" columns={columns} rows={list.rows} rowKey="unit_id" list={list} /></ListFrame></section>
+    <aside>{data.stations.map(station => <section key={str(station.station_id)}><header className="farm-base-head"><strong>{str(station.name)}</strong>{acts(stationActions(station)).map(item => textAct(item, str(station.name)))}</header><ul>{data.groups.filter(row => row.station_id === station.station_id).sort((a, b) => compareValues(str(a.name), str(b.name), 'asc')).map(groupRow)}</ul></section>)}</aside>
+    <section>{tools}<ListFrame list={list} label="生产单元" unit="个" search="名称、编号" sortable empty="还没有生产单元"><ul className="farm-units" aria-label="生产单元">{list.rows.map(row => {
+      const [first, ...rest] = acts(unitActions(row)), name = str(row.name) || '名称未填写'
+      return <li key={str(row.unit_id)}>
+        <Button className="farm-btn-wrap" variant="text" size="sm" onClick={() => onOpen(row)}>{name}</Button>
+        <span>{[factText(row.unit_type, 'unit_type', names), place(row)].filter(Boolean).join(' · ') || '—'}</span>
+        {row.status === 'INACTIVE' && <Pill>已停用</Pill>}
+        <div className="farm-units__acts">{first && <Button size="sm" disabled={first.disabled} aria-label={first.label + '：' + name} onClick={first.onSelect}>{first.label}</Button>}{!!rest.length && <MoreMenu label={'更多：' + name} items={rest} />}</div>
+      </li>
+    })}</ul></ListFrame></section>
   </div>
 }

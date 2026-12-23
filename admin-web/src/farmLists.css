@@ -19,5 +19,22 @@
 
 /* 管理组：点一组，右边只列这一组 */
 .farm-structure > aside { max-height: 70vh; overflow-y: auto; }
-.farm-group-pick { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; }
-.farm-group-pick > .ds-btn:first-child { flex: 1 1 auto; justify-content: flex-start; }
+.farm-structure > aside section + section { margin-top: var(--sp-16); }
+.farm-base-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); }
+.farm-structure > aside .farm-group-pick { flex-wrap: nowrap; justify-content: space-between; padding: 0; }
+.farm-group-pick > .ds-btn:first-child { min-width: 0; }
+
+/* 生产单元一行一个：左边名字和位置，右边一个常用操作，其余在“更多”里 */
+.farm-units { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); list-style: none; }
+.farm-units > li { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr) auto auto; align-items: center; gap: var(--sp-4) var(--sp-12); padding: var(--sp-8) var(--sp-12); }
+.farm-units > li + li { border-top: 1px solid var(--line); }
+.farm-units > li:hover { background: var(--row-hover); }
+.farm-units > li > .ds-btn { justify-self: start; }
+.farm-units > li > span:not(.ds-pill) { color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.farm-units__acts { display: flex; grid-column: 4; gap: var(--sp-8); }
+@media (max-width: 640px) {
+  .farm-units > li { grid-template-columns: minmax(0, 1fr) auto; }
+  .farm-units > li > span:not(.ds-pill) { grid-area: 2 / 1; padding-left: var(--sp-8); }
+  .farm-units > li > .ds-pill { grid-area: 3 / 1; justify-self: start; margin-left: var(--sp-8); }
+  .farm-units__acts { grid-area: 1 / 2 / span 2; align-items: center; }
+}

@@ -209,7 +209,7 @@ export default function FarmFieldRegistry({ client, company, permissions, onSave
         <fieldset disabled={busy || loading || (!creating && !canEdit)}>
           <TextField label="地块名称" value={draft.name} maxLength={200} onChange={set('name')} />
           {creating && <Select label="管理组" value={draft.group_id} placeholder="请选择" options={parents.groups.map(group => ({ value: group.group_id, label: groupLabel(group) }))} onChange={set('group_id')} />}
-          {creating && !parents.groups.length && <p>还没有可选的管理组，请先在下方“管理组与采样位置”里新增。</p>}
+          {creating && !parents.groups.length && <p>还没有可选的管理组，请先到“管理组与采样位置”里新增。</p>}
           {creating ? <><NumberField label="面积" value={draft.area_value} onChange={set('area_value')} /><Select label="面积单位" value={draft.area_unit} placeholder="请选择" options={AREA_UNITS.map(unit => ({ value: unit, label: unit }))} onChange={set('area_unit')} /></>
             : <p>面积：{selected?.area_value ? `${selected.area_value} ${selected.area_unit || ''}` : '未填写'}</p>}
           {profileFields}

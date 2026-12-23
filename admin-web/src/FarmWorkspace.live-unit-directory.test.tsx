@@ -138,7 +138,7 @@ it('管理组更名保存后直接新增塘，选项使用新名称且不需手�
   const f = fixture(); await openWorkspace()
   fireEvent.click(screen.getByRole('button', { name: '高级：分组与采样位置' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '新增塘' })).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: '编辑管理组' }))
+  fireEvent.click(screen.getByRole('button', { name: '管理组与采样位置' })); fireEvent.click(screen.getByRole('button', { name: /^编辑管理组：/ }))
   const dialog = within(screen.getByRole('dialog', { name: '编辑管理组' }))
   fireEvent.change(dialog.getByLabelText('管理组名称'), { target: { value: '已更名管理组' } })
   f.delay()
@@ -146,6 +146,7 @@ it('管理组更名保存后直接新增塘，选项使用新名称且不需手�
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑管理组' })).not.toBeInTheDocument())
   await f.pending()
   try { expect(screen.queryByRole('button', { name: '新增塘' })).not.toBeInTheDocument() } finally { await f.release() }
+  fireEvent.click(await screen.findByRole('button', { name: '塘档案' }))
   fireEvent.click(await screen.findByRole('button', { name: '新增塘' }))
   expect(await within(screen.getByLabelText('塘所属管理组')).findByRole('option', { name: /已更名管理组/ })).toHaveValue('group')
   expect(within(screen.getByLabelText('塘所属管理组')).queryByRole('option', { name: /原管理组/ })).not.toBeInTheDocument()

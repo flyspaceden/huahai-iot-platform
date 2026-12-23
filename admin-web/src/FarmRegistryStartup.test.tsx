@@ -44,8 +44,9 @@ it('补建组未知卸载后不同actor不可见，原actor即使unit.create撤�
 it('补建组未知后group.create撤回隐藏原资料且不重放，原操作仍保留',async()=>{
  const f=await start({networkOnce:true});const dialog=await groupDialog();await dialog.findByRole('button',{name:'用原操作重试'});const original=f.bodies[0];f.view.unmount();f.setGroupCreate(false);const view=render(<FarmWorkspace/>);await screen.findByText('新增管理组 · 保存结果待核对');expect(screen.queryByText('新组')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'核对原操作回执'}));await screen.findByRole('alert');expect(screen.queryByRole('button',{name:'继续本次保存'})).not.toBeInTheDocument();expect(f.bodies).toHaveLength(1);expect(readFarmOperation({company,actorId:'member',local:false})?.body).toEqual(original);view.unmount()
 })
-it('传统结构操作默认收起且保持挂载，不隐藏主塘档案和缺组入口',async()=>{
- const f=await start();const legacy=screen.getByText('管理组与采样位置',{selector:'summary'}).closest('details')!;expect(legacy).not.toHaveAttribute('open');expect(within(legacy).getByRole('button',{name:'新增管理组'})).not.toBeVisible();expect(within(screen.getByRole('region',{name:'塘档案管理'})).getByRole('button',{name:'新增管理组'})).toBeVisible();fireEvent.click(screen.getByText('管理组与采样位置',{selector:'summary'}));expect(within(legacy).getByRole('button',{name:'新增管理组'})).toBeVisible();expect(f.bodies).toHaveLength(0);f.view.unmount()
+it('分标签看：先看到塘档案，其余的挂着没显示；填着塘草稿时切不走，放弃后才能切',async()=>{
+ const f=await start();const groups=document.getElementById(company+'-structure-view-groups')!,tab=()=>screen.getByRole('button',{name:'管理组与采样位置'});expect(within(groups).getByText('新增管理组')).not.toBeVisible();expect(within(screen.getByRole('region',{name:'塘档案管理'})).getByRole('button',{name:'新增管理组'})).toBeVisible();expect(tab()).toBeDisabled()
+ fireEvent.click(screen.getByRole('button',{name:'取消新增塘'}));await waitFor(()=>expect(tab()).toBeEnabled());fireEvent.click(tab());expect(within(groups).getByRole('button',{name:'新增管理组'})).toBeVisible();expect(screen.queryByRole('region',{name:'塘档案管理'})).not.toBeInTheDocument();expect(f.bodies).toHaveLength(0);f.view.unmount()
 })
 
 it.each([false,true])('重进新塘草稿恢复旧group：同权保稿，unit权限撤回不沿旧权（撤回=%s）',async revokeUnit=>{

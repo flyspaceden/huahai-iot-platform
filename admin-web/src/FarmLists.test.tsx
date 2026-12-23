@@ -47,11 +47,14 @@ it('差异一打开只看没解决的，能切到全部；领用去向能只看�
   await waitFor(() => expect(feed.queries.at(-1)?.get('unused')).toBe('over'))
 })
 
-it('结构：点一个管理组，右边只列这一组的塘；再点一次回到全部', () => {
-  render(<FarmStructure data={boot} names={names} tools={null} stationActions={() => null} groupActions={() => null} unitActions={() => <button>测点绑定</button>} onOpen={vi.fn()} />)
-  const rows = () => within(screen.getByRole('table', { name: '生产单元' })).getAllByRole('row').length - 1
+it('结构：点一个管理组，右边只列这一组的塘；再点一次回到全部；其余操作在“更多”里', () => {
+  const bind = vi.fn()
+  render(<FarmStructure data={boot} names={names} tools={null} stationActions={() => []} groupActions={() => []} unitActions={() => [{ label: '调整管理组', onSelect: vi.fn() }, { label: '测点绑定', onSelect: bind }]} onOpen={vi.fn()} />)
+  const rows = () => within(screen.getByRole('list', { name: '生产单元' })).getAllByRole('listitem').length
   expect(rows()).toBe(20)
   const group = screen.getByRole('button', { name: '一组（3）' })
   fireEvent.click(group); expect(rows()).toBe(3)
   fireEvent.click(group); expect(rows()).toBe(20)
+  fireEvent.click(screen.getAllByRole('button', { name: /^更多：/ })[0]); fireEvent.click(screen.getByRole('menuitem', { name: '测点绑定' }))
+  expect(bind).toHaveBeenCalledOnce()
 })
