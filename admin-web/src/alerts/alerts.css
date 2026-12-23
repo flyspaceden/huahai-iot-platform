@@ -115,14 +115,17 @@
 .alert-settings { display: grid; grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr); align-items: start; gap: var(--sp-16); min-width: 0; }
 .alert-settings__panel { display: grid; gap: var(--sp-12); min-width: 0; }
 .alert-settings__title { margin: 0; color: var(--ink); font-size: var(--fs-20); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
-/* 左侧一栏跟着窗口走、自己滚动：塘再多，右边的设置也不用往上找（64px = 顶栏 56 + 一点空） */
-.alert-settings__side { position: sticky; top: 64px; display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; max-height: calc(100dvh - 64px - var(--sp-16)); }
+/* 左侧一栏跟着窗口走、自己滚动：塘再多，右边的设置也不用往上找（64px = 顶栏 56 + 一点空）。
+   高度按没往下拉时算（上面有标题，约 220px），一打开就看得到底下的翻页条 */
+.alert-settings__side { position: sticky; top: 64px; display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; max-height: max(24rem, calc(100dvh - 236px)); }
+.alert-settings__side .ds-listbar__find { flex: 1 1 100%; }
+.alert-settings__side .ds-listbar__pick { flex: 1 1 8rem; min-width: 0; }
 .alert-settings__side > .alert-pond-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4); }
-.alert-pond-list { display: grid; gap: var(--sp-8); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.alert-pond-list { display: grid; gap: var(--sp-4); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .alerts-page .alert-pond-list__item {
   /* 全局 button 规则带 justify-content:center，这里显式铺满、靠左 */
-  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-content: stretch; justify-items: start; gap: var(--sp-4);
-  width: 100%; min-width: 0; height: auto; margin: 0; padding: var(--sp-12);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: center; justify-content: stretch; justify-items: start; gap: 2px var(--sp-8);
+  width: 100%; min-width: 0; height: auto; margin: 0; padding: var(--sp-8) var(--sp-12);
   border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); color: var(--ink);
   font: inherit; text-align: left; white-space: normal; cursor: pointer;
 }
@@ -131,9 +134,10 @@
 .alerts-page .alert-pond-list__item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .alert-pond-list__name { min-width: 0; max-width: 100%; font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 .alert-pond-list__meta { max-width: 100%; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
-.alert-pond-list__problem { max-width: 100%; color: var(--warn-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.alert-pond-list__meta b, .alert-pond-list__problem { color: var(--warn-ink); font-weight: inherit; }
+.alert-pond-list__problem { max-width: 100%; font-size: var(--fs-13); overflow-wrap: anywhere; }
 .alert-settings__picker { display: none; }
-.alert-settings__problems { display: grid; gap: var(--sp-4); margin: var(--sp-8) 0 0; padding: 0; list-style: none; color: var(--warn-ink); font-size: var(--fs-13); }
+.alert-settings__problems { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-16); margin: 0; padding: 0; list-style: none; color: var(--warn-ink); font-size: var(--fs-13); }
 .alert-settings__problems > li { overflow-wrap: anywhere; }
 .alert-pond-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); min-width: 0; }
 .alert-save { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-8) var(--sp-16); margin-top: var(--sp-12); }

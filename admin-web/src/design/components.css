@@ -1421,6 +1421,23 @@ button.ds-pager__step:disabled {
   display: inline;
 }
 
+/* 放在一栏窄列表下面（那一栏自己滚动）：不写页码，只写第几页 */
+.ds-pager--narrow {
+  position: static;
+  flex: none;
+  justify-content: space-between;
+  gap: var(--sp-4) var(--sp-8);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-12);
+}
+.ds-pager--narrow::before,
+.ds-pager--narrow :is(button.ds-pager__num, .ds-pager__gap, .ds-pager__jump) {
+  display: none;
+}
+.ds-pager--narrow .ds-pager__of {
+  display: inline;
+  padding: 0;
+}
+
 .ds-pager__jump {
   display: inline-flex;
   align-items: center;

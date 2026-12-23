@@ -1,8 +1,8 @@
 // 提醒设置：左边塘口/地块列表（开了几项、几人接收、探头问题），右边该单元提醒项 + 接收人 + 发送测试提醒；顶部“公司默认值”。
 // AlertPondSettings 也被塘详情抽屉的“提醒”页签单独使用（单塘模式）。
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FarmClient } from '../api/farm'
-import { Button, Card, Dialog, EmptyState, ErrorState, ListBar, Loading, PageHeader, Pill, Select, compareValues, cx, useListView, type ListView } from '../design'
+import { Button, Card, Dialog, EmptyState, ErrorState, ListBar, Loading, PageHeader, Pagination, Pill, Select, compareValues, cx, useListView, type ListView } from '../design'
 import type { Member } from '../peopleBoard/api'
 import { peopleApi } from '../peopleBoard/people.api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
@@ -360,26 +360,33 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved, 
 
 // ---------------------------------------------------------------- 页面
 
-/** 左侧选塘：一栏里自己滚动，搜到、筛到的直接列出来，不翻页；筛选不会换掉右边正在改的那一口。 */
+/** 左侧选塘：一行说清开了几项、几个人收；别的问题只写有几个，点开后在右边逐条列。筛选、翻页都不会换掉右边正在改的那一口。 */
 function PondList({ list, selected, dirty, onSelect }: { list: ListView<SettingsUnit>; selected: string; dirty: boolean; onSelect: (id: string) => void }) {
+  const box = useRef<HTMLUListElement>(null)
+  useEffect(() => { if (box.current) box.current.scrollTop = 0 }, [list.page])
   return (
     <div className="alert-settings__side">
     <ListBar list={list} label="塘口和地块" search="塘口、地块名" unit="个" />
     {!list.matched.length && <EmptyState compact title="没有符合条件的塘口或地块" />}
-    <ul className="alert-pond-list" aria-label="塘口和地块列表">
-      {list.matched.map(unit => (
-        <li key={unit.unit_id}>
-          <button type="button" className={cx('alert-pond-list__item', unit.unit_id === selected && 'is-active')} aria-current={unit.unit_id === selected ? 'true' : undefined}
-            onClick={() => onSelect(unit.unit_id)}>
-            <span className="alert-pond-list__name">{unit.name}</span>
-            {dirty && unit.unit_id === selected && <Pill tone="warn">还没保存</Pill>}
-            {unit.station_name && <span className="alert-pond-list__meta">{unit.station_name}</span>}
-            <span className="alert-pond-list__meta">已开 {unit.enabled_count} 项 · {unit.recipient_count} 人接收</span>
-            {unit.problems.map(problem => <span key={problem} className="alert-pond-list__problem">{problem}</span>)}
-          </button>
-        </li>
-      ))}
+    <ul className="alert-pond-list" aria-label="塘口和地块列表" ref={box}>
+      {list.rows.map(unit => {
+        // 没开、没人收已经写在行里，不再算一遍
+        const others = unit.problems.length - (unit.enabled_count ? 0 : 1) - (unit.recipient_count ? 0 : 1)
+        return (
+          <li key={unit.unit_id}>
+            <button type="button" className={cx('alert-pond-list__item', unit.unit_id === selected && 'is-active')} aria-current={unit.unit_id === selected ? 'true' : undefined}
+              onClick={() => onSelect(unit.unit_id)}>
+              <span className="alert-pond-list__name">{unit.name}</span>
+              {dirty && unit.unit_id === selected ? <Pill tone="warn">还没保存</Pill>
+                : <span className={unit.enabled_count ? 'alert-pond-list__meta' : 'alert-pond-list__problem'}>{unit.enabled_count ? `已开 ${unit.enabled_count} 项` : '没开提醒'}</span>}
+              <span className="alert-pond-list__meta">{unit.station_name && `${unit.station_name} · `}{unit.recipient_count ? `${unit.recipient_count} 人接收` : <b>没人接收</b>}</span>
+              {others > 0 && <span className="alert-pond-list__problem">{others} 个问题</span>}
+            </button>
+          </li>
+        )
+      })}
     </ul>
+    <Pagination className="ds-pager--narrow" label="塘口和地块" unit="个" page={list.page} pageSize={list.size} total={list.total} onPage={list.setPage} />
     </div>
   )
 }
@@ -419,7 +426,7 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
   const current = units?.find(u => u.unit_id === selected)
   const stationCount = useMemo(() => new Set(units?.map(u => u.station_name)).size, [units])
   const list = useListView(units, {
-    id: 'alerts.settings', scope: org,
+    id: 'alerts.settings', scope: org, size: 20, sizes: [20],
     text: unit => [unit.name, unit.code],
     filters: {
       ...(stationCount > 1 ? { station: { all: '全部基地', of: (unit: SettingsUnit) => unit.station_name } } : {}),
@@ -448,18 +455,18 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
                   <div className="alert-settings__panel">
                     {/* 保存后重读列表没读到：右边正在改的不动 */}
                     {listError && <ErrorState title="左侧列表没有刷新成功" message={listError} onRetry={() => setRefresh(n => n + 1)} compact />}
-                    {/* 窄屏（≤1100）不放长长的列表，改成下拉选择，问题提示显示在下方 */}
+                    {/* 窄屏（≤1100）不放长长的列表，改成下拉选择 */}
                     <div className="alert-settings__picker">
                       <Select label="选择塘口/地块" value={selected} onChange={event => choose(event.target.value)}
                         options={units.map(u => ({ value: u.unit_id, label: u.problems.length ? `${u.name}（${u.problems.length} 个问题）` : u.name }))} />
-                      {current && current.problems.length > 0 && (
-                        <ul className="alert-settings__problems" aria-label="当前单元的问题">
-                          {current.problems.map(problem => <li key={problem}>{problem}</li>)}
-                        </ul>
-                      )}
                     </div>
                     {current && (
                       <h2 className="alert-settings__title">{current.name}</h2>
+                    )}
+                    {current && current.problems.length > 0 && (
+                      <ul className="alert-settings__problems" aria-label="当前单元的问题">
+                        {current.problems.map(problem => <li key={problem}>{problem}</li>)}
+                      </ul>
                     )}
                     {current && (
                       <AlertPondSettings key={`${org}:${selected}`} client={client} org={org} unitId={selected} canConfigure={canConfigure}
