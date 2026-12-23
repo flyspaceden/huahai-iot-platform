@@ -11,7 +11,10 @@
 - 不超过 5 条时不出现工具条，只有一页时不出现翻页条。
 - 默认顺序：要处理的在前，或最新的在前。
 - 换页、换筛选不会丢掉已勾选的和填了一半的；“全选”按钮写明选的是几个。
-- 换公司、换基地时从头开始，旧数据不留在屏幕上。
+- 换公司、换基地时从头开始，旧数据不留在屏幕上；没有权限了，已经读到的内容也收回。
+- 名字按里面的数字大小排：9号塘在 10号塘 前面。
+- 只有一种可选的筛选不显示；选了基地，塘口下拉只列这个基地的。
+- 手机宽度（不超过 640 像素）默认一页 10 条，两个以上的下拉收进“筛选”按钮；普通宽度的抽屉和弹窗里，翻页条只占一行。
 
 部件在 `admin-web/src/design/`：
 
@@ -21,6 +24,8 @@
 | `useServerList` + `farmPage`（`admin-web/src/farmList.ts`） | 数据会一直涨：每翻一页向后端要一页 |
 | `ListFrame` | 把工具条、内容、翻页条、读取中 / 没读出来 / 没有数据画在一起 |
 
+名字排序用 `compareValues`，不要用 `localeCompare`。基地、管理组、塘口在读到公司资料时已经排好（`admin-web/src/farmPlaces.ts` 的 `orderPlaces`），塘口下拉用 `placeNames`（重名的塘带上基地名），其他“编号 → 名称”的下拉用 `optionsByName`。筛选的选项要跟着别的筛选变时，`useServerList` 的 `options` 写成函数。
+
 `list.rows` 是眼前这一页，`list.matched` 是符合条件的全部。导出、合计、全选用 `matched`，不要用 `rows`。
 
 ## 二、小程序
@@ -29,6 +34,9 @@
 - 上面一行：搜索、筛选、排序；条件从底部弹出来选。不超过 8 条时不出现。
 - 从详情返回，停在原来的位置、条数和条件。
 - 一页里有几个长列表时分成标签，或者只露最近几条加“查看全部”。
+- 只有一种可选的筛选不显示；确实要显示的（例如“日期不明”）在筛选上写 `single: true`。
+- 名字按里面的数字大小排，用 `services/list-view.js` 导出的 `compare`；有的手机系统不支持按中文和数字排序，不要直接用 `localeCompare`。
+- 工作台、我的塘的塘卡是紧凑版：塘名、养殖情况、预警和主要读数；没有预警不写，没接探头只写一句，读数超过两小时没更新才标黄。探头名和精确时间进塘详情看。
 
 部件：`services/list-view.js`（`createList`）、`components/list-bar`、`components/list-foot`。
 
@@ -40,6 +48,8 @@
 - `offset` 和 `cursor` 一起带会报 422；不认识的 `sort` 也报 422。
 - `total` 只算当前账号看得到的。
 - `日期` 指 `date_from`、`date_to`（`YYYY-MM-DD`，两头都含，按中国时间）。
+- 牵涉到看不全的塘的记录（例如从没有权限的塘转来的）照样列出来，但数量和备注不返回，也不能用备注里的字搜到。
+- 撤销了的作业和单据不进列表（一直如此）。
 
 以下路径前面都有 `/api/iot/farm/v1/organizations/{公司}`，带 * 的是默认顺序。
 
@@ -55,7 +65,7 @@
 | `/photos` | 原有的，加 `station_id` 日期（拍摄日） `q`（塘名、备注） | *`-created_at` `capture_at` |
 | `/document-jobs` `/counting-jobs` | `state` | *`-created_at` |
 | `/pond-board/units/{塘}` | `record_kind` 日期 `todo`（`reconcile` / `review`） | *`-occurred_at` |
-| `/overview` | 原有的 | 预警在前，再按塘名 |
+| `/overview` | 原有的，加 `q`（塘名、编号；只筛塘卡，不影响顶上的合计） | *预警在前，再按塘名；`name` 只按塘名 |
 | `/alerts` | `status` `unit_id` `station_id` `kind` `severity` 日期（开始） | 不传时严重的在前；`opened_at` `ended_at` |
 | `/device-work-orders` | `status` `device_id` `unit_id` | 没处理完的在前 |
 | `/quality-reports` | 原有的，加 `q` | *`-created_at` `date_to` `title` |
@@ -69,10 +79,12 @@
 
 | 接口 | 筛选 | 顺序 |
 |---|---|---|
-| `/audit-logs` | `organization_id` `station_id` `action` `result` `q` 日期 `oldest_first` | 新的在前 |
+| `/audit-logs` | `organization_id` `station_id` `action` `result` `actor`（操作人编号） `q` 日期 `oldest_first` | 新的在前 |
 | `/alerts`（安全事件） | `station_id` `severity`（可逗号分隔） `status` `q` | 待确认在前，同状态严重的在前；处理过的在后 |
 
 没有列在这里的接口不认 `offset`。
+
+`/overview` 按页取时，塘口读数只查眼前这一页的塘，返回里写明 `modules.telemetry.aggregation_basis = "PAGE_UNITS"`；170 口塘时从约 18 秒降到约 2 秒（本机假数据）。
 
 ## 四、上线顺序
 
