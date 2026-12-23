@@ -8,15 +8,24 @@
 .places-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 160px minmax(0, 200px) 16px; align-items: center; gap: var(--sp-8) var(--sp-20); min-height: 68px; padding: var(--sp-12) var(--sp-20); border-top: 1px solid var(--line); }
 .places-row:first-child { border-top: 0; }
 .places-row:hover { background: var(--row-hover); }
-.places-row__name { display: grid; gap: var(--sp-4); min-width: 0; }
+.places-row__name { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); min-width: 0; }
 .places-row__name span { color: var(--muted); overflow-wrap: anywhere; }
 /* 整行都能点：按钮的点击区铺满这一行 */
-.admin-app .places-row__name button { width: auto; min-height: 0; padding: 0; justify-self: start; border: 0; background: none; color: var(--ink); font: inherit; font-weight: var(--fw-semibold); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.admin-app .places-row__name button { width: auto; min-height: 0; padding: 0; justify-self: start; border: 0; background: none; color: var(--ink); font: inherit; font-weight: var(--fw-semibold); text-align: left; cursor: pointer; }
+/* 全站按钮不拆中文词（admin-responsive.css），长基地名会压到旁边一列；这里要能折行 */
+.app-shell .places-rows .places-row .places-row__name button { word-break: normal; overflow-wrap: anywhere; }
 .places-row__name button::after { position: absolute; inset: 0; content: ""; }
 .places-row__name button:focus-visible { outline: none; }
 .places-row__name button:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .places-row__count { white-space: nowrap; }
 .places-row > svg { width: 16px; height: 16px; fill: none; stroke: var(--line-strong); stroke-width: 2; }
+/* 按列表自己的宽度换成两行：左边菜单占地方，窗口宽度说明不了列表有多宽 */
+.places-base-list { container-type: inline-size; }
+@container (max-width: 720px) {
+  .places-row { grid-template-columns: auto minmax(0, 1fr); padding: var(--sp-12) var(--sp-16); }
+  .places-row__name { grid-column: 1 / -1; }
+  .places-row > svg { display: none; }
+}
 .places-stopped { display: grid; justify-items: start; gap: var(--sp-8); margin-top: var(--sp-24); }
 .places-stopped .places-rows { width: 100%; }
 
@@ -34,9 +43,6 @@
 
 @media (max-width: 640px) {
   .places-search { flex: 1 1 100%; width: 100%; }
-  .places-row { grid-template-columns: auto minmax(0, 1fr); padding: var(--sp-12) var(--sp-16); }
-  .places-row__name { grid-column: 1 / -1; }
-  .places-row > svg { display: none; }
   .places-region { grid-template-columns: minmax(0, 1fr); }
   .places-drawer .station-location button { min-width: var(--control-touch); min-height: var(--control-touch); }
 }
