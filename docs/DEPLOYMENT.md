@@ -6378,3 +6378,120 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.camera_ai_claims"          # 0�
    ```
 
    结论和摘要是存证，不要为了回退去清空。真要撤，先和用户商量、另写迁移。
+
+## 36. 塘读数函数提速（迁移 154，未上线）
+
+工作台、塘总览、提醒设置、保险公司首页都从 `farm.overview_iot` 取最新读数。它里面每口塘都把整个基地的采集通道重算一遍，塘越多越慢。154 改成每个基地只算一次，返回的内容和先后都不变。
+
+只重建一个函数，不建表、不改数据。**不用发后端和网页，不改 nginx，不重启服务**；和代码谁先谁后都行。这个 154 是 `sql/baseline/next/` 里的，和老编号的 `sql/postgresql/farm/154_runtime_task_scopes.sql` 无关。属 **L2**：执行前要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+
+本机假数据量的用时（线上没量过；首页那行是机器同时在跑别的任务时量的）：
+
+| | 执行前 | 执行后 |
+|---|---|---|
+| 函数，1 口塘 | 0.14 秒 | 0.14 秒 |
+| 函数，20 口塘 | 1.5 秒 | 0.2 秒 |
+| 函数，70 口塘 | 5.1 秒 | 0.4 秒 |
+| 函数，170 口塘 | 12.6 秒 | 0.8 秒 |
+| 保险公司首页，70 口塘 | 约 40 秒 | 约 5 秒 |
+
+**合并后、执行前，谁从 main 发布都会被拦**：发布脚本看到 `sql/` 有变化，要求 `--migrations-applied` 和 `--l2-approved`。先做完本章，下一次发布再带上这两个参数。
+
+### 36.1 迁移 154
+
+`sql/baseline/next/154_overview_channels_per_station.sql`，单个事务，可重复执行。只重建 `farm.overview_iot_pre_legacy_alert_102(uuid[],uuid[],integer[])`，属主、授权、`search_path` 不变。执行前自己核对定义、属主和授权，和核对过的不一样就拒绝，什么都不改。这个函数不在历史契约里，执行前后 `farm._history_contract_ok()` / `_hash()` 不变。
+
+**第 1 步：取文件**（照 32.1 第 1 步，目录 `/data/import/overview-speed-<日期>`），摘要和本机算的一致才继续：
+
+```bash
+git archive --format=tar <发布提交> sql/baseline/next/154_overview_channels_per_station.sql \
+  sql/baseline/next/rollback/154_overview_channels_per_station_down.sql scripts/check_admin_startup.sh > overview-speed-<日期>.tar
+```
+
+**第 2 步：核对线上现状，备份，记契约。**
+
+```bash
+S=/data/import/overview-speed-<日期>
+def154() { pgdb "$1" -Atc "SELECT md5(pg_get_functiondef(oid)), proowner::regrole, proacl FROM pg_proc WHERE oid='farm.overview_iot_pre_legacy_alert_102(uuid[],uuid[],integer[])'::regprocedure"; }
+def154 huahai_iot
+#  必须是 0f52900476514ad88947d731ff33f45c|huahai_farm_iot_read_owner|{huahai_farm_iot_read_owner=X/huahai_farm_iot_read_owner}
+#  不是就停：线上这个函数被别的改动动过。开头是 1727c918 说明 154 已执行过
+B=/data/backups/huahai-overview-speed-$(date +%Y%m%d-%H%M%S)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-154.dump" \
+  && pgtoc < "$B/huahai_iot-before-154.dump" > "$B/huahai_iot-before-154.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-154.toc") 行目录"
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 第一列必须是 t，记下第二列
+bash "$S/scripts/check_admin_startup.sh" huahai_iot                                         # 记下输出
+```
+
+把备份完整路径记进部署记录。
+
+**第 3 步：临时库演练，并用真实数据比新旧返回。** 先照 26.2 确认 `huahai_iot_restore_test` 不存在或没人连着；恢复时**不加** `--no-owner --no-acl`，约 20 分钟。`compare.sql` 对每家公司查一遍全部塘和地块，输出条数和内容摘要，只在临时库跑：
+
+```bash
+cat > "$S/compare.sql" <<'SQL'
+DO $$
+DECLARE r record; ids uuid[]; got jsonb; t timestamptz;
+BEGIN
+  FOR r IN SELECT m.organization_id AS org, min(m.user_id::text) AS actor FROM farm.company_memberships m
+           WHERE m.status='ACTIVE' AND m.scope_mode='ALL_COMPANY' GROUP BY 1 ORDER BY 1 LOOP
+    PERFORM set_config('farm.actor_id', r.actor, true), set_config('farm.organization_id', r.org::text, true);
+    SELECT array_agg(unit_id ORDER BY unit_id) INTO ids FROM farm.production_units
+      WHERE organization_id=r.org AND farm.can_read_unit(unit_id);
+    CONTINUE WHEN ids IS NULL;
+    t := clock_timestamp();
+    got := farm.overview_iot(ids, '{}', ARRAY[41201,41202,41203,41204,41206,41207,41208,41301,41302,41303,41304,41102]);
+    RAISE NOTICE '用时 % %', r.org, clock_timestamp()-t;
+    RAISE NOTICE '内容 % % 口塘 % 条读数 %', r.org, cardinality(ids), jsonb_array_length(got->'readings'), md5(got::text);
+  END LOOP;
+END $$;
+SQL
+T=huahai_iot_restore_test; UP="$S/sql/baseline/next/154_overview_channels_per_station.sql"; DOWN="$S/sql/baseline/next/rollback/154_overview_channels_per_station_down.sql"
+look() { pgdb $T < "$S/compare.sql" > "$S/$1.txt" 2>&1 && grep -q '内容' "$S/$1.txt" && grep '内容' "$S/$1.txt" > "$S/$1.content"; }
+droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }
+created=; docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test' && created=1
+[ -n "$created" ] && ( docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' \
+    < "$B/huahai_iot-before-154.dump" || exit 1
+  pgdb $T -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+  pgdb $T -qc "ANALYZE" || exit 1                                            # 刚恢复的库没有统计信息，不补上，前后执行计划可能不同，先后就对不上
+  look before || exit 1
+  pgdb $T < "$UP" || exit 1
+  pgdb $T < "$UP" || exit 1                                                  # 可重复执行
+  look after && cmp "$S/before.content" "$S/after.content" || exit 1         # 新旧返回一样
+  pgdb $T < "$DOWN" || exit 1
+  def154 $T | grep -q '^0f529004' || exit 1                                  # 退回原文
+  pgdb $T < "$UP" || exit 1
+  def154 $T || exit 1
+  pgdb $T -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+  bash "$S/scripts/check_admin_startup.sh" $T || exit 1
+) && echo 演练全部通过
+grep '用时' "$S/before.txt" "$S/after.txt"; cat "$S/after.content"             # 真实数据的用时和条数
+[ -n "$created" ] && droptest      # 只删这次自己建的临时库；建库失败说明库已存在，不碰它
+```
+
+没有打印“演练全部通过”就停，回报。两次契约必须都是 `t`、指纹相同，并和第 2 步记下的一样；启动核对除库名外和第 2 步一样。`after.content` 里有盒子的公司，读数条数不该是 0，是 0 说明没比到东西。
+
+**第 4 步：用户同意后在生产执行**（单独粘贴这一段）：
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/154_overview_channels_per_station.sql" || exit 1 ) && echo 生产执行完成
+```
+
+没有打印“生产执行完成”就停；锁等不到会整体回滚，什么都没改。执行后核对：
+
+```bash
+def154 huahai_iot                                                                           # 开头是 1727c918，后两列和第 2 步一样
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"    # 和第 2 步完全相同
+bash "$S/scripts/check_admin_startup.sh" huahai_iot                                         # 和第 2 步一样
+```
+
+再打开工作台、提醒设置、保险公司首页各看一眼：读数和执行前一样。
+
+### 36.2 回退
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/rollback/154_overview_channels_per_station_down.sql" || exit 1 ) && echo 已回退
+```
+
+函数换回原文，页面变回原来的速度，数据不受影响，不用动代码和服务，什么时候都能退。原文来自老编号的 `sql/postgresql/farm/174_current_outer_readers.sql`；以后要回退那个 174，先回退 154，它的回退脚本只认自己的原文。
