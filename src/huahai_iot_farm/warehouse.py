@@ -5,7 +5,8 @@ from uuid import UUID, uuid4
 
 from . import models as m
 from .effective_permissions import require_company_wide
-from .repository import fail
+from .record_lists import LOCAL_DAY
+from .repository import FarmError, day_range, fail, items, narrow
 
 
 def source_issue(tx, line_id, revision_id, lot_id=None, *, check_group_scope=True):
@@ -522,6 +523,48 @@ l.organization_id=%s AND l.return_issue_line_id=%s AND r.operation<>'VOID'""",
         "unallocated_kg": group_unused,
         "units": units,
     }
+
+
+def summaries(tx, *, unit_id=None, group_id=None, lot_id=None, date_from=None, date_to=None, unused=None):
+    """领用去向按页取：先对领料行筛选、排序、分页，再只算这一页的去向。
+    未用公斤在库里先算一遍（口径同 summary），才能按“还有剩的 / 用超了的”筛和排。"""
+    gs, gp = tx.scope_sql("group", "g")
+    us, up = tx.scope_sql("unit", "u")
+    extra, chosen = narrow(
+        ("q.recipient_unit_id=%s", unit_id), ("q.recipient_group_id=%s", group_id), ("q.lot_id=%s", lot_id),
+        *day_range(LOCAL_DAY.format("q.occurred_at"), date_from, date_to),
+        ("(CASE WHEN q.unused_kg>0 THEN 'yes' WHEN q.unused_kg<0 THEN 'over' END)=%s", unused),
+    )
+    current = """JOIN farm.business_records cb ON cb.current_revision_id=x.revision_id
+        JOIN farm.record_revisions cr ON cr.revision_id=x.revision_id AND cr.operation<>'VOID'"""
+    rows = tx.listing(
+        f"""SELECT q.* FROM (SELECT l.line_id,l.lot_id,l.recipient_unit_id,l.recipient_group_id,r.occurred_at,
+            CASE WHEN r.operation='VOID' THEN 0 ELSE l.quantity_kg END AS issued_kg,
+            CASE WHEN r.operation='VOID' THEN 0 ELSE l.quantity_kg END
+              -coalesce((SELECT sum(x.quantity_kg) FROM farm.material_uses x {current}
+                WHERE x.organization_id=l.organization_id AND x.issue_line_id=l.line_id),0)
+              -coalesce((SELECT sum(x.quantity_kg) FROM farm.inventory_line_versions x {current}
+                WHERE x.organization_id=l.organization_id AND x.return_issue_line_id=l.line_id),0) AS unused_kg
+            FROM farm.inventory_line_versions l JOIN farm.inventory_documents d USING(revision_id)
+            JOIN farm.business_records b ON b.current_revision_id=d.revision_id
+            JOIN farm.record_revisions r ON r.revision_id=d.revision_id
+            LEFT JOIN farm.management_groups g ON g.group_id=l.recipient_group_id
+            LEFT JOIN farm.production_units u ON u.unit_id=l.recipient_unit_id
+            WHERE l.organization_id=%s AND d.document_type='ISSUE'
+            AND ((g.group_id IS NOT NULL AND ({gs})) OR (u.unit_id IS NOT NULL AND ({us})))) q
+        WHERE TRUE{extra} ORDER BY q.occurred_at DESC""",
+        (tx.org, *gp, *up, *chosen), id_key="line_id", default="-occurred_at",
+        sorts={"occurred_at": "occurred_at", "unused_kg": "unused_kg", "issued_kg": "issued_kg"},
+    )
+    found, withheld = [], 0
+    for row in rows:
+        try:
+            found.append({**summary(tx, row["line_id"], for_read=True), "occurred_at": row["occurred_at"]})
+        except FarmError as error:
+            if error.status not in {403, 404}:
+                raise
+            withheld += 1  # 分到过看不到的塘，去向说不全，整条不给
+    return {**items(rows), "items": found, "withheld": withheld}
 
 
 def destination_checks(tx, revision, issue_line_id):

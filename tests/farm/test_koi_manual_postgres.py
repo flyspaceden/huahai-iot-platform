@@ -59,6 +59,23 @@ def test_submit_and_read(koi_clients, koi_unit):
     assert listing(koi_clients.viewer, koi_unit)[0]["reading_id"] == data["reading_id"]
 
 
+def test_numbered_pages_and_dates(koi_clients, koi_unit):
+    for days in (3, 2, 1):
+        assert submit(koi_clients.farmer, koi_unit, indicator="gh", value=days, measured_at=now_iso(days=-days)
+                      ).status_code == 201
+
+    def page(query):
+        response = koi_clients.farmer.get(url(koi_unit) + "?indicator=gh" + query)
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    assert "total" not in page("&limit=2")
+    first, rest = page("&limit=2&offset=0"), page("&limit=2&offset=2")
+    assert first["total"] == rest["total"] == 3
+    assert [r["value"] for r in first["items"] + rest["items"]] == [1, 2, 3]
+    assert page("&offset=0&date_to=2020-01-01")["total"] == 0
+
+
 def test_chlorine_warning(koi_clients, koi_unit):
     data = submit(koi_clients.farmer, koi_unit, indicator="chlorine", value=0.1).json()["data"]
     assert data["level"] == "DANGER" and data["warning"] == CHLORINE_WARNING

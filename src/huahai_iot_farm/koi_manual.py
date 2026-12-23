@@ -15,7 +15,8 @@ import math
 from decimal import Decimal
 
 from .koi_indicators import INDICATORS, rate
-from .repository import fail
+from .record_lists import LOCAL_DAY
+from .repository import day_range, fail, narrow
 
 SUBMIT = "koi.water.submit"
 READ = "iot.telemetry.read"
@@ -137,7 +138,8 @@ def submit(tx, unit_id, body):
     return tx.command(f"koi-manual-reading:{unit_id}", body, apply)
 
 
-def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT):
+def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT, *, offset=None, date_from=None, date_to=None):
+    """offset 给了就从第几条往后取，附总数；不给照旧只取最近的 limit 条。日期按测的那天（北京时间）。"""
     require_koi(tx)
     tx.require(READ)
     tx.resource("unit", unit_id)
@@ -145,13 +147,16 @@ def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT):
         _manual_indicator(indicator)
     if not 1 <= limit <= MAX_LIMIT:
         fail("VALIDATION_FAILED", f"limit 须在 1–{MAX_LIMIT} 之间", 422)
+    extra, chosen = narrow(
+        ("r.indicator=%s", indicator), *day_range(LOCAL_DAY.format("r.measured_at"), date_from, date_to)
+    )
+    source = f"FROM farm.koi_manual_readings r WHERE r.organization_id=%s AND r.unit_id=%s{extra}"
+    args = [tx.org, unit_id, *chosen]
     rows = tx.all(
-        """SELECT r.reading_id,r.indicator,r.value,r.measured_at,r.voided_at,r.recorded_by,
- u.display_name AS recorded_by_name
- FROM farm.koi_manual_readings r LEFT JOIN farm.business_users u ON u.user_id=r.recorded_by
- WHERE r.organization_id=%s AND r.unit_id=%s AND (%s::text IS NULL OR r.indicator=%s::text)
- ORDER BY r.measured_at DESC, r.recorded_at DESC LIMIT %s""",
-        (tx.org, unit_id, indicator, indicator, limit),
+        f"""SELECT r.reading_id,r.indicator,r.value,r.measured_at,r.voided_at,r.recorded_by,
+ (SELECT u.display_name FROM farm.business_users u WHERE u.user_id=r.recorded_by) AS recorded_by_name
+ {source} ORDER BY r.measured_at DESC, r.recorded_at DESC, r.reading_id LIMIT %s OFFSET %s""",
+        [*args, limit, offset or 0],
     )
     # 能不能作废与作废接口同一口径：录入人本人，或能改提醒设置的人；已作废的不再给作废
     can_configure = CONFIGURE in tx.permissions()
@@ -169,7 +174,8 @@ def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT):
                 and (can_configure or str(r["recorded_by"]) == str(tx.actor)),
             }
             for r in rows
-        ]
+        ],
+        **({} if offset is None else {"total": tx.one(f"SELECT count(*) AS n {source}", args)["n"]}),
     }
 
 

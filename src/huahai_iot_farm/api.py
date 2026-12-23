@@ -67,6 +67,7 @@ from . import (
     soil_nutrient_entries,
     pond_board,
     production,
+    record_lists,
     structure_move,
     task_scopes,
     template_catalog,
@@ -77,7 +78,11 @@ from . import (
 )
 from . import models as m
 from . import login_records
-from .repository import can_review_records, FarmError, authorize_command_receipt, digest, effective_photo, fail, items, serializable
+from .repository import (
+    can_review_records, FarmError, authorize_command_receipt, day_range, digest, effective_photo, fail, items, like,
+    narrow, serializable,
+)
+from .record_lists import LOCAL_DAY, REVIEW_STATUS, EffectStatus, record_status
 from .service import FarmService
 
 log = logging.getLogger(__name__)
@@ -1458,7 +1463,7 @@ RETURNING *""",
             rows = tx.page(
                 "SELECT * FROM farm.unit_cycles WHERE organization_id=%s AND unit_id=%s "
                 "ORDER BY opened_at DESC",
-                (tx.org, unit_id),
+                (tx.org, unit_id), id_key="cycle_id", time_key="opened_at",
             )
             from . import cycle_lifecycle
 
@@ -1476,7 +1481,13 @@ RETURNING *""",
             tx, station_id=station_id, group_id=group_id, mine=mine, day=day))
 
     @router.get(ORG_PATH + "/pond-board/units/{unit_id}")
-    def pond_board_detail(request: Request, organization_id: UUID, unit_id: UUID, limit: int = 60):
+    def pond_board_detail(request: Request, organization_id: UUID, unit_id: UUID, limit: int = 60,
+                          record_kind: str | None = None, date_from: date | None = None,
+                          date_to: date | None = None, todo: Literal["reconcile", "review"] | None = None):
+        # 带 offset 时只翻这口塘的记录，不再重算整个基地的卡片
+        if "offset" in request.query_params:
+            return run(request, organization_id, lambda tx: pond_board.timeline(
+                tx, unit_id, record_kind=record_kind, date_from=date_from, date_to=date_to, todo=todo))
         return run(request, organization_id, lambda tx: pond_board.detail(tx, unit_id, limit=limit))
 
     @router.get(ORG_PATH + "/pond-board/unreconciled-feeds")
@@ -1535,11 +1546,12 @@ RETURNING *""",
 
     @router.get(ORG_PATH + "/units/{unit_id}/koi/manual-readings")
     def koi_manual_list(
-        request: Request, organization_id: UUID, unit_id: UUID, indicator: str | None = None, limit: int = 50
+        request: Request, organization_id: UUID, unit_id: UUID, indicator: str | None = None, limit: int = 50,
+        offset: Annotated[int | None, Query(ge=0, le=1_000_000)] = None,
+        date_from: date | None = None, date_to: date | None = None,
     ):
-        return run(
-            request, organization_id, lambda tx: koi_manual.readings(tx, unit_id, indicator=indicator, limit=limit)
-        )
+        return run(request, organization_id, lambda tx: koi_manual.readings(
+            tx, unit_id, indicator=indicator, limit=limit, offset=offset, date_from=date_from, date_to=date_to))
 
     @router.post(ORG_PATH + "/koi/manual-readings/{reading_id}/voids")
     def koi_manual_void(request: Request, organization_id: UUID, reading_id: UUID, body: m.KoiManualVoid):
@@ -1597,6 +1609,7 @@ RETURNING *""",
                 q=query.get("q"),
                 offset=query.get("offset"),
                 limit=query.get("limit"),
+                sort=query.get("sort"),
             ),
         )
 
@@ -1671,12 +1684,19 @@ RETURNING *""",
         kind: Literal["WATER", "DEVICE", "WEATHER"] | None = None,
         limit: int = 50,
         cursor: str | None = None,
+        offset: Annotated[int | None, Query(ge=0, le=1_000_000)] = None,
+        sort: str | None = None,
+        severity: Literal["CRITICAL", "WARNING"] | None = None,
+        station_id: UUID | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
     ):
         return run(
             request,
             organization_id,
             lambda tx: alert_cases.list_alerts(
-                tx, status=status, unit_id=unit_id, kind=kind, limit=limit, cursor=cursor
+                tx, status=status, unit_id=unit_id, kind=kind, limit=limit, cursor=cursor, offset=offset, sort=sort,
+                severity=severity, station_id=station_id, date_from=date_from, date_to=date_to,
             ),
         )
 
@@ -1829,9 +1849,10 @@ RETURNING *""",
     def device_work_orders(request: Request, organization_id: UUID,
                            status: Literal["ACTIVE", "OPEN", "IN_PROGRESS", "DONE"] | None = None,
                            device_id: UUID | None = None, unit_id: UUID | None = None,
-                           limit: Annotated[int, Query(ge=1, le=200)] = 200):
+                           limit: Annotated[int, Query(ge=1, le=200)] = 200,
+                           offset: Annotated[int | None, Query(ge=0, le=1_000_000)] = None):
         return run(request, organization_id, lambda tx: device_board.list_orders(
-            tx, status=status, device_id=device_id, unit_id=unit_id, limit=limit))
+            tx, status=status, device_id=device_id, unit_id=unit_id, limit=limit, offset=offset))
 
     @router.post(ORG_PATH + "/device-work-orders")
     def device_work_order_create(request: Request, organization_id: UUID, body: m.WorkOrderCreate):
@@ -1857,21 +1878,31 @@ RETURNING *""",
 
     @router.get(ORG_PATH + "/production/events")
     def events(
-        request: Request, organization_id: UUID, unit_id: UUID | None = None, event_type: str | None = None
+        request: Request, organization_id: UUID, unit_id: UUID | None = None, event_type: str | None = None,
+        station_id: UUID | None = None, date_from: date | None = None, date_to: date | None = None,
+        effect_status: EffectStatus | None = None, review_status: str | None = None, q: str | None = None,
     ):
         def get(tx):
             scope, params = tx.scope_sql("unit", "u")
             primary_scope, primary_params = tx.scope_sql("unit", "primary_u")
+            extra, chosen = narrow(
+                ("u.station_id=%s", station_id),
+                *day_range("r.business_date", date_from, date_to),
+                *record_status(effect_status, review_status),
+                ("(primary_u.name ILIKE %s OR e.note ILIKE %s)", *like(q, 2)),
+            )
             return items(
-                tx.page(
-                    f"""SELECT DISTINCT b.*,r.occurred_at,r.business_date,r.review_requirement,r.revision_no AS revision,e.event_type,e.primary_cycle_id,coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AS unit_id,primary_u.name AS unit_name,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status
+                record_lists.amounts(tx, tx.listing(
+                    f"""SELECT DISTINCT b.*,r.occurred_at,r.business_date,r.review_requirement,r.revision_no AS revision,e.event_type,e.primary_cycle_id,coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AS unit_id,primary_u.name AS unit_name,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,{REVIEW_STATUS} AS review_status
                 FROM farm.production_events e JOIN farm.record_revisions r USING(revision_id) JOIN farm.business_records b ON b.current_revision_id=r.revision_id
                 LEFT JOIN farm.production_units primary_u ON primary_u.unit_id=coalesce((SELECT z.unit_id FROM farm.unit_cycles z WHERE z.cycle_id=e.primary_cycle_id),e.observation_unit_id) AND primary_u.organization_id=b.organization_id AND ({primary_scope})
                 JOIN farm.production_record_locations l ON l.revision_id=r.revision_id
                 JOIN farm.production_units u ON u.unit_id=l.unit_id WHERE b.organization_id=%s AND ({scope})
-                AND (%s::uuid IS NULL OR u.unit_id=%s) AND (%s::text IS NULL OR e.event_type=%s) ORDER BY r.occurred_at DESC LIMIT 200""",
-                    (*primary_params, tx.org, *params, unit_id, unit_id, event_type, event_type),
-                )
+                AND (%s::uuid IS NULL OR u.unit_id=%s) AND (%s::text IS NULL OR e.event_type=%s){extra} ORDER BY r.occurred_at DESC LIMIT 200""",
+                    (*primary_params, tx.org, *params, unit_id, unit_id, event_type, event_type, *chosen),
+                    id_key="record_id", default="-occurred_at",
+                    sorts={"occurred_at": "occurred_at", "unit_name": "unit_name", "event_type": "event_type"},
+                ))
             )
 
         return run(request, organization_id, get)
@@ -1882,9 +1913,12 @@ RETURNING *""",
     def planting_record_list(
         request: Request, organization_id: UUID, unit_id: UUID, cursor: str | None = None,
         limit: int = planting_records.DEFAULT_LIMIT, include_voided: bool = False,
+        offset: Annotated[int | None, Query(ge=0, le=1_000_000)] = None, record_type: str | None = None,
+        date_from: date | None = None, date_to: date | None = None,
     ):
         return run(request, organization_id, lambda tx: planting_records.listing(
-            tx, str(unit_id), cursor=cursor, limit=limit, include_voided=include_voided))
+            tx, str(unit_id), cursor=cursor, limit=limit, include_voided=include_voided, offset=offset,
+            record_type=record_type, date_from=date_from, date_to=date_to))
 
     @router.post(ORG_PATH + "/units/{unit_id}/planting-records")
     def planting_record_create(
@@ -2031,16 +2065,29 @@ RETURNING *""",
         return run(request, organization_id, get)
 
     @router.get(ORG_PATH + "/batches")
-    def batches(request: Request, organization_id: UUID):
+    def batches(
+        request: Request, organization_id: UUID, unit_id: UUID | None = None, station_id: UUID | None = None,
+        species_id: UUID | None = None, status: str | None = None, date_from: date | None = None,
+        date_to: date | None = None, q: str | None = None,
+    ):
         def get(tx):
             scope, params = tx.scope_sql("unit", "u")
+            extra, chosen = narrow(
+                ("u.unit_id=%s", unit_id), ("u.station_id=%s", station_id), ("p.species_id=%s", species_id),
+                # 和小程序显示的状态同一口径：结束依据有冲突的单独算“有冲突”
+                ("(CASE WHEN p.lifecycle_issue_state='CLOSURE_CONFLICT' THEN 'CONFLICT' ELSE b.status END)=%s",
+                 status or None),
+                *day_range("b.start_date", date_from, date_to),
+                ("(b.batch_code ILIKE %s OR b.species ILIKE %s)", *like(q, 2)),
+            )
             return items(
-                tx.page(
+                tx.listing(
                     f"""SELECT DISTINCT p.*,b.batch_code,b.species,b.start_date,b.end_date,b.status,NULL::numeric AS source_quantity
                 FROM farm.batch_profiles p JOIN iot.production_batches b USING(batch_id) JOIN farm.cycle_batch_links l USING(batch_id)
                 JOIN farm.unit_cycles c USING(cycle_id) JOIN farm.production_units u ON u.unit_id=c.unit_id
-                WHERE p.organization_id=%s AND ({scope}) ORDER BY b.start_date DESC LIMIT 200""",
-                    (tx.org, *params),
+                WHERE p.organization_id=%s AND ({scope}){extra} ORDER BY b.start_date DESC LIMIT 200""",
+                    (tx.org, *params, *chosen), id_key="batch_id", default="-start_date",
+                    sorts={"start_date": "start_date", "end_date": "end_date", "batch_code": "batch_code"},
                 )
             )
 
@@ -2155,31 +2202,52 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
         return run(request, organization_id, lambda tx: service.review(tx, record_id, body), True)
 
     @router.get(ORG_PATH + "/review-queue")
-    def review_queue(request: Request, organization_id: UUID):
+    def review_queue(
+        request: Request, organization_id: UUID, unit_id: UUID | None = None, record_kind: str | None = None,
+        date_from: date | None = None, date_to: date | None = None, q: str | None = None,
+    ):
         def get(tx):
             # 路由已要求 records.review（每日确认），不再另要求是公司指定的复核负责人。
             acl, acl_params = tx.visible_record_sql("b")
+            place = """EXISTS(SELECT 1 FROM farm.production_record_locations pl JOIN farm.production_units pu
+                ON pu.unit_id=pl.unit_id WHERE pl.revision_id=r.revision_id AND """
+            extra, chosen = narrow(
+                (place + "pl.unit_id=%s)", unit_id), ("b.record_kind=%s", record_kind),
+                *day_range("r.business_date", date_from, date_to),
+                ("(" + place + """pu.name ILIKE %s) OR EXISTS(SELECT 1 FROM farm.business_users bu
+                    WHERE bu.user_id=r.submitted_by AND bu.display_name ILIKE %s))""", *like(q, 2)),
+            )
             return items(
-                tx.page(
-                    f"SELECT b.*,r.revision_no AS revision,r.occurred_at,r.received_at,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status FROM farm.business_records b JOIN farm.record_revisions r ON b.current_revision_id=r.revision_id WHERE b.organization_id=%s AND ({acl}) AND r.review_requirement='REQUIRED' AND NOT EXISTS(SELECT 1 FROM farm.record_reviews v WHERE v.revision_id=r.revision_id) ORDER BY r.received_at LIMIT 200",
-                    (tx.org, *acl_params),
-                )
+                record_lists.places(tx, tx.listing(
+                    f"SELECT b.*,r.revision_no AS revision,r.occurred_at,r.received_at,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,{REVIEW_STATUS} AS review_status FROM farm.business_records b JOIN farm.record_revisions r ON b.current_revision_id=r.revision_id WHERE b.organization_id=%s AND ({acl}) AND r.review_requirement='REQUIRED' AND NOT EXISTS(SELECT 1 FROM farm.record_reviews v WHERE v.revision_id=r.revision_id){extra} ORDER BY r.received_at LIMIT 200",
+                    (tx.org, *acl_params, *chosen), id_key="record_id", default="received_at",
+                    sorts={"received_at": "received_at", "occurred_at": "occurred_at"},
+                ))
             )
 
         return run(request, organization_id, get)
 
     @router.get(ORG_PATH + "/discrepancies")
-    def discrepancies(request: Request, organization_id: UUID):
+    def discrepancies(
+        request: Request, organization_id: UUID, status: Literal["OPEN", "RESOLVED"] | None = None,
+        reason_code: str | None = None, date_from: date | None = None, date_to: date | None = None,
+    ):
         def get(tx):
             if not tx.permissions() & {"production.read", "inventory.read", "photos.read"}:
                 fail("SCOPE_FORBIDDEN", "没有相关业务差异的读取权限", 403)
             acl, params = tx.visible_record_sql("b")
+            extra, chosen = narrow(
+                ("d.status=%s", status), ("d.reason_code=%s", reason_code),
+                *day_range(LOCAL_DAY.format("d.created_at"), date_from, date_to),
+            )
             return items(
-                tx.page(
+                tx.listing(
                     f"""SELECT d.* FROM farm.record_discrepancies d JOIN farm.business_records b USING(record_id)
-                WHERE d.organization_id=%s AND (b.original_author_id=%s OR %s) AND ({acl})
+                WHERE d.organization_id=%s AND (b.original_author_id=%s OR %s) AND ({acl}){extra}
                 ORDER BY d.created_at DESC LIMIT 200""",
-                    (tx.org, tx.actor, can_review_records(tx), *params),
+                    (tx.org, tx.actor, can_review_records(tx), *params, *chosen),
+                    id_key="discrepancy_id", default="-created_at",
+                    sorts={"created_at": "created_at", "difference": "difference"},
                 )
             )
 
@@ -2241,18 +2309,28 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
         return run(request, organization_id, get)
 
     @router.get(ORG_PATH + "/inventory/documents")
-    def documents(request: Request, organization_id: UUID):
+    def documents(
+        request: Request, organization_id: UUID, document_type: str | None = None,
+        warehouse_id: UUID | None = None, lot_id: UUID | None = None, date_from: date | None = None,
+        date_to: date | None = None, effect_status: EffectStatus | None = None, review_status: str | None = None,
+    ):
         def get(tx):
             scope, params = tx.scope_sql("warehouse", "w")
+            extra, chosen = narrow(
+                ("d.document_type=%s", document_type), ("w.warehouse_id=%s", warehouse_id), ("l.lot_id=%s", lot_id),
+                *day_range(LOCAL_DAY.format("r.occurred_at"), date_from, date_to),
+                *record_status(effect_status, review_status),
+            )
             return items(
-                tx.page(
-                    f"""SELECT DISTINCT b.*,d.document_type,r.occurred_at,r.revision_no AS revision,r.review_requirement,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,coalesce((SELECT v.decision FROM farm.record_reviews v WHERE v.revision_id=r.revision_id ORDER BY v.reviewed_at DESC LIMIT 1),CASE r.review_requirement WHEN 'REQUIRED' THEN 'PENDING' ELSE r.review_requirement END) AS review_status
+                record_lists.feeds(tx, tx.listing(
+                    f"""SELECT DISTINCT b.*,d.document_type,r.occurred_at,r.revision_no AS revision,r.review_requirement,CASE WHEN r.operation='VOID' THEN 'VOIDED' ELSE 'POSTED' END AS effect_status,{REVIEW_STATUS} AS review_status
                 FROM farm.inventory_documents d JOIN farm.business_records b ON b.current_revision_id=d.revision_id
                 JOIN farm.record_revisions r ON r.revision_id=d.revision_id JOIN farm.inventory_line_versions l ON l.revision_id=d.revision_id
                 JOIN farm.warehouses w ON w.warehouse_id=coalesce(l.from_warehouse_id,l.to_warehouse_id)
-                WHERE d.organization_id=%s AND ({scope}) ORDER BY r.occurred_at DESC LIMIT 200""",
-                    (tx.org, *params),
-                )
+                WHERE d.organization_id=%s AND ({scope}){extra} ORDER BY r.occurred_at DESC LIMIT 200""",
+                    (tx.org, *params, *chosen), id_key="record_id", default="-occurred_at",
+                    sorts={"occurred_at": "occurred_at", "document_type": "document_type"},
+                ))
             )
 
         return run(request, organization_id, get)
@@ -2264,12 +2342,15 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
         unit_id: UUID | None = None,
         group_id: UUID | None = None,
         lot_id: UUID | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
     ):
         def get(tx):
             us, up = tx.scope_sql("unit", "u")
             gs, gp = tx.scope_sql("group", "g")
+            extra, chosen = narrow(*day_range(LOCAL_DAY.format("r.occurred_at"), date_from, date_to))
             return items(
-                tx.page(
+                tx.listing(
                     f"""SELECT l.*,k.record_id,r.occurred_at FROM farm.inventory_line_versions l JOIN farm.inventory_line_keys k USING(line_id)
                 JOIN farm.inventory_documents d USING(revision_id) JOIN farm.business_records b ON b.current_revision_id=d.revision_id
                 JOIN farm.record_revisions r ON r.revision_id=d.revision_id LEFT JOIN farm.production_units u ON u.unit_id=l.recipient_unit_id
@@ -2277,8 +2358,10 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
                 AND r.operation<>'VOID' AND ((u.unit_id IS NOT NULL AND ({us})) OR (g.group_id IS NOT NULL AND ({gs})))
                 AND (%s::uuid IS NULL OR l.recipient_unit_id=%s)
                 AND (%s::uuid IS NULL OR l.recipient_group_id=%s)
-                AND (%s::uuid IS NULL OR l.lot_id=%s) ORDER BY l.line_id LIMIT 200""",
-                    (tx.org, *up, *gp, unit_id, unit_id, group_id, group_id, lot_id, lot_id),
+                AND (%s::uuid IS NULL OR l.lot_id=%s){extra} ORDER BY l.line_id LIMIT 200""",
+                    (tx.org, *up, *gp, unit_id, unit_id, group_id, group_id, lot_id, lot_id, *chosen),
+                    id_key="line_id", default="-occurred_at",
+                    sorts={"occurred_at": "occurred_at", "quantity_kg": "quantity_kg"},
                 )
             )
 
@@ -2295,25 +2378,42 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
         )
 
     @router.get(ORG_PATH + "/material-allocations")
-    def allocations(request: Request, organization_id: UUID):
+    def allocations(
+        request: Request, organization_id: UUID, unit_id: UUID | None = None, group_id: UUID | None = None,
+        lot_id: UUID | None = None, date_from: date | None = None, date_to: date | None = None,
+    ):
         def get(tx):
             scope, params = tx.scope_sql("unit", "u")
+            extra, chosen = narrow(
+                ("a.to_unit_id=%s", unit_id), ("a.from_group_id=%s", group_id), ("a.lot_id=%s", lot_id),
+                *day_range(LOCAL_DAY.format("r.occurred_at"), date_from, date_to),
+            )
             return items(
-                tx.page(
+                tx.listing(
                     f"""SELECT a.*,r.occurred_at FROM farm.material_allocations a JOIN farm.business_records b ON b.current_revision_id=a.revision_id
                 JOIN farm.record_revisions r ON r.revision_id=a.revision_id
-                JOIN farm.production_units u ON u.unit_id=a.to_unit_id WHERE a.organization_id=%s AND ({scope}) ORDER BY a.allocation_id LIMIT 200""",
-                    (tx.org, *params),
+                JOIN farm.production_units u ON u.unit_id=a.to_unit_id WHERE a.organization_id=%s AND ({scope}){extra} ORDER BY a.allocation_id LIMIT 200""",
+                    (tx.org, *params, *chosen), id_key="allocation_id", default="-occurred_at",
+                    sorts={"occurred_at": "occurred_at", "quantity_kg": "quantity_kg"},
                 )
             )
 
         return run(request, organization_id, get)
 
     @router.get(ORG_PATH + "/material-destination-summary")
-    def destination_summary(request: Request, organization_id: UUID, issue_line_id: UUID | None = None):
+    def destination_summary(
+        request: Request, organization_id: UUID, issue_line_id: UUID | None = None, unit_id: UUID | None = None,
+        group_id: UUID | None = None, lot_id: UUID | None = None, date_from: date | None = None,
+        date_to: date | None = None, unused: Literal["yes", "over"] | None = None,
+    ):
         def get(tx):
             if issue_line_id:
                 return items([warehouse.summary(tx, issue_line_id, for_read=True)])
+            if "offset" in request.query_params:
+                return warehouse.summaries(
+                    tx, unit_id=unit_id, group_id=group_id, lot_id=lot_id, date_from=date_from, date_to=date_to,
+                    unused=unused,
+                )
             gs, gp = tx.scope_sql("group", "g")
             us, up = tx.scope_sql("unit", "u")
             lines = tx.all(
@@ -2342,7 +2442,7 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
                 tx.page(
                     """SELECT * FROM farm.unit_geometry_versions WHERE organization_id=%s AND unit_id=%s ORDER BY
 version""",
-                    (tx.org, unit_id),
+                    (tx.org, unit_id), id_key="version",
                 )
             )
 
@@ -2356,7 +2456,7 @@ version""",
                 tx.page(
                     """SELECT * FROM farm.unit_point_bindings WHERE organization_id=%s AND unit_id=%s ORDER BY
 valid_from""",
-                    (tx.org, unit_id),
+                    (tx.org, unit_id), id_key="binding_id", time_key="valid_from",
                 )
             )
 
@@ -2657,6 +2757,10 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
         capture_from: datetime | None = None,
         capture_to: datetime | None = None,
         capture_date: str | None = None,
+        station_id: UUID | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        q: str | None = None,
     ):
         states = media.assignment_states(assignment_state)
         capture_date = photo_dates.validate_filter(capture_date)
@@ -2669,8 +2773,14 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
 
         def get(tx):
             tx.require("photos.read")
-            rows = tx.page(
-                """SELECT p.photo_id,b.created_at FROM farm.photo_records p
+            extra, chosen = narrow(
+                ("a.unit_id IN (SELECT su.unit_id FROM farm.production_units su WHERE su.station_id=%s)", station_id),
+                *day_range("fd.capture_local_date", date_from, date_to),
+                ("""(c.note ILIKE %s OR EXISTS(SELECT 1 FROM farm.production_units nu WHERE nu.unit_id=a.unit_id
+                    AND nu.name ILIKE %s))""", *like(q, 2)),
+            )
+            rows = tx.listing(
+                f"""SELECT p.photo_id,b.created_at,c.effective_capture_at AS capture_at FROM farm.photo_records p
                 JOIN farm.business_records b USING(record_id)
                 JOIN farm.photo_content_revisions c ON c.revision_id=b.current_revision_id
                 JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
@@ -2680,7 +2790,7 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                 AND (%s::timestamptz IS NULL OR c.effective_capture_at>=%s)
                 AND (%s::timestamptz IS NULL OR c.effective_capture_at<=%s)
                 AND (%s::text IS NULL OR (%s='UNKNOWN' AND fd.capture_local_date IS NULL)
-                  OR fd.capture_local_date::text=%s)
+                  OR fd.capture_local_date::text=%s){extra}
                 ORDER BY p.capture_at DESC NULLS LAST LIMIT 200""",
                 (
                     tx.org,
@@ -2697,10 +2807,16 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                     capture_date,
                     capture_date,
                     capture_date,
+                    *chosen,
                 ),
+                id_key="photo_id",
+                default="-created_at",
+                sorts={"created_at": "created_at", "capture_at": "capture_at"},
             )
             response = items(rows)
             response["items"] = [tx.photo(row["photo_id"]) for row in rows]
+            if "total" in response:
+                return response  # 按页码取的界面自己有塘口和日期筛选，不用每翻一页都带两份全量选项
             options = tx.all(
                 """SELECT DISTINCT u.unit_id,u.name FROM farm.photo_records p
                 JOIN farm.photo_assignment_revisions a ON a.assignment_id=p.current_assignment_id
@@ -2931,10 +3047,12 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
         def read(tx):
             media.expire_interrupted_jobs(tx, kind, job_id)
             if job_id is None:
-                page = items(tx.page(
-                    f"SELECT * FROM farm.{kind}_jobs WHERE organization_id=%s AND created_by=%s "
+                extra, chosen = narrow(("state=%s", request.query_params.get("state") or None))
+                page = items(tx.listing(
+                    f"SELECT * FROM farm.{kind}_jobs WHERE organization_id=%s AND created_by=%s{extra} "
                     "ORDER BY created_at DESC LIMIT 200",
-                    (tx.org, tx.actor),
+                    (tx.org, tx.actor, *chosen), id_key="job_id", default="-created_at",
+                    sorts={"created_at": "created_at"},
                 ))
                 pending[:] = [row["job_id"] for row in page["items"] if row["state"] == "QUEUED"][:3]
                 return page

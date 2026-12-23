@@ -32,7 +32,8 @@ from psycopg.types.json import Jsonb
 
 from . import alert_settings, device_board, probe_history
 from .models import MEASURE_LABELS
-from .repository import FarmError, digest, fail
+from .record_lists import LOCAL_DAY
+from .repository import FarmError, day_range, digest, fail
 
 log = logging.getLogger(__name__)
 
@@ -330,7 +331,23 @@ def _decode_cursor(tx, cursor, binding):
         fail("CURSOR_INVALID", "游标已失效，请重新读取", 409)
 
 
-def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, cursor=None):
+# 什么时候结束的：恢复时间；按规则关闭、没有恢复过的用关闭那一刻
+_ENDED_AT = """coalesce(a.recovered_at,(SELECT max(el.at) FROM farm.alert_logs el
+ WHERE el.organization_id=a.organization_id AND el.alert_id=a.alert_id AND el.kind IN ('CLOSED','RULE_CHANGED')))"""
+# 按页码取时能换的排序；同值按编号，翻页不重不漏
+SORTS = {
+    "severity": f"{SEVERITY_RANK}, a.opened_at DESC, a.alert_id DESC",
+    "-opened_at": "a.opened_at DESC, a.alert_id DESC",
+    "opened_at": "a.opened_at, a.alert_id",
+    "-ended_at": f"{_ENDED_AT} DESC NULLS LAST, a.alert_id DESC",
+    "ended_at": f"{_ENDED_AT} NULLS LAST, a.alert_id",
+}
+
+
+def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, cursor=None, offset=None, sort=None,
+                severity=None, station_id=None, date_from=None, date_to=None):
+    """offset 给了就按页码取：附总数 total，可换排序；不给照旧按游标，严重的在前。
+    日期按预警开始的那天（北京时间）算；级别和日期只筛列表，不影响上面三个数。"""
     tx.require(READ)
     if status not in STATUSES:
         fail("VALIDATION_FAILED", "预警状态无效", 422)
@@ -350,6 +367,12 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
     if kinds is not None:
         where.append("a.kind=ANY(%s::text[])")
         args.append(list(kinds))
+    if station_id is not None:
+        tx.resource("station", station_id)
+        where.append("st.station_id=%s")
+        args.append(station_id)
+    if (sort or "severity") not in SORTS or (sort and offset is None) or (offset is not None and cursor):
+        fail("VALIDATION_FAILED", "排序方式或页码无效", 422)
     counts = tx.one(
         f"""SELECT count(*) FILTER (WHERE a.condition='ACTIVE' AND a.handling='NONE')::int AS active,
  count(*) FILTER (WHERE a.condition='ACTIVE' AND a.handling<>'NONE')::int AS handling,
@@ -360,6 +383,20 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
         args,
     )
     where.append(STATUS_SQL[status])
+    for sql, value in (("(a.severity='CRITICAL')=%s", None if severity is None else severity == "CRITICAL"),
+                       *day_range(LOCAL_DAY.format("a.opened_at"), date_from, date_to)):
+        if value is not None:
+            where.append(sql)
+            args.append(value)
+    metrics, now = alert_settings._metric_lookup(), datetime.now(UTC)
+    shown = {key: counts[key] for key in ("active", "handling", "recovered_today")}
+    if offset is not None:
+        source = f"{_FROM} WHERE {' AND '.join(where)}"
+        total = tx.one(f"SELECT count(*) AS n {source}", args)["n"]
+        rows = tx.all(f"SELECT {_COLUMNS} {source} ORDER BY {SORTS[sort or 'severity']} LIMIT %s OFFSET %s",
+                      [*args, limit, offset])
+        return {"items": [_view(r, metrics, now, tx.actor) for r in rows], "counts": shown, "next_cursor": None,
+                "total": total}
     binding = _cursor_binding(
         tx, status, str(unit_id) if unit_id is not None else None, kind if isinstance(kind, str) else kinds
     )
@@ -376,14 +413,9 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
         [*args, limit + 1],
     )
     next_cursor = _encode_cursor(tx, rows[limit - 1], binding) if len(rows) > limit else None
-    metrics, now = alert_settings._metric_lookup(), datetime.now(UTC)
     return {
         "items": [_view(r, metrics, now, tx.actor) for r in rows[:limit]],
-        "counts": {
-            "active": counts["active"],
-            "handling": counts["handling"],
-            "recovered_today": counts["recovered_today"],
-        },
+        "counts": shown,
         "next_cursor": next_cursor,
     }
 

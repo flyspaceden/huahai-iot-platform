@@ -507,14 +507,22 @@ def _order_scope(tx, *, checked=False):
     )
 
 
-def order_rows(tx, where="TRUE", params=(), *, limit=200):
+def order_rows(tx, where="TRUE", params=(), *, limit=200, offset=0):
     """本人看得到的维修单原始行：没处理完的在前，处理过的按关单时间倒序。"""
     scope, scope_params = _order_scope(tx)
     return tx.all(
         f"SELECT o.* FROM {ORDERS_FROM} WHERE o.organization_id=%s AND ({scope}) AND ({where})"
-        " ORDER BY (o.status='DONE'),coalesce(o.closed_at,o.created_at) DESC,o.order_id LIMIT %s",
-        (tx.org, *scope_params, *params, limit),
+        " ORDER BY (o.status='DONE'),coalesce(o.closed_at,o.created_at) DESC,o.order_id LIMIT %s OFFSET %s",
+        (tx.org, *scope_params, *params, limit, offset),
     )
+
+
+def order_total(tx, where="TRUE", params=()):
+    scope, scope_params = _order_scope(tx)
+    return tx.one(
+        f"SELECT count(*) AS n FROM {ORDERS_FROM} WHERE o.organization_id=%s AND ({scope}) AND ({where})",
+        (tx.org, *scope_params, *params),
+    )["n"]
 
 
 def _taken_off_names(tx, probe_ids):
@@ -683,7 +691,8 @@ def photos_for_unit(tx, photo_ids, unit_id, purpose):
 
 
 @base_units
-def list_orders(tx, *, status=None, device_id=None, unit_id=None, limit=200):
+def list_orders(tx, *, status=None, device_id=None, unit_id=None, limit=200, offset=None):
+    """offset 给了就从第几张往后取，附总数；不给照旧只取最前面的 limit 张。"""
     clauses, params = [], []
     if status == "ACTIVE":
         clauses.append("o.status<>'DONE'")
@@ -698,8 +707,12 @@ def list_orders(tx, *, status=None, device_id=None, unit_id=None, limit=200):
         tx.resource("unit", unit_id)
         clauses.append("o.unit_id=%s")
         params.append(unit_id)
-    rows = order_rows(tx, " AND ".join(clauses) or "TRUE", params, limit=limit)
-    return {"items": order_views(tx, rows), "scope": "COMPANY" if whole else "PONDS"}
+    where = " AND ".join(clauses) or "TRUE"
+    rows = order_rows(tx, where, params, limit=limit, offset=offset or 0)
+    result = {"items": order_views(tx, rows), "scope": "COMPANY" if whole else "PONDS"}
+    if offset is None:
+        return result
+    return {**result, "total": order_total(tx, where, params)}
 
 
 @base_units

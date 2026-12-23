@@ -15,7 +15,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from . import models as m
-from .repository import fail
+from .record_lists import LOCAL_DAY
+from .repository import day_range, fail
 
 TYPE_LABELS = {
     "FERTILIZE": "施肥",
@@ -151,7 +152,9 @@ def _encode_cursor(row):
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def listing(tx, unit_id: str, *, cursor: str | None, limit: int, include_voided: bool) -> dict:
+def listing(tx, unit_id: str, *, cursor: str | None, limit: int, include_voided: bool, offset: int | None = None,
+            record_type: str | None = None, date_from=None, date_to=None) -> dict:
+    """offset 给了就从第几条往后取，附总数；不给照旧按游标。"""
     tx.membership()
     tx.require("production.read")
     _field(tx, unit_id)
@@ -160,21 +163,31 @@ def listing(tx, unit_id: str, *, cursor: str | None, limit: int, include_voided:
     where, params = ["p.organization_id=%s", "p.unit_id=%s"], [tx.org, unit_id]
     if not include_voided:
         where.append("p.voided_at IS NULL")
+    for sql, value in (("p.record_type=%s", record_type),
+                       *day_range(LOCAL_DAY.format("p.occurred_at"), date_from, date_to)):
+        if value is not None:
+            where.append(sql)
+            params.append(value)
+    if cursor and offset is not None:
+        fail("VALIDATION_FAILED", "页码无效", 422)
+    total = None if offset is None else tx.one(
+        "SELECT count(*) AS n FROM farm.planting_records p WHERE " + " AND ".join(where), params)["n"]
     if cursor:
         at, record_id = _decode_cursor(cursor)
         where.append("(p.occurred_at,p.record_id)<(%s,%s::uuid)")
         params += [at, record_id]
     rows = tx.all(
         _SELECT + " WHERE " + " AND ".join(where)
-        + " ORDER BY p.occurred_at DESC,p.record_id DESC LIMIT %s",
-        (*params, limit + 1),
+        + " ORDER BY p.occurred_at DESC,p.record_id DESC LIMIT %s OFFSET %s",
+        (*params, limit + 1, offset or 0),
     )
     more = len(rows) > limit
     rows = rows[:limit]
     rights = _void_rights(tx)
     return {
         "items": [_view(row, rights, tx.actor) for row in rows],
-        "next_cursor": _encode_cursor(rows[-1]) if more else None,
+        "next_cursor": _encode_cursor(rows[-1]) if more and offset is None else None,
+        **({} if total is None else {"total": total}),
     }
 
 

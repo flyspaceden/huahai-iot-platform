@@ -15,8 +15,9 @@ from huahai_iot.metric_catalog import current_snapshot
 
 from . import koi_manual
 from . import models as m
+from .koi_board import _natural_key
 from .device_board import resolve_model, sensor_display_name, template_model_names
-from .repository import fail, items, serializable
+from .repository import PageRows, fail, items, numbered, serializable
 from .task_scopes import human_member_sql
 
 
@@ -416,20 +417,6 @@ def read(
     configuration = settings(tx)
     codes = configuration["metric_codes"]
     field_ids = [u["unit_id"] for u in selected if u.get("unit_type") == "FIELD"]
-    page = tx.page(
-        """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status FROM farm.production_units
- WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) ORDER BY unit_id""",
-        (tx.org, selected_ids),
-        id_key="unit_id",
-    )
-    rows = [
-        {
-            **row,
-            "responsible": str(row["unit_id"]) in responsible,
-            "followed": str(row["unit_id"]) in followed,
-        }
-        for row in page
-    ]
     modules = {}
     production = {}
     if "production.read" in permissions:
@@ -464,6 +451,15 @@ def read(
         tx, permissions, history_ids, whole_company, [selected_station] if selected_station else [], group_id
     )
     modules["alerts"], alert_counts = _current_alerts(tx, selected_ids, permissions)
+    page = _page(tx, selected, alert_counts)
+    rows = [
+        {
+            **row,
+            "responsible": str(row["unit_id"]) in responsible,
+            "followed": str(row["unit_id"]) in followed,
+        }
+        for row in page
+    ]
     reading_rows, iot_error = [], None
     if iot_enabled and "iot.telemetry.read" in permissions:
         field_set = set(field_ids)
@@ -583,6 +579,23 @@ def read(
         "units": units_page,
         "read_only": True,
     }
+
+
+def _page(tx, selected, alert_counts):
+    """首页塘卡。请求带 offset 就按页码取：有预警的在前，再按名字里的数字排；不带的照旧走游标。"""
+    window = numbered(tx)
+    if window is None:
+        return tx.page(
+            """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status
+ FROM farm.production_units WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) ORDER BY unit_id""",
+            (tx.org, [u["unit_id"] for u in selected]),
+            id_key="unit_id",
+        )
+    limit, offset = window
+    ordered = sorted(
+        selected, key=lambda u: (not alert_counts.get(str(u["unit_id"])), _natural_key(u["name"]), str(u["unit_id"]))
+    )
+    return PageRows(ordered[offset : offset + limit], None, offset + limit < len(ordered), len(ordered))
 
 
 def _empty_production():

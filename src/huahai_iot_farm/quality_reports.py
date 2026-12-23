@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from psycopg.types.json import Jsonb
 
 from .permission_items import SCREEN_VIEWER
-from .repository import FarmError, digest, fail, items, serializable
+from .repository import FarmError, digest, fail, items, like, narrow, serializable
 
 READ, GENERATE, DOWNLOAD = "reports.read", "reports.generate", "reports.download"
 LAB_READ, LAB_EDIT = "lab.read", "lab.edit"
@@ -581,12 +581,16 @@ def list_reports(tx, params):
     if params.get("date_to"):
         conditions.append("r.date_from<=%s")
         values.append(params["date_to"])
-    rows = tx.page(
+    extra, chosen = narrow(("r.title ILIKE %s", *like(params.get("q"))))
+    rows = tx.listing(
         "SELECT r.* FROM farm.quality_reports r WHERE "
         + " AND ".join(conditions)
+        + extra
         + " ORDER BY r.created_at DESC,r.report_id",
-        tuple(values),
+        (*values, *chosen),
         id_key="report_id",
+        default="-created_at",
+        sorts={"created_at": "created_at", "date_to": "date_to", "title": "title"},
     )
     response = items(rows)
     response["items"] = [public_report(tx, row) for row in rows]
@@ -860,6 +864,14 @@ def _can_station(tx, station_id):
         raise
 
 
+# 有效期只有资质证照填；按北京时间的今天算
+_TODAY = "(now() AT TIME ZONE 'Asia/Shanghai')::date"
+LAB_EXPIRY = {
+    "expired": f"d.valid_until<{_TODAY}",
+    "soon": f"d.valid_until>={_TODAY} AND d.valid_until<={_TODAY}+30",
+}
+
+
 def list_lab(tx, params):
     validate_filters(params)
     require_any(tx, {LAB_READ, LAB_EDIT})
@@ -887,12 +899,20 @@ def list_lab(tx, params):
             s.organization_id=d.organization_id AND s.document_id=d.document_id
             AND s.active AND s.batch_id=%s))""")
         values.extend([params["batch_id"], params["batch_id"]])
-    rows = tx.page(
+    expiry = params.get("expiry")
+    if expiry and expiry not in LAB_EXPIRY:
+        fail("VALIDATION_FAILED", "有效期筛选无效", 422)
+    extra, chosen = narrow(("d.title ILIKE %s", *like(params.get("q"))))
+    rows = tx.listing(
         "SELECT d.* FROM farm.lab_documents d WHERE "
         + " AND ".join(where)
+        + extra
+        + (f" AND {LAB_EXPIRY[expiry]}" if expiry else "")
         + " ORDER BY d.created_at DESC,d.document_id",
-        tuple(values),
+        (*values, *chosen),
         id_key="document_id",
+        default="-created_at",
+        sorts={"created_at": "created_at", "valid_until": "valid_until", "title": "title"},
     )
     return {**items(rows), "permissions": permissions(tx)}
 
@@ -1016,12 +1036,17 @@ def list_standards(tx, params):
     category = params.get("category")
     if category and category not in {"WATER", "PRODUCT", "COMPANY"}:
         fail("VALIDATION_FAILED", "标准分类无效", 422)
-    rows = tx.page(
-        "SELECT * FROM farm.report_standards WHERE organization_id=%s"
-        + (" AND category=%s" if category else "")
-        + " ORDER BY standard_id",
-        (tx.org, category) if category else (tx.org,),
+    extra, chosen = narrow(
+        ("category=%s", category or None),
+        ("(payload->>'title' ILIKE %s OR payload->>'number' ILIKE %s)", *like(params.get("q"), 2)),
+    )
+    rows = tx.listing(
+        "SELECT s.*,s.payload->>'number' AS number,s.payload->>'title' AS title FROM farm.report_standards s"
+        f" WHERE organization_id=%s{extra} ORDER BY standard_id",
+        (tx.org, *chosen),
         id_key="standard_id",
+        default="number",
+        sorts={"number": "number", "title": "title", "updated_at": "updated_at"},
     )
     result = items(rows)
     result["items"] = [row["payload"] | {"updated_at": row["updated_at"]} for row in rows]

@@ -10,7 +10,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from .overview import _my_ids, visible_units
-from .repository import fail
+from .repository import day_range, fail, items, narrow
 
 LOCAL = ZoneInfo("Asia/Shanghai")
 JIN_PER_KG = Decimal(2)
@@ -220,11 +220,38 @@ FROM farm.production_record_locations pl
 JOIN farm.record_revisions r ON r.revision_id=pl.revision_id
 JOIN farm.business_records b ON b.current_revision_id=r.revision_id
 JOIN farm.production_events e ON e.revision_id=r.revision_id
-WHERE pl.organization_id=%(org)s AND pl.unit_id=%(unit)s AND r.operation<>'VOID'
+WHERE pl.organization_id=%s AND pl.unit_id=%s AND r.operation<>'VOID'
 GROUP BY b.record_id,b.record_kind,r.revision_id,r.revision_no,r.occurred_at,r.business_date,r.review_requirement,
   e.note,e.opening_balance,e.event_type
-ORDER BY r.occurred_at DESC LIMIT %(limit)s
+ORDER BY r.occurred_at DESC
 """
+
+
+def _entry(row):
+    return {
+        **{k: row[k] for k in ("record_id", "record_kind", "revision_no", "occurred_at", "business_date",
+                               "note", "opening_balance", "unreconciled", "has_photo")},
+        "review_required": row["review_requirement"] == "REQUIRED" and not row["reviewed"],
+        **{k: (None if row[k] is None else str(row[k])) for k in ("count", "weight_kg", "feed_kg")},
+    }
+
+
+def timeline(tx, unit_id, *, record_kind=None, date_from=None, date_to=None, todo=None):
+    """这口塘的记录按页取。todo：reconcile 还没核销的喂料，review 还没确认的。"""
+    _require_read(tx)
+    tx.resource("unit", unit_id)
+    extra, chosen = narrow(
+        ("t.record_kind=%s", record_kind), *day_range("t.business_date", date_from, date_to),
+        ("(CASE WHEN t.unreconciled THEN 'reconcile' END=%s"
+         " OR CASE WHEN t.review_requirement='REQUIRED' AND NOT t.reviewed THEN 'review' END=%s)",
+         *([todo] * 2)),
+    )
+    rows = tx.listing(
+        f"SELECT * FROM ({TIMELINE}) t WHERE TRUE{extra} ORDER BY t.occurred_at DESC",
+        (tx.org, unit_id, *chosen), id_key="record_id", default="-occurred_at",
+        sorts={"occurred_at": "occurred_at"},
+    )
+    return {**items(rows), "items": [_entry(row) for row in rows]}
 
 
 def detail(tx, unit_id, *, limit=60):
@@ -238,20 +265,13 @@ def detail(tx, unit_id, *, limit=60):
     if card["cycle"]:
         row = tx.one(TOTALS, {"org": tx.org, "cycle": card["cycle"]["cycle_id"]}) or {}
         totals = {k: (None if v is None else str(v)) for k, v in row.items()}
-    timeline = [
-        {
-            **{k: row[k] for k in ("record_id", "record_kind", "revision_no", "occurred_at", "business_date",
-                                   "note", "opening_balance", "unreconciled", "has_photo")},
-            "review_required": row["review_requirement"] == "REQUIRED" and not row["reviewed"],
-            **{k: (None if row[k] is None else str(row[k])) for k in ("count", "weight_kg", "feed_kg")},
-        }
-        for row in tx.all(TIMELINE, {"org": tx.org, "unit": unit_id, "limit": max(1, min(int(limit), 200))})
-    ]
+    recent = tx.all(TIMELINE + " LIMIT %s", (tx.org, unit_id, max(1, min(int(limit), 200))))
     return {**card, "area_value": unit.get("area_value"), "area_unit": unit.get("area_unit"),
-            "totals": totals, "timeline": timeline}
+            "totals": totals, "timeline": [_entry(row) for row in recent]}
 
 
-def unreconciled_feeds(tx, *, station_id=None, limit=200):
+def unreconciled_feeds(tx, *, station_id=None, limit=2000):
+    """还没核销的现场喂料，早的在前。超过 limit 行时 has_more 为真，只给完整的记录，不把一笔拆开。"""
     _require_read(tx)
     units = visible_units(tx)
     if station_id:
@@ -259,7 +279,7 @@ def unreconciled_feeds(tx, *, station_id=None, limit=200):
         units = [u for u in units if str(u["station_id"]) == str(station_id)]
     names = {str(u["unit_id"]): u["name"] for u in units}
     if not names:
-        return {"items": []}
+        return {"items": [], "has_more": False}
     rows = tx.all(
         """SELECT b.record_id,b.current_version,r.occurred_at,r.business_date,c.unit_id,f.line_no,f.product_id,
         f.feed_name,f.quantity_kg FROM farm.feed_record_lines f
@@ -268,10 +288,14 @@ def unreconciled_feeds(tx, *, station_id=None, limit=200):
         JOIN farm.record_revisions r ON r.revision_id=e.revision_id
         JOIN farm.unit_cycles c ON c.cycle_id=e.primary_cycle_id
         WHERE f.organization_id=%s AND c.unit_id=ANY(%s::uuid[]) AND r.operation<>'VOID'
-        ORDER BY r.occurred_at,f.line_no LIMIT %s""",
-        (tx.org, list(names), max(1, min(int(limit), 500))),
+        ORDER BY r.occurred_at,b.record_id,f.line_no LIMIT %s""",
+        (tx.org, list(names), limit + 1),
     )
+    has_more = len(rows) > limit
+    if has_more:
+        rows = [row for row in rows if row["record_id"] != rows[limit]["record_id"]]
     return {
+        "has_more": has_more,
         "items": [
             {**row, "unit_name": names.get(str(row["unit_id"])), "quantity_kg": str(row["quantity_kg"])}
             for row in rows

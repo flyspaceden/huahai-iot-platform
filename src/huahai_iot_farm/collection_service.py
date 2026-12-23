@@ -748,13 +748,15 @@ def _change_view(tx, row, *, full=False):
     return result
 
 
-def changes(tx):
+def changes(tx, gateway_id=None):
+    """gateway_id：只要牵涉这台盒子的（换盒子的记录两台盒子都算）。"""
     identity.member(tx)
     tx.require("collection.read")
     rows = tx.page(
-        "SELECT * FROM farm.collection_changes WHERE organization_id=%s ORDER BY "
-        "received_at DESC,change_id DESC",
-        (tx.org,),
+        "SELECT * FROM farm.collection_changes WHERE organization_id=%s "
+        "AND (%s::text IS NULL OR resources @> jsonb_build_array(jsonb_build_object('kind','GATEWAY','id',%s::text)))"
+        " ORDER BY received_at DESC,change_id DESC",
+        (tx.org, *([None if gateway_id is None else str(gateway_id)] * 2)),
         id_key="change_id",
     )
     return {
