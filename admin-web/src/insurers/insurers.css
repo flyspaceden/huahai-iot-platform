@@ -81,6 +81,11 @@
 .ins-grant__main { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 .ins-grant__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); }
 .ins-grant__line { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+/* 几百口塘的授权：先写每个基地几个，点开看塘名时在这个框里滚动 */
+.ins-grant__scope { color: var(--muted); overflow-wrap: anywhere; }
+.ins-grant__scope p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-4); margin: 0; }
+.ins-grant__scope ul { max-height: 240px; overflow-y: auto; display: grid; gap: var(--sp-8); margin: var(--sp-4) 0; padding: var(--sp-12); border-radius: var(--r-10); background: var(--surface-sunken); list-style: none; }
+.ins-grant__scope strong { display: block; color: var(--ink); font-weight: var(--fw-semibold); }
 .ins-grant__cats { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
 .ins-grant__acts { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: var(--sp-8); max-width: 320px; }
 .ins-chip {
@@ -110,9 +115,26 @@
   border: 1px solid var(--line);
   border-radius: var(--r-6);
 }
-.ins-tree__station { margin: 0; padding: 0; border: 0; min-width: 0; }
-.ins-tree__name { padding: 0; font-weight: var(--fw-semibold); }
+/* 塘再多也只在这一块里滚动，抽屉不跟着变长 */
+.ins-tree--scroll { max-height: min(52vh, 440px); overflow: auto; overscroll-behavior: contain; }
+.ins-tree__station { flex: 0 0 auto; min-width: 0; }
+.ins-tree__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-12); width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-weight: var(--fw-semibold); text-align: left; }
+.ins-tree__head > span:first-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+button.ins-tree__head { align-items: center; min-height: 36px; border-radius: var(--r-6); cursor: pointer; }
+button.ins-tree__head::before { content: ""; flex: none; border-block: 4px solid transparent; border-inline-start: 6px solid var(--muted); }
+button.ins-tree__head[aria-expanded="true"]::before { transform: rotate(90deg); }
+button.ins-tree__head:hover { color: var(--accent-strong); }
+button.ins-tree__head:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .ins-tree__units { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-16); padding-left: var(--sp-20); }
+.ins-tree__units--wide { flex-direction: column; gap: var(--sp-8); padding-left: 0; }
+.ins-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); min-width: 0; }
+.ins-pick__tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+.ins-pick__tools > .ds-field { flex: 1 1 160px; min-width: 0; }
+.ins-pick__tally { flex: none; color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-regular); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ins-tree__station > .ins-pick__all { margin: var(--sp-4) 0 var(--sp-8); }
+.ins-company { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--sp-4) var(--sp-16); }
+.ins-step:has(.ins-company) .pick-list__scroll { max-height: min(32vh, 260px); }
+.ins-company__now { margin-left: var(--sp-12); color: var(--accent-strong); overflow-wrap: anywhere; }
 .ins-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-8); }
 .ins-preset {
   display: flex;
@@ -137,13 +159,14 @@
 .ins-dates .ds-field { flex: 0 1 180px; min-width: 150px; }
 .ins-summary {
   flex: 1 0 100%;
-  margin: 0;
   padding: var(--sp-8) var(--sp-12);
   border-radius: var(--r-6);
   background: var(--accent-weak);
   color: var(--accent-strong);
   overflow-wrap: anywhere;
 }
+.ins-summary p { margin: 0; }
+.ins-summary__names { max-height: 4.5em; margin-top: var(--sp-4); overflow-y: auto; font-size: var(--fs-12); }
 .ds-overlay__foot .ins-error { flex: 1 0 100%; }
 
 /* —— 按塘看 —— */
@@ -196,3 +219,4 @@
 .ins-reports { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; }
 .ins-reports__group { display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
 .ins-reports__title { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.ins-reports__more { align-self: flex-start; }

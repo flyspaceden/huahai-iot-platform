@@ -24,6 +24,7 @@
 //   POST  /insurers/{insurer_id}/ai-reports/{report_id}/regenerate 重新生成 {}
 //   PUT   /insurers/{insurer_id}/camera-access                     摄像头照片总开关 {enabled, expected_version, reason}（迁移 148）
 import { adminApi } from '../api'
+import { byName } from './model'
 
 export type CategoryCode = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'PHOTOS' | 'CAMERA' | 'DOCUMENTS' | 'WEATHER'
 export type ScopeMode = 'STATIONS' | 'UNITS'
@@ -227,10 +228,13 @@ export function insurerErrorText(reason: unknown): string {
 export type WriteMethod = 'POST' | 'PATCH' | 'PUT'
 export interface InsurersTransport {
   read<T>(path: string): Promise<T>
+  /** 一页，连同下一页的游标（接口写在响应头里）；没有下一页为 null。 */
+  readPage<T>(path: string): Promise<{ data: T; nextCursor: string | null }>
   write<T>(path: string, method: WriteMethod, payload: Record<string, unknown>, idempotencyKey: string): Promise<T>
 }
 export const adminInsurersTransport: InsurersTransport = {
   read: path => adminApi.read(path),
+  readPage: path => adminApi.readPage(path),
   write: (path, method, payload, idempotencyKey) => adminApi.mutate(path, method, payload, { idempotencyKey }),
 }
 let transport: InsurersTransport | null = null
@@ -509,6 +513,7 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
     throw fail('DEMO_WRITE_DISABLED', 400)
   }
   return {
+    async readPage<T>(path: string) { return { data: await this.read<T>(path), nextCursor: null } },
     async read<T>(path: string) {
       if (path === '/insurers/catalog') return structuredClone(BUILTIN_CATALOG) as T
       if (path === '/insurers') return { items: insurers.map(summary) } as T
@@ -556,6 +561,18 @@ const seg = (value: string) => encodeURIComponent(value)
 const items = <T>(value: unknown): T[] => {
   if (!value || typeof value !== 'object' || !Array.isArray((value as { items?: unknown }).items)) throw new Error('INSURER_RESPONSE_INVALID')
   return (value as { items: T[] }).items
+}
+/** 按游标一页一页读到底；中间断了就整个报错，不拿一部分当全部。第一页不是数组时原样给回去。 */
+async function readAllPages(path: string): Promise<unknown> {
+  const rows: unknown[] = [], seen = new Set<string>()
+  for (let cursor = ''; ;) {
+    const { data, nextCursor } = await current().readPage<unknown>(path + (cursor ? `&cursor=${seg(cursor)}` : ''))
+    if (!Array.isArray(data)) { if (!cursor) return data; throw new Error('公司没有读全') }
+    rows.push(...data)
+    if (!nextCursor) return rows
+    if (seen.has(nextCursor)) throw new Error('公司没有读全')
+    seen.add(nextCursor); cursor = nextCursor
+  }
 }
 const isCatalog = (value: unknown): value is Catalog => Boolean(value && typeof value === 'object'
   && Array.isArray((value as Catalog).categories) && Array.isArray((value as Catalog).presets)
@@ -614,11 +631,11 @@ export const insurersApi = {
   async grantOptions(organizationId: string): Promise<GrantOptions> {
     const data = await current().read<GrantOptions>(`/insurers/grant-options?organization_id=${seg(organizationId)}`)
     if (!data || !Array.isArray(data.stations)) throw new Error('INSURER_RESPONSE_INVALID')
-    return data
+    return { ...data, stations: byName(data.stations).map(station => ({ ...station, units: byName(station.units) })) }
   },
   /** 可授权的养殖公司：现有 GET /organizations 里水产养殖、在用的。 */
   async grantableCompanies(): Promise<GrantableCompany[]> {
-    const data = await current().read<unknown>('/organizations?status=ACTIVE&limit=200')
+    const data = await readAllPages('/organizations?status=ACTIVE&limit=200')
     const rows = Array.isArray(data) ? data : data && typeof data === 'object' && Array.isArray((data as { items?: unknown }).items) ? (data as { items: unknown[] }).items : null
     if (!rows) throw new Error('INSURER_RESPONSE_INVALID')
     return (rows as Array<{ organization_id?: unknown; name?: unknown; status?: unknown; business_type?: unknown }>)

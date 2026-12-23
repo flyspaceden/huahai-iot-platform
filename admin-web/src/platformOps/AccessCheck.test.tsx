@@ -20,7 +20,8 @@ const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('butto
 const more = async (name: string, item: string) => { fireEvent.click((await card(name)).getByRole('button', { name: '更多：' + name })); fireEvent.click(screen.getByRole('menuitem', { name: item })) }
 const menu = async (name: string) => { const own = await card(name); fireEvent.click(own.getByRole('button', { name: '更多：' + name })); return own.getAllByRole('menuitem').map(item => item.textContent) }
 const reason = (value = '现场换了板子') => fireEvent.change(screen.getByLabelText(/原因/), { target: { value } })
-const search = (value: string) => { fireEvent.change(screen.getByRole('searchbox'), { target: { value } }); fireEvent.submit(screen.getByRole('search')) }
+const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+const lastRead = () => { const [path, query = ''] = (api.read.mock.lastCall![0] as string).split('?'); return [path, Object.fromEntries(new URLSearchParams(query))] }
 
 it('三段标出断在哪；普通离线先看电源和网络，程序没写完的才要插电脑', async () => {
   render(<AccessCheck />)
@@ -68,26 +69,53 @@ it('按钮只看 actions', async () => {
   expect(await menu('正常的盒子')).toEqual(['申请记录', '停用旧版登记', '撤销接入'])
 })
 
-it('查任意公司的盒子：记在地址栏，从地址栏带来的直接查，翻页接着列', async () => {
+it('查任意公司的盒子：记在地址栏，从地址栏带来的直接查，一页一页翻', async () => {
   window.history.replaceState(null, '', '/?workspace=access-check&q=SN-TEST-3'); next = ids.box
   render(<AccessCheck />)
   expect(screen.getByRole('searchbox')).toHaveValue('SN-TEST-3')
   await card('3 号塘的盒子')
-  expect(api.read).toHaveBeenLastCalledWith('/device-platform/gateways?q=SN-TEST-3')
+  expect(lastRead()).toEqual(['/device-platform/gateways', { q: 'SN-TEST-3', limit: '20' }])
   items = [platformGateway({ gateway_id: ids.station, name: '下一页的盒子' })]; next = null
-  press('再看一些')
-  await card('下一页的盒子'); await card('3 号塘的盒子')
-  expect(api.read).toHaveBeenLastCalledWith('/device-platform/gateways?q=SN-TEST-3&cursor=' + ids.box)
+  press('下一页')
+  await card('下一页的盒子')
+  expect(screen.queryByRole('region', { name: '3 号塘的盒子' })).not.toBeInTheDocument()
+  expect(lastRead()).toEqual(['/device-platform/gateways', { q: 'SN-TEST-3', limit: '20', cursor: ids.box }])
   search(' 甲塘 ')
-  await waitFor(() => expect(api.read).toHaveBeenLastCalledWith('/device-platform/gateways?q=' + encodeURIComponent('甲塘')))
+  await waitFor(() => expect(lastRead()).toEqual(['/device-platform/gateways', { q: '甲塘', limit: '20' }]))
   expect(new URLSearchParams(window.location.search).get('q')).toBe('甲塘')
+})
+
+it('没搜时只列没装完和离线的，可以看全部；搜的时候找所有盒子，也可以只看有问题的', async () => {
+  render(<AccessCheck />); await card('3 号塘的盒子')
+  expect(lastRead()[1]).toEqual({ limit: '20' })
+  expect(screen.getByRole('radio', { name: '没装完和离线' })).toBeChecked()
+  fireEvent.click(screen.getByRole('radio', { name: '全部' }))
+  await waitFor(() => expect(lastRead()[1]).toEqual({ limit: '20', problem: 'false' }))
+  press('清空筛选')
+  await waitFor(() => expect(lastRead()[1]).toEqual({ limit: '20' }))
+  search('甲塘')
+  expect(screen.getByRole('radio', { name: '全部' })).toBeChecked()
+  await waitFor(() => expect(lastRead()[1]).toEqual({ q: '甲塘', limit: '20' }))
+  fireEvent.click(screen.getByRole('radio', { name: '没装完和离线' }))
+  await waitFor(() => expect(lastRead()[1]).toEqual({ q: '甲塘', limit: '20', problem: 'true' }))
+})
+
+it('正在填原因时名单换了内容，填的还在', async () => {
+  render(<AccessCheck />); await card('3 号塘的盒子')
+  items = [platformGateway({ gateway_id: ids.station, name: '别的盒子' })]
+  search('别的')
+  await more('3 号塘的盒子', '撤销接入'); reason('现场已拆')
+  await screen.findByRole('region', { name: '别的盒子', hidden: true })
+  expect(screen.getByLabelText(/原因/)).toHaveValue('现场已拆')
+  expect(screen.getByText(/\/ 3 号塘的盒子 \//)).toBeInTheDocument()
 })
 
 it('先发出的查询晚回来，不盖掉后一次的', async () => {
   render(<AccessCheck />); await card('3 号塘的盒子')
   let late: (value: unknown) => void = () => {}
   api.read.mockImplementationOnce(() => new Promise(resolve => { late = resolve })).mockImplementationOnce(async () => ({ items: [platformGateway({ name: '后查的' })], next_cursor: null }))
-  search('先查'); search('后查')
+  const before = api.read.mock.calls.length
+  search('先查'); await waitFor(() => expect(api.read).toHaveBeenCalledTimes(before + 1)); search('后查')
   await card('后查的')
   await act(async () => late({ items: [platformGateway({ name: '先查的' })], next_cursor: null }))
   expect(screen.queryByRole('region', { name: '先查的' })).not.toBeInTheDocument()
@@ -240,8 +268,8 @@ it('凭据到期：不写离线，延长一年后显示新到期日；做不了�
   await calm()
   // 还没连回来时重查也不叫人看电源；联系上以后再断的照常说
   const extended = { ...expired, version: 8, credential_state: 'OK' as const, credential_expires_at: '2027-12-17T02:00:00Z', actions: [] }
-  items = [extended]; search('SN'); await calm()
+  items = [extended]; search('SN'); await waitFor(() => expect(lastRead()[1]).toMatchObject({ q: 'SN' })); await calm()
   expect((await card('3 号塘的盒子')).getByText('接入凭据 2027 年 12 月 17 日到期')).toBeInTheDocument()
   items = [{ ...extended, last_contact_at: '2026-12-17T03:00:00Z' }]; search('SN-TEST')
-  expect((await card('3 号塘的盒子')).getByText('先看电源和网络')).toBeInTheDocument()
+  expect(await screen.findByText('先看电源和网络')).toBeInTheDocument()
 })

@@ -1,5 +1,5 @@
 // 保险公司页面的纯展示函数：权限包说明、范围文字、授权状态、一句话总结、默认有效期。
-import type { Tone } from '../design'
+import { compareValues, type Tone } from '../design'
 import type { AiReport, AiReportGrant, Catalog, Grant, GrantBody, GrantOptions } from './insurers.api'
 
 const labelOf = (catalog: Catalog, code: string) => catalog.categories.find(item => item.code === code)?.label ?? code
@@ -21,13 +21,21 @@ export function presetLabel(categories: readonly string[], catalog: Catalog): st
 /** 范围文字：整个基地写“示例基地（整个基地）”，用顿号连接；指定的塘按基地分组“示例基地：3 号塘、4 号塘”，基地之间用分号。 */
 export function scopeText(grant: Pick<Grant, 'scope'>): string {
   if (grant.scope.mode === 'STATIONS') return grant.scope.stations.map(station => `${station.name}（整个基地）`).join('、')
+  return scopeGroups(grant.scope.units).map(group => `${group.name}：${group.units.join('、')}`).join('；')
+}
+
+/** 名字里的数字按大小排：2号塘在 10号塘前面。 */
+export const byName = <T extends { name: string }>(units: readonly T[]): T[] => [...units].sort((a, b) => compareValues(a.name, b.name, 'asc'))
+
+/** 指定的塘按基地分组。 */
+export function scopeGroups(units: Grant['scope']['units']): Array<{ id: string; name: string; units: string[] }> {
   const groups: Array<{ id: string; name: string; units: string[] }> = []
-  for (const unit of grant.scope.units) {
+  for (const unit of byName(units)) {
     const group = groups.find(item => item.id === unit.station_id)
     if (group) group.units.push(unit.name)
     else groups.push({ id: unit.station_id, name: unit.station_name, units: [unit.name] })
   }
-  return groups.map(group => `${group.name}：${group.units.join('、')}`).join('；')
+  return groups.sort((a, b) => compareValues(a.name, b.name, 'asc'))
 }
 
 /** 剩余天数的颜色：最后 30 天（含）警示，其余正常。授权卡片和保险公司列表卡片共用。 */
@@ -63,11 +71,25 @@ export function draftScope(draft: Pick<GrantBody, 'scope'>, options: GrantOption
   }
 }
 
-/** 抽屉底部的一句话总结；还没勾范围时提示先勾。 */
-export function grantSummary(insurerName: string, draft: GrantBody, options: GrantOptions | ScopeOptions | null, catalog: Catalog): string {
-  const scope = draftScope(draft, options)
-  if (!options || (scope.mode === 'STATIONS' ? scope.stations.length : scope.units.length) === 0) return '请先勾选要给看的基地或塘。'
-  return `${insurerName} 可以看 ${options.organization.name} 的 ${scopeText({ scope })}；数据：${presetLabel(draft.categories, catalog)}；${draft.valid_from} 至 ${draft.valid_until}。`
+/** 勾得多时先说有多少。 */
+function scopeCount(scope: Grant['scope']): string {
+  if (scope.mode === 'STATIONS') return `${scope.stations.length} 个基地（整个基地）`
+  const bases = new Set(scope.units.map(unit => unit.station_id)).size
+  return `${bases > 1 ? `${bases} 个基地的 ` : ''}${scope.units.length} ${scope.units.every(unit => unit.unit_type === 'POND') ? '口塘' : '个塘和地块'}`
+}
+
+/**
+ * 抽屉底部的一句话总结；还没勾范围时提示先勾。
+ * 超过 few 个时名字另放 names：几十个塘名排在前面，看哪些数据、到哪天就被挤得看不见了。
+ */
+export function grantSummary(insurerName: string, draft: GrantBody, options: GrantOptions | ScopeOptions | null, catalog: Catalog, few: number): { text: string; names?: string } {
+  const scope = draftScope(draft, options), count = scope.mode === 'STATIONS' ? scope.stations.length : scope.units.length
+  if (!options || count === 0) return { text: '请先勾选要给看的基地或塘。' }
+  const names = scopeText({ scope }), many = count > few
+  return {
+    text: `${insurerName} 可以看 ${options.organization.name} 的 ${many ? scopeCount(scope) : names}；数据：${presetLabel(draft.categories, catalog)}；${draft.valid_from} 至 ${draft.valid_until}。`,
+    ...(many && { names }),
+  }
 }
 
 const parseDay = (value: string) => {
