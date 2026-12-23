@@ -1003,7 +1003,7 @@ class AuditEventFilter:
     def page(
         self, events: list[SecurityAuditEvent], limit: int, offset: int
     ) -> tuple[list[SecurityAuditEvent], int]:
-        """在读出来的全部记录（最近的在前）里筛选、切页；和库里的 admin_rpc.page_audit_events 结果一致。"""
+        """在读出来的全部记录（最近的在前）里筛选、切页；和库里的 admin_rpc.page_audit_events 是同一套条件。"""
         wanted = self.q.casefold()
         found = [
             event

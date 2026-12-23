@@ -6619,3 +6619,55 @@ bash "$S/scripts/check_admin_startup.sh" huahai_iot                             
 ```
 
 函数换回原文，页面变回原来的速度，数据不受影响，不用动代码和服务，什么时候都能退。原文来自老编号的 `sql/postgresql/farm/174_current_outer_readers.sql`；以后要回退那个 174，先回退 154，它的回退脚本只认自己的原文。
+
+## 37. 系统审计按页读（迁移 156，未上线）
+
+“系统审计”原来每翻一页、每换一个条件都把整张审计表读一遍，线上两万六千多行，一次 1.6–2.6 秒，搜索约 4.6 秒。改成在库里筛选、切页，只取要看的那一页。显示的内容、次序、总数和谁能看什么都不变（唯一差别：搜索不分大小写用库里的 `lower()`，德文 ß 这类字母不再当成 ss）。
+
+本机 2.6 万行、2 家公司：0.5–1.2 秒 → 0.15–0.23 秒，9 种条件的结果逐条一样。审计里出现过的公司每多一家，要多核对一次权限（本机约 0.035 秒）；选定一家公司时只核对它。
+
+属 **L2**：合并、执行迁移、发布都要用户同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+
+- `sql/baseline/next/156_audit_event_page.sql`，单个事务，可重复执行。只新加两个函数 `admin_rpc.audit_event_organizations()`、`admin_rpc.page_audit_events(jsonb,integer,integer)`，属主 `huahai_admin_data_rpc_owner`，只授 `huahai_admin_login`。不建表、不改数据、不动原来的 `list_audit_events()`，不用重启服务。
+- **先执行迁移，再发后端**。次序反了页面也不会错：没有这两个函数时照旧整表读取，只是慢。不改 nginx。
+
+**第 1 步：取文件**（照 32.1 第 1 步，目录 `/data/import/audit-page-<日期>`），摘要和本机算的一致才继续：
+
+```bash
+git archive --format=tar <发布提交> sql/baseline/next/156_audit_event_page.sql \
+  sql/baseline/next/rollback/156_audit_event_page_down.sql scripts/check_admin_startup.sh > audit-page-<日期>.tar
+```
+
+**第 2 步：核对、备份。**
+
+```bash
+S=/data/import/audit-page-<日期>
+def156() { pgdb "$1" -Atc "SELECT oid::regprocedure, proowner::regrole, proacl FROM pg_proc WHERE proname IN ('page_audit_events','audit_event_organizations') ORDER BY 1" </dev/null; }
+def156 huahai_iot                                                       # 没有输出＝还没执行过
+B=/data/backups/huahai-audit-page-$(date +%Y%m%d-%H%M%S)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-156.dump" \
+  && pgtoc < "$B/huahai_iot-before-156.dump" > "$B/huahai_iot-before-156.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-156.toc") 行目录"
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" </dev/null
+bash "$S/scripts/check_admin_startup.sh" huahai_iot
+```
+
+**第 3 步：临时库演练**：照 16.13 第 3 步恢复备份到 `huahai_iot_restore_test`（不加 `--no-owner --no-acl`），依次跑 执行、再执行、回退、再执行，然后 `def156`、契约、启动核对都和预期一致，最后删掉临时库。
+
+**第 4 步：用户同意后在生产执行，并核对**：
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/156_audit_event_page.sql" || exit 1 ) && echo 生产执行完成
+def156 huahai_iot                                                       # 两行，属主和授权如上
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" </dev/null   # 和第 2 步相同
+bash "$S/scripts/check_admin_startup.sh" huahai_iot                     # 和第 2 步一样
+```
+
+**第 5 步：发后端**（`deploy.py`，带 `--migrations-applied --l2-approved`），再打开“系统审计”翻页、筛选、搜索各看一次。
+
+**回退**：代码和迁移退哪个、先后都行，数据不受影响。
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/rollback/156_audit_event_page_down.sql" || exit 1 ) && echo 已回退
+```

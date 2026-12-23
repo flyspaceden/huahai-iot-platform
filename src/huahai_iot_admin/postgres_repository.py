@@ -1735,7 +1735,9 @@ class _PostgresAdminCore:
                 "SELECT admin_rpc.page_audit_events(%s,%s,%s)",
                 (Jsonb({
                     "platform": wanted.platform,
-                    "organizations": [org for org in organizations if wanted.can_see_organization(org)],
+                    # 逐家核对权限要查库：选定了一家就只核对它
+                    "organizations": [org for org in organizations
+                                      if wanted.organization_id in (None, org) and wanted.can_see_organization(org)],
                     "stations": None if wanted.stations is None else sorted(wanted.stations),
                     "organization_id": wanted.organization_id, "station_id": wanted.station_id,
                     "action": wanted.action, "result": wanted.result, "actor": wanted.actor, "q": wanted.q,
