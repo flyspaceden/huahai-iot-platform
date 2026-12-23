@@ -19,8 +19,8 @@
 .places-row__name button:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .places-row__count { white-space: nowrap; }
 .places-row > svg { width: 16px; height: 16px; fill: none; stroke: var(--line-strong); stroke-width: 2; }
-/* 按列表自己的宽度换成两行：左边菜单占地方，窗口宽度说明不了列表有多宽 */
-.places-base-list { container-type: inline-size; }
+/* 下面几种行都按列表自己的宽度换成几行：左边菜单占地方，窗口宽度说明不了列表有多宽 */
+.places-rows { container-type: inline-size; }
 @container (max-width: 720px) {
   .places-row { grid-template-columns: auto minmax(0, 1fr); padding: var(--sp-12) var(--sp-16); }
   .places-row__name { grid-column: 1 / -1; }
@@ -110,13 +110,20 @@
 .places-entries .places-soil ol > li { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); }
 .places-add-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--sp-8); }
 
-@media (max-width: 640px) {
+@container (max-width: 860px) {
   .places-unit { grid-template-columns: auto minmax(0, 1fr) auto; padding: var(--sp-12) var(--sp-16); }
-  .places-unit__name { grid-column: 1 / 3; }
+  .places-unit > .places-unit__name { grid-column: 1 / 3; }
   .places-unit__what, .places-unit__area { grid-row: 2; color: var(--muted); }
   .places-unit__boxes { grid-column: 1 / 3; grid-row: 3; }
-  .places-unit__actions { grid-column: 3; grid-row: 1 / 4; flex-direction: column; align-items: flex-end; }
+  .places-unit__actions { grid-column: 3; grid-row: 1 / 4; }
+}
+@container (max-width: 480px) {
+  .places-unit__actions { flex-direction: column; align-items: flex-end; }
+}
+@container (max-width: 640px) {
   .places-station { grid-template-columns: minmax(0, 1fr); padding: var(--sp-12) var(--sp-16); }
+}
+@media (max-width: 640px) {
   .places-box { min-height: var(--control-touch); }
   .places-soil summary { min-height: var(--control-touch); padding: var(--sp-12) 0; }
   .places-first > div { width: 100%; }
