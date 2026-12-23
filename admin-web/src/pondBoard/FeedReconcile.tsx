@@ -106,7 +106,7 @@ export default function FeedReconcile({ client, org, stationId, onChanged }: Pro
       {error && <p className="board-error" role="alert">{error}</p>}
       {items && loaded?.more && <p className="board-muted">只显示最早的 {records?.length} 笔，核销后会继续出现。</p>}
       <ListFrame list={list} label="待核销喂料" unit="笔" search="塘名、饲料名" sortable empty="没有待核销的喂料">
-      <ul className="board-review">
+      <ul className="board-review board-feeds">
         {list.rows.map(item => {
           const options = sources[item.unit_id]
           return (
@@ -115,7 +115,7 @@ export default function FeedReconcile({ client, org, stationId, onChanged }: Pro
                 description={`${recordTime(item.occurred_at)} · ${feedText(item)}`}>
                 <div className="board-reconcile">
                   <Select label="用的是哪批饲料" value={picked[item.record_id] ?? ''} disabled={!options?.length}
-                    placeholder={options ? (options.length ? '请选择' : '这口塘还没有领料记录，请先在仓库登记领料') : missed[item.unit_id] ? '领料记录没有读取成功' : '读取中…'}
+                    placeholder={options ? (options.length ? '选用的是哪批饲料' : '这口塘还没有领料记录，请先在仓库登记领料') : missed[item.unit_id] ? '领料记录没有读取成功' : '读取中…'}
                     onChange={e => setPicked({ ...picked, [item.record_id]: e.target.value })}
                     options={(options ?? []).map(s => ({
                       value: s.source_id,
