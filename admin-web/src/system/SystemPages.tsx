@@ -53,7 +53,8 @@ export function HealthPage({ health }: { health: AdminSnapshot['systemHealth'] }
 export function auditActorName(actor: string, users: AdminSnapshot['identityUsers'] = []): string {
   const user = users.find(item => item.id === actor)
   if (user) {
-    const name = user.name.trim(), login = user.login.trim()
+    // 短信登录的账号，登录名是一长串内部编号，不显示
+    const name = user.name.trim(), login = user.login.startsWith('sms_') ? '' : user.login.trim()
     if (name && login && name !== login) return `${name}（${login}）`
     if (name || login) return name || login
   }

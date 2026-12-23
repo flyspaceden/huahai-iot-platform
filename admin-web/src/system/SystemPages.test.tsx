@@ -46,6 +46,8 @@ describe('系统审计', () => {
     expect(within(second).getByText('custom.action')).toBeInTheDocument()
     expect(auditActionName('billing.order.read')).toBe('查看会员收费')
     expect(auditActorName('系统任务')).toBe('系统任务')
+    // 短信登录的账号，登录名是内部编号，只写姓名
+    expect(auditActorName(actor, [user(actor, '示例成员甲', 'sms_7431913d98b7339b')])).toBe('示例成员甲')
   })
 
   it('按页码向后端取：翻页、基地、结果、时间先后和按姓名搜都进参数', async () => {
