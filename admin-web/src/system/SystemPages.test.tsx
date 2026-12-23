@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AuditPage, HealthPage, RecoveryPage, auditActorName } from './SystemPages'
+import { auditActionName } from './auditActions'
 import { forgetLists } from '../design/useListView'
 import type { AdminSnapshot } from '../types'
 
@@ -43,6 +44,7 @@ describe('系统审计', () => {
     // 账号列表里找不到：不显示截断编号，完整编号在悬停提示里
     expect(within(second).getByText('未识别账号')).toHaveAttribute('title', '0e1d2c3b-4a59-4687-9a0b-1c2d3e4f5a6b')
     expect(within(second).getByText('custom.action')).toBeInTheDocument()
+    expect(auditActionName('billing.order.read')).toBe('查看会员收费')
     expect(auditActorName('系统任务')).toBe('系统任务')
   })
 

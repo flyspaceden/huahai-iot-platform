@@ -1914,12 +1914,16 @@ def create_admin_app(
     ):
         # 总数放在响应头 X-Total-Count：正文一直是数组，旧页面和小程序照常读
         require_global_auditor(request, principal)
+
+        def named(event):  # 有些写操作存成“动作|接口地址”：只认前面的动作名，中文名和筛选才对得上
+            return event.action.partition("|")[0]
+
         wanted = (q or "").strip().casefold()
         events = [
             event
             for event in repo.list_audit_events()
             if (organization_id is None or event.organization_id == organization_id)
-            and (action is None or event.action == action)
+            and (action is None or named(event) == action)
             and (result is None or event.result == result)
             and (actor is None or event.actor_hint == actor)
             and (date_from is None or event.occurred_at.astimezone(CHINA).date() >= date_from)
@@ -1940,6 +1944,7 @@ def create_admin_app(
             [
                 {
                     **asdict(event),
+                    "action": named(event),
                     "occurred_at": event.occurred_at.isoformat(),
                 }
                 for event in events[offset : offset + limit]

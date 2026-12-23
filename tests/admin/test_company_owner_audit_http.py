@@ -150,12 +150,15 @@ def test_audit_pages_filter_inside_own_scope(audit_setup):
     for number in range(3):
         for org in ("org-a", "org-b"):
             repo.record_security_event(SecurityAuditEvent(
-                f"fixture-page-{org}-{number}", "fixture-trace", "巡检账号", "fixture.page", None,
+                f"fixture-page-{org}-{number}", "fixture-trace", "巡检账号",
+                "fixture.page" + ("|/api/iot/admin/v1/stations" if number == 2 else ""), None,
                 "DENIED", "NOPE", NOW - timedelta(days=number), org))
     with login(app, "member") as client:
         def page(query):
             response = client.get("/api/iot/admin/v1/audit-logs?action=fixture.page&" + query)
-            return [row["event_id"][-1] for row in response.json()["data"]], response.headers["X-Total-Count"]
+            rows = response.json()["data"]
+            assert {row["action"] for row in rows} <= {"fixture.page"}, "带接口地址的也按动作名筛、只给动作名"
+            return [row["event_id"][-1] for row in rows], response.headers["X-Total-Count"]
 
         assert page("limit=2") == (["0", "1"], "3") and page("limit=2&offset=2") == (["2"], "3")
         assert page("limit=2&oldest_first=true") == (["2", "1"], "3")

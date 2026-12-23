@@ -13,7 +13,7 @@ import { uiError } from '../uiError'
 import type { AdminJob, AdminSnapshot } from '../types'
 import { MutationPanel, canRole, sourceSummary } from '../governanceShared'
 import { TimeText } from '../timeText'
-import { auditActions } from './auditActions'
+import { auditActionName, auditActions } from './auditActions'
 import './system-pages.css'
 
 export type SystemDetail = { title: string; subtitle: string; facts: Array<[string, string]>; note?: string }
@@ -100,7 +100,7 @@ export function AuditPage({ audit, users, stations = [] }: { /** 演示数据；
   const { people } = auditSearch(list.query, users)
   const columns: TableColumn<Row>[] = [
     { key: 'at', title: '时间', width: 180, render: row => <Time value={row.at} /> },
-    { key: 'action', title: '操作', minWidth: 160, render: row => <Text value={auditActions[row.action] ?? uiText(row.action)} label="操作" /> },
+    { key: 'action', title: '操作', minWidth: 160, render: row => <Text value={auditActionName(row.action) ?? uiText(row.action)} label="操作" /> },
     { key: 'actor', title: '操作人', minWidth: 140, render: row => <span className="sys-wrap" title={auditActorName(row.actor, users) === row.actor ? undefined : row.actor}>{auditActorName(row.actor, users)}</span> },
     { key: 'target', title: '对象', minWidth: 200, render: row => <Text value={names.get(row.target) ?? row.target} label="对象" /> },
     { key: 'result', title: '结果', width: 120, render: row => <StatusPill value={auditResults[row.result] ?? row.result} /> },
