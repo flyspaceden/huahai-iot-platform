@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, EmptyState, ErrorState, KPI, KPIGrid, ListFrame, Loading, PageHeader, Pill, Segmented, ToastProvider, optionsByName, useServerList, type ServerQuery } from '../design'
 import { farmPage } from '../farmList'
+import { placeNames } from '../farmPlaces'
 import { recordTime, shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import AlertDrawer from './AlertDrawer'
@@ -76,12 +77,8 @@ function AlertListPage({ local }: { local: boolean }) {
   const canRead = permissions.has('iot.alerts.read')
   const stations = bootstrap?.stations ?? [], units = bootstrap?.units ?? []
   const ended = status === 'ended'
-  // 选了基地只列这个基地的塘口；没选时，几个基地都有的名字（1号塘）后面带上基地
-  const placesIn = ({ station_id: at }: Record<string, string>) => {
-    const bases = new Map(stations.map(s => [String(s.station_id), String(s.name)])), times = new Map<string, number>()
-    for (const { name } of units) times.set(String(name), (times.get(String(name)) ?? 0) + 1)
-    return optionsByName(units.filter(u => !at || String(u.station_id) === at).map(u => [String(u.unit_id), !at && times.get(String(u.name))! > 1 ? `${u.name}（${bases.get(String(u.station_id)) ?? '基地未命名'}）` : String(u.name)]))
-  }
+  // 选了基地只列这个基地的塘口
+  const placesIn = ({ station_id: at }: Record<string, string>) => optionsByName(placeNames(units.filter(unit => !at || unit.station_id === at), stations))
 
   const list = useServerList({
     id: 'alerts.list', scope: `${org}|${status}`, refresh, every: denied ? undefined : REFRESH_MS, off: !org || !canRead,
