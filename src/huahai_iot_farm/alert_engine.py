@@ -261,6 +261,13 @@ def step(item, state, reading, now):
 CODES_PER_CALL = 12  # 读数 RPC 每次最多带 12 个指标
 
 
+def _skippable(error):
+    """只跳过一口塘（或一批）就行的错误。并发冲突、断连要让外层整轮重试，程序错误要报出来，都不能吞。"""
+    if isinstance(error, SKIP_ERRORS):
+        return True
+    return isinstance(error, (psycopg.Error, FarmError)) and not isinstance(error, RETRY_ERRORS)
+
+
 def _latest_readings(tx, unit_ids, codes):
     """复用现有塘读数 RPC（含公司 / 塘归属校验），返回 readings 列表。测试可替换本函数。"""
     codes, readings = list(codes), []
@@ -271,6 +278,55 @@ def _latest_readings(tx, unit_ids, codes):
         )["facts"]
         readings.extend(facts.get("readings") or [])
     return readings
+
+
+def _batches(units):
+    """要评价的塘按基地分批，返回 [(塘号列表, 要查的指标)]；塘口和地块看的指标不同，分开成批。
+
+    指标取这一批的并集，只求不少查：地块一律带上国标默认线的指标，用不用由 _evaluate_unit 按本塘开启的项定。
+    """
+    batches = {}
+    for unit in units:
+        codes = set(unit["enabled_codes"])
+        if unit["unit_type"] == "FIELD":
+            codes.update(soil_alert_rules.DEFAULT_METRICS)
+        if codes:
+            unit_ids, wanted = batches.setdefault((unit["station_id"], unit["unit_type"]), ([], set()))
+            unit_ids.append(str(unit["unit_id"]))
+            wanted.update(codes)
+    return [(unit_ids, sorted(wanted)) for unit_ids, wanted in batches.values()]
+
+
+def _read_ahead(tx, units):
+    """逐塘评价之前，按基地（塘口、地块分开）一次取回这些塘的最新读数：{unit_id: (查过的指标, 本塘读数)}。
+
+    读数 RPC 每调用一次，都要先把塘所在基地的采集通道整个算一遍；逐塘调用时塘越多越慢，所以按基地合起来查。
+    - 在拿每塘的锁之前就取，不影响结果：service.run 的事务是 SERIALIZABLE，快照在第一条语句就定了，
+      读数 RPC 里也只用 now()（事务开始时刻），先取和轮到这口塘再取，看到的是同一份数据。
+    - 某个基地取数出错（RPC 的范围校验是整批的，一口塘读不了就整批拒绝）时不收这一批，
+      轮到这些塘时各自单独取，出错的那口仍只跳过它自己。
+    """
+    found = {}
+    for unit_ids, codes in _batches(units):
+        try:
+            with tx.connection.transaction():
+                readings = _latest_readings(tx, unit_ids, codes)
+        except Exception as error:
+            if not _skippable(error):
+                raise
+            LOGGER.warning(
+                "预警评价按基地取读数出错，这一批改为逐塘取 organization=%s units=%s",
+                tx.org,
+                len(unit_ids),
+                exc_info=True,
+            )
+            continue
+        batch = {unit_id: (frozenset(codes), []) for unit_id in unit_ids}
+        for reading in readings:
+            if str(reading.get("unit_id")) in batch:
+                batch[str(reading["unit_id"])][1].append(reading)
+        found.update(batch)
+    return found
 
 
 def _device_last_data(tx, gateway_ids):
@@ -555,8 +611,11 @@ def _field_defaults(tx, unit):
     return soil_alert_rules.default_items({**unit, "organization_id": tx.org}, profile)
 
 
-def _evaluate_unit(tx, unit, now, counts):
-    """评价一口塘；返回本塘读数（供找盒子用）和开始盯这口塘的时间，没有开启的提醒项返回 None。"""
+def _evaluate_unit(tx, unit, now, counts, ahead=None):
+    """评价一口塘；返回本塘读数（供找盒子用）和开始盯这口塘的时间，没有开启的提醒项返回 None。
+
+    ahead：_read_ahead 已经取好的 (查过的指标, 本塘读数)；没有，或没查全本塘开启的指标，就在这里单独取。
+    """
     unit_id = unit["unit_id"]
     items = {
         r["metric_code"]: r
@@ -597,9 +656,15 @@ def _evaluate_unit(tx, unit, now, counts):
         )
     if not enabled:
         return None
-    readings = [
-        r for r in _latest_readings(tx, [unit_id], sorted(enabled)) if str(r.get("unit_id")) == str(unit_id)
-    ]
+    if ahead is not None and ahead[0].issuperset(enabled):
+        # 按基地取的是各塘指标的并集：只留本塘开启的，否则会多盯几个盒子
+        readings = [r for r in ahead[1] if r.get("metric_code") in enabled]
+    else:
+        readings = [
+            r
+            for r in _latest_readings(tx, [unit_id], sorted(enabled))
+            if str(r.get("unit_id")) == str(unit_id)
+        ]
     if field:
         readings = [r for r in readings if r.get("source_type") == "DEVICE"]  # 只认设备上报的读数
     for code in sorted(enabled):
@@ -611,7 +676,8 @@ def _evaluate_unit(tx, unit, now, counts):
 def evaluate(tx, *, now=None, interval_seconds=None):
     """一轮评价（一个公司一个事务）。返回本轮计数。
 
-    每口塘在自己的保存点里评价：某口塘读数出错只跳过这口塘（计入 failed_units），不拖垮整个公司这一轮。
+    读数先按基地一次取回（_read_ahead），再逐塘评价。每口塘在自己的保存点里评价：
+    某口塘读数出错只跳过这口塘（计入 failed_units），不拖垮整个公司这一轮。
     """
     tx.require("iot.alerts.read")
     tx.require("iot.telemetry.read")
@@ -630,7 +696,9 @@ def evaluate(tx, *, now=None, interval_seconds=None):
     scope, params = tx.scope_sql("unit", "u")
     units = tx.all(
         f"""SELECT u.unit_id,u.station_id,ss.business_timezone,u.unit_type,u.created_at,
-        (u.status='ACTIVE' AND s.status='ACTIVE') AS live
+        (u.status='ACTIVE' AND s.status='ACTIVE') AS live,
+        ARRAY(SELECT i.metric_code FROM farm.alert_items i WHERE i.organization_id=u.organization_id
+              AND i.unit_id=u.unit_id AND i.enabled) AS enabled_codes
         FROM farm.production_units u JOIN iot.stations s ON s.station_id=u.station_id
         LEFT JOIN farm.site_settings ss ON ss.station_id=u.station_id AND ss.organization_id=u.organization_id
         WHERE u.organization_id=%s AND ({scope}) AND (
@@ -645,6 +713,7 @@ def evaluate(tx, *, now=None, interval_seconds=None):
     )
     gateways = {}  # gateway_id -> {"units": {unit_id: station_id}, "watched_since": 最早开始盯的时间}
     enabled_units, untouched_units = set(), set()
+    ahead = _read_ahead(tx, [u for u in units if u["live"]])
     for unit in units:
         unit_id = str(unit["unit_id"])
         if not unit["live"]:
@@ -654,11 +723,9 @@ def evaluate(tx, *, now=None, interval_seconds=None):
         local = dict.fromkeys(counts, 0)
         try:
             with tx.connection.transaction():
-                result = _evaluate_unit(tx, unit, now, local)
+                result = _evaluate_unit(tx, unit, now, local, ahead.get(unit_id))
         except Exception as error:  # 只吞单塘可跳过的错误，其余原样抛出
-            if isinstance(error, RETRY_ERRORS) and not isinstance(error, SKIP_ERRORS):
-                raise
-            if not isinstance(error, (psycopg.Error, FarmError)):
+            if not _skippable(error):
                 raise
             LOGGER.warning("预警评价跳过一口塘 organization=%s unit=%s", tx.org, unit_id, exc_info=True)
             counts["failed_units"] += 1

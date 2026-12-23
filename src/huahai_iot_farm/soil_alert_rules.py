@@ -25,6 +25,7 @@ SOIL_METRICS = (
 )
 HUMIDITY = std.METRICS["soil_humidity"]
 PH = std.METRICS["soil_ph"]
+DEFAULT_METRICS = (HUMIDITY, PH)  # default_items 会给默认线的指标；评价器按基地取读数时照它带上
 CUSTOM_PREFIX = "自设线："
 _CENT = Decimal("0.01")
 

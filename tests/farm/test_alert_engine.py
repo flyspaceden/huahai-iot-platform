@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 
 from huahai_iot_farm import alert_engine as e
+from huahai_iot_farm import soil_alert_rules
 
 T0 = datetime(2026, 11, 18, 2, 0, tzinfo=UTC)
 # 溶氧默认：预警 <4，严重 <3，持续 5 分钟（恢复需 2.5 分钟）。
@@ -332,6 +333,34 @@ def test_latest_readings_chunks_codes_by_twelve():
     out = e._latest_readings(FakeTx(), ["u"], codes)
     assert [len(c) for c in calls] == [12, 12, 1]
     assert [r["metric_code"] for r in out] == codes
+
+
+def test_batches_group_by_base_and_cover_enabled_codes():
+    def unit(name, base, codes=(), kind="POND"):
+        return {"unit_id": name, "station_id": base, "unit_type": kind, "enabled_codes": list(codes)}
+
+    units = [
+        unit("p1", "b2", [41206]),
+        unit("p2", "b1", [41201, 41206]),
+        unit("p3", "b2", [41202]),
+        unit("p4", "b1"),  # 一项都没开：不取
+        unit("p5", "b1", [41203]),
+        unit("f1", "b1", kind="FIELD"),  # 地块没设提醒也有国标默认线
+        unit("f2", "b1", [41301], kind="FIELD"),
+    ]
+    soil = list(soil_alert_rules.DEFAULT_METRICS)
+    assert e._batches(units) == [
+        (["p1", "p3"], [41202, 41206]),
+        (["p2", "p5"], [41201, 41203, 41206]),
+        (["f1", "f2"], sorted([41301, *soil])),
+    ]
+
+
+def test_batches_know_every_default_soil_metric():
+    # default_items 加了新的默认线、这里没跟上时，地块会退回逐块取读数（不会漏报，但变慢）
+    unit = {"unit_id": "f", "created_at": T0}
+    profile = {"soil_texture": "LOAM", "field_capacity_pct": Decimal("28"), "updated_at": T0}
+    assert set(soil_alert_rules.default_items(unit, profile)) == set(soil_alert_rules.DEFAULT_METRICS)
 
 
 def test_gap_restarts_critical_sustain_clock():
