@@ -1906,6 +1906,7 @@ def create_admin_app(
         offset: int = Query(default=0, ge=0, le=10_000_000),
         action: str | None = Query(default=None, max_length=128),
         result: str | None = Query(default=None, max_length=32),
+        actor: str | None = Query(default=None, max_length=128),
         q: str | None = Query(default=None, max_length=64),
         date_from: date | None = None,
         date_to: date | None = None,
@@ -1920,6 +1921,7 @@ def create_admin_app(
             if (organization_id is None or event.organization_id == organization_id)
             and (action is None or event.action == action)
             and (result is None or event.result == result)
+            and (actor is None or event.actor_hint == actor)
             and (date_from is None or event.occurred_at.astimezone(CHINA).date() >= date_from)
             and (date_to is None or event.occurred_at.astimezone(CHINA).date() <= date_to)
             and (not wanted or any(wanted in (text or "").casefold() for text in (

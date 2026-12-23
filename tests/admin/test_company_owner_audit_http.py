@@ -161,6 +161,7 @@ def test_audit_pages_filter_inside_own_scope(audit_setup):
         assert page("limit=2&oldest_first=true") == (["2", "1"], "3")
         assert page("q=巡检&result=DENIED&date_to=2026-11-07") == (["1", "2"], "2")
         assert page("q=org-b") == ([], "0")
+        assert page("actor=巡检账号")[1] == "3" and page("actor=巡检") == ([], "0"), "操作人只认整个编号"
 
 
 def test_owner_holding_legacy_reviewer_role_still_cannot_read_audit(audit_setup):
