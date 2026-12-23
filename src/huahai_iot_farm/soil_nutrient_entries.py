@@ -151,7 +151,15 @@ def listing(tx, unit_id) -> dict:
 
 
 def latest_entry(tx, unit_id, *, visibility=None, within=None, as_of: date | None = None) -> dict | None:
-    """给 soil_nutrient_reads.latest 用：这块地在用的、采样日期最近的一条（sampled_on、institution、picked）。
+    """给 soil_nutrient_reads.latest 用：这块地在用的、采样日期最近的一条。条件见 active_entries。"""
+    rows = active_entries(tx, unit_id, visibility=visibility, within=within, as_of=as_of, limit=1)
+    return rows[0] if rows else None
+
+
+def active_entries(
+    tx, unit_id, *, visibility=None, within=None, as_of: date | None = None, limit: int
+) -> list[dict]:
+    """这块地在用的化验值，采样日期新的在前（sampled_on、institution、picked）。
     visibility / within 与化验单同一份条件（别名 d）：把这一条当成只归属本地块的塘级资料来判，
     看不到这块地化验单的人也看不到直接填的。"""
     where, args = [], []
@@ -165,25 +173,26 @@ def latest_entry(tx, unit_id, *, visibility=None, within=None, as_of: date | Non
     if as_of is not None:
         where.append("d.sampled_on <= %s")
         args.append(as_of)
-    row = tx.one(
+    rows = tx.all(
         f"""SELECT * FROM (SELECT e.*,'UNIT'::text AS scope_level,ARRAY[e.unit_id] AS unit_ids,
             '{{}}'::uuid[] AS station_ids FROM farm.soil_nutrient_entries e
             WHERE e.organization_id=%s AND e.unit_id=%s AND e.status='ACTIVE') d
         {"WHERE " + " AND ".join(where) if where else ""}
-        ORDER BY d.sampled_on DESC,d.created_at DESC,d.entry_id LIMIT 1""",
-        (tx.org, unit_id, *args),
+        ORDER BY d.sampled_on DESC,d.created_at DESC,d.entry_id LIMIT %s""",
+        (tx.org, unit_id, *args, limit),
     )
-    if not row:
-        return None
-    return {
-        "sampled_on": row["sampled_on"],
-        "institution": row["institution"],
-        "picked": {
-            code: {"name": VALUE_NAMES[key], "value": row[key]}
-            for code, key in zip(soil_nutrients.CODES, VALUE_KEYS, strict=True)
-            if row[key] is not None
-        },
-    }
+    return [
+        {
+            "sampled_on": row["sampled_on"],
+            "institution": row["institution"],
+            "picked": {
+                code: {"name": VALUE_NAMES[key], "value": row[key]}
+                for code, key in zip(soil_nutrients.CODES, VALUE_KEYS, strict=True)
+                if row[key] is not None
+            },
+        }
+        for row in rows
+    ]
 
 
 def _writable(tx, unit_id):

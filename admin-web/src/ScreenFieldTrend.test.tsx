@@ -41,7 +41,7 @@ it('鼠标移到点上：纵坐标标出这一点的数值，横坐标标出时�
   expect(document.querySelector('.trend-axis-marks')).toBeNull()
 })
 
-it('地块：探头和气象站各格都能点，化验值和没加入大屏的不能点', () => {
+it('地块：探头、气象站和氮磷钾各格都能点', () => {
   const field = parseScreenFieldSnapshot(fieldSnapshotFixture(), fieldFrame, fieldIds.a)
   const open = vi.fn()
   render(<ScreenFieldView field={field} unitName="" stationName="" testOnly={false} message="" map={null} alerts={null} onOpenReport={vi.fn()} onOpenTrend={open} />)
@@ -49,7 +49,8 @@ it('地块：探头和气象站各格都能点，化验值和没加入大屏的�
   expect(open).toHaveBeenLastCalledWith('metric:41301')
   fireEvent.click(screen.getByRole('button', { name: '查看空气温度走势' }))
   expect(open).toHaveBeenLastCalledWith('weather:air_temp')
-  expect(screen.queryByRole('button', { name: /查看(碱解氮|有效磷|速效钾)走势/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '查看有效磷走势' }))
+  expect(open).toHaveBeenLastCalledWith('nutrient:P')
 })
 
 it('没开趋势栏目时格子不是按钮', () => {
