@@ -22,16 +22,16 @@ beforeEach(() => {
     if (path.endsWith('/overview-settings')) return data({ version: 0, metric_codes: [41206], metric_options: [{ code: 41206, label: '溶氧', unit: 'mg/L' }] })
     if (path.endsWith('/photos/photo/assignment-history')) return data({ items: [{ assignment_version: 1, assignment_status: 'UNASSIGNED' }] })
     if (path.endsWith('/photos/photo')) return data({ photo_id: 'photo', revision: 1, assignment_version: 1, allowed_actions: ['VIEW'], note: '仅查看照片', assignment_status: 'UNASSIGNED' })
-    if (path.endsWith('/photos')) return data({ items: [{ photo_id: 'photo', assignment_status: 'UNASSIGNED' }], has_more: false, next_cursor: null })
+    if (path.split('?')[0].endsWith('/photos')) return data({ items: [{ photo_id: 'photo', assignment_status: 'UNASSIGNED' }], has_more: false, next_cursor: null })
     return data({ items: [], next_cursor: null, has_more: false })
   }))
 })
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 
-it.each(['permission', 'unit', 'actor', 'bootstrap403'].flatMap(loss => ['first', 'next'].map(phase => [loss, phase])))('P9日汇总权限：%s变化时拒绝%s迟到页并清私域资料', async (loss, phase) => {
+it.each(['permission', 'unit', 'actor', 'bootstrap403'].flatMap(loss => ['late', 'shown'].map(phase => [loss, phase])))('P9日汇总权限：%s变化时不收迟到结果、清掉已显示的资料（%s）', async (loss, phase) => {
   const original = globalThis.fetch
   let changed = false, release!: (value: Response) => void, bootstrapReads = 0
-  const oldPage = { items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', count: '10', count_is_complete: true, weight_kg: '1', weight_is_complete: true, event_count: 1 }], has_more: true, next_cursor: 'next' }
+  const oldPage = { items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', count: '10', count_is_complete: true, weight_kg: '1', weight_is_complete: true, event_count: 1 }], has_more: false, next_cursor: null }
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) {
       bootstrapReads += 1
@@ -39,62 +39,64 @@ it.each(['permission', 'unit', 'actor', 'bootstrap403'].flatMap(loss => ['first'
       return data({ ...bootstrap, member: { ...bootstrap.member, user_id: changed && loss === 'actor' ? 'new-actor' : 'member', permissions: changed && loss === 'permission' ? ['photos.read'] : bootstrap.member.permissions }, units: changed && loss === 'unit' ? [] : [{ unit_id: 'pond', name: '一号塘', status: 'ACTIVE' }] })
     }
     if (path.includes('/units/pond/daily-totals')) {
-      if (phase === 'first' || path.includes('cursor=next')) return new Promise<Response>(resolve => { release = resolve })
+      if (phase === 'late') return new Promise<Response>(resolve => { release = resolve })
       return data(oldPage)
     }
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
-  if (phase === 'next') { await screen.findByRole('table', { name: '按日作业汇总' }); fireEvent.click(screen.getByRole('button', { name: '下一页' })) }
-  await waitFor(() => expect(release).toBeTypeOf('function'))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
+  if (phase === 'shown') await screen.findByRole('table', { name: '按日作业汇总' })
+  else await waitFor(() => expect(release).toBeTypeOf('function'))
   changed = true
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await Promise.resolve() })
   await waitFor(() => expect(bootstrapReads).toBe(2))
-  const retainedOldPage = Boolean(screen.queryByRole('table', { name: '按日作业汇总' }))
-  if (loss === 'permission' && phase === 'next') {
+  await waitFor(() => expect(screen.queryByRole('table', { name: '按日作业汇总' })).not.toBeInTheDocument())
+  if (loss === 'permission') {
     changed = false
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await Promise.resolve() })
     await waitFor(() => expect(bootstrapReads).toBe(3))
   }
-  await act(async () => release(data({ ...oldPage, items: [{ ...oldPage.items[0], business_date: '2026-11-09', private_marker: 'late-private-daily' }] })))
+  if (phase === 'late') await act(async () => release(data({ ...oldPage, items: [{ ...oldPage.items[0], business_date: '2026-11-09', private_marker: 'late-private-daily' }] })))
   expect(screen.queryByRole('table', { name: '按日作业汇总' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument()
+  expect(screen.queryByText('2026-11-09')).not.toBeInTheDocument()
   expect(screen.queryByText('late-private-daily')).not.toBeInTheDocument()
-  expect(retainedOldPage).toBe(false)
 })
 
-it.each([403, 404])('P9日汇总权限：下一页%s清页和翻页按钮', async status => {
+it.each([403, 404])('P9日汇总权限：再读时返回%s就清掉已显示的日汇总', async status => {
   const original = globalThis.fetch
+  let denied = false
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, units: [{ unit_id: 'pond', name: '一号塘' }] })
-    if (path.includes('/units/pond/daily-totals')) return path.includes('cursor=next') ? data({ reason_code: status === 403 ? 'SCOPE_FORBIDDEN' : 'RESOURCE_NOT_FOUND', message: '目标塘当前不可访问' }, status) : data({ items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: true, next_cursor: 'next' })
+    if (path.includes('/units/pond/daily-totals')) return denied ? data({ reason_code: status === 403 ? 'SCOPE_FORBIDDEN' : 'RESOURCE_NOT_FOUND', message: '目标塘当前不可访问' }, status) : data({ items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: false, next_cursor: null })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
-  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
+  await screen.findByRole('table', { name: '按日作业汇总' })
+  denied = true
+  fireEvent.click(screen.getByRole('button', { name: /^日汇总：/, hidden: true }))
   await waitFor(() => expect(screen.queryByRole('table', { name: '按日作业汇总' })).not.toBeInTheDocument())
-  expect(screen.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument()
   expect(screen.getByRole('alert')).toBeVisible()
 })
 
-it('P9日汇总权限：普通网络失败保当前页可重试', async () => {
+it('P9日汇总权限：再读时断网，已显示的日汇总还在，可以重试', async () => {
   const original = globalThis.fetch
-  let attempts = 0
+  let reads = 0
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, units: [{ unit_id: 'pond', name: '一号塘' }] })
     if (path.includes('/units/pond/daily-totals')) {
-      if (path.includes('cursor=next') && ++attempts === 1) throw new TypeError('offline')
-      return data({ items: [{ business_date: path.includes('cursor=next') ? '2026-11-09' : '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: !path.includes('cursor=next'), next_cursor: 'next' })
+      reads += 1
+      if (reads === 2) throw new TypeError('offline')
+      return data({ items: [{ business_date: reads === 1 ? '2026-11-08' : '2026-11-09', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: false, next_cursor: null })
     }
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
-  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled())
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
+  const open = () => fireEvent.click(screen.getByRole('button', { name: /^日汇总：/, hidden: true }))
+  open(); await screen.findByRole('cell', { name: '2026-11-08' })
+  open(); expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0)
   expect(screen.getByRole('cell', { name: '2026-11-08' })).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
-  await screen.findByRole('cell', { name: '2026-11-09' })
-  expect(attempts).toBe(2)
+  open(); await screen.findByRole('cell', { name: '2026-11-09' })
+  expect(reads).toBe(3)
 })
 
 it('P9日汇总权限：仍授权的停用/已清塘目录不撤回历史页', async () => {
@@ -102,33 +104,33 @@ it('P9日汇总权限：仍授权的停用/已清塘目录不撤回历史页', a
   let inactive = false, release!: (value: Response) => void, bootstrapReads = 0
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) { bootstrapReads += 1; return data({ ...bootstrap, units: [{ unit_id: 'pond', name: '一号塘', status: inactive ? 'INACTIVE' : 'ACTIVE', current_cycle: null }] }) }
-    if (path.includes('/units/pond/daily-totals')) return path.includes('cursor=next') ? new Promise<Response>(resolve => { release = resolve }) : data({ items: [{ business_date: '2026-11-08', event_type: 'CLOSE_CYCLE', direction: 'OBSERVATION', event_count: 1 }], has_more: true, next_cursor: 'next' })
+    if (path.includes('/units/pond/daily-totals')) return new Promise<Response>(resolve => { release = resolve })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
-  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   await waitFor(() => expect(release).toBeTypeOf('function'))
   inactive = true
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await Promise.resolve() })
   await waitFor(() => expect(bootstrapReads).toBe(2))
-  expect(screen.getByRole('cell', { name: '2026-11-08' })).toBeVisible()
   await act(async () => release(data({ items: [{ business_date: '2026-11-09', event_type: 'CLOSE_CYCLE', direction: 'OBSERVATION', event_count: 1 }], has_more: false, next_cursor: null })))
+  expect(screen.getByRole('cell', { name: '2026-11-09' })).toBeVisible()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await Promise.resolve() })
+  await waitFor(() => expect(bootstrapReads).toBe(3))
   expect(screen.getByRole('cell', { name: '2026-11-09' })).toBeVisible()
 })
 
-it.each(['close', 'company'])('P9日汇总权限：%s后迟到页不重开旧详情', async action => {
+it.each(['leave', 'company'])('P9日汇总权限：%s后迟到结果不打开旧详情', async action => {
   const original = globalThis.fetch, other = '10000000-0000-4000-8000-000000000002'
   let release!: (value: Response) => void
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.split('?')[0].endsWith('/me/companies')) return data({ items: [{ organization_id: company, name: '测试公司' }, { organization_id: other, name: '另一公司' }], has_more: false, next_cursor: null })
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, organization: { organization_id: path.includes(other) ? other : company, name: path.includes(other) ? '另一公司' : '测试公司' }, units: path.includes(other) ? [] : [{ unit_id: 'pond', name: '一号塘' }] })
-    if (path.includes('/units/pond/daily-totals')) return path.includes('cursor=next') ? new Promise<Response>(resolve => { release = resolve }) : data({ items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 1 }], has_more: true, next_cursor: 'next' })
+    if (path.includes('/units/pond/daily-totals')) return new Promise<Response>(resolve => { release = resolve })
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
-  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   await waitFor(() => expect(release).toBeTypeOf('function'))
-  if (action === 'close') fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭编辑' }))
+  if (action === 'leave') fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))
   else openCompany(other)
   await act(async () => release(data({ items: [{ business_date: '2026-11-09', private_marker: 'closed-private-daily' }], has_more: false, next_cursor: null })))
   if (action === 'company') await waitFor(() => expect(openedCompany()).toBe(other))
@@ -139,7 +141,7 @@ it.each(['close', 'company'])('P9日汇总权限：%s后迟到页不重开旧详
 it.each([false, true])('P9只读展示：记录参考默认折叠并保留完整性提示，未计算=%s', async notComputable => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'folded-reference', event_type: 'MORTALITY' }], has_more: false })
+    if (path.split('?')[0].endsWith('/production/events')) return data({ items: [{ record_id: 'folded-reference', event_type: 'MORTALITY' }], has_more: false })
     if (path.endsWith('/records/folded-reference')) return data({ record: { record_id: 'folded-reference', record_kind: 'MORTALITY' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { event_type: 'MORTALITY', count: '5' }, production_lines: [], inventory_lines: [], source_intakes: [], source_context: { state: notComputable ? 'KNOWN' : 'PARTIAL_UNKNOWN' }, calculation_snapshots: notComputable ? [{ field_key: 'ref', label: '合成参考项', scope: 'RECORD', intake_id: null, calculated_value: null, corrected_value: null, correction_reason: null, effective_value: null, state: 'NOT_COMPUTABLE', error_code: 'FORMULA_INPUT_MISSING' }] : [] })
     return original(path, init)
   }))
@@ -167,27 +169,25 @@ it.each([
   expect(document.querySelector('.farm-role-note')).not.toHaveTextContent(' · 本公司最高负责人')
 })
 
-it('P9只读展示：日汇总紧凑展示未知与投喂，按原cursor翻页不重算', async () => {
+it('P9只读展示：日汇总一次读全，在网页里新的在前、分页，不再重复请求', async () => {
   const original = globalThis.fetch, paths: string[] = []
+  const day = (index: number) => '2026-10-' + String(index + 1).padStart(2, '0')
+  const items = [...Array.from({ length: 24 }, (_, index) => ({ business_date: day(index), event_type: 'FEED', direction: 'OBSERVATION', event_count: 1, count: null, weight_kg: null, feed_kg: '3.125' })), { business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 2, count: null, weight_kg: '5.000', known_count: '200.000', known_weight_kg: '5.000', count_is_complete: false, weight_is_complete: true, feed_kg: null }]
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, units: [{ unit_id: 'pond', name: '一号塘' }] })
-    if (path.includes('/units/pond/daily-totals')) { paths.push(path); return path.includes('cursor=next') ? data({ items: [{ business_date: '2026-11-09', event_type: 'FEED', direction: 'OBSERVATION', event_count: 1, count: null, weight_kg: null, feed_kg: '3.125' }], has_more: false, next_cursor: null }) : data({ items: [{ business_date: '2026-11-08', event_type: 'TRANSFER', direction: 'IN', event_count: 2, count: null, weight_kg: '5.000', known_count: '200.000', known_weight_kg: '5.000', count_is_complete: false, weight_is_complete: true, feed_kg: null }], has_more: true, next_cursor: 'next' }) }
+    if (path.includes('/units/pond/daily-totals')) { paths.push(path); return data({ items, has_more: false, next_cursor: null }) }
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   const dialog = within(await screen.findByRole('dialog'))
-  const table = within(await dialog.findByRole('table', { name: '按日作业汇总' }))
-  expect(table.getByRole('cell', { name: '未知' })).toBeVisible()
-  expect(dialog.getByText('200.000')).not.toBeVisible()
+  const rows = within(await dialog.findByRole('table', { name: '按日作业汇总' })).getAllByRole('row')
+  expect(rows).toHaveLength(21); expect(rows[1]).toHaveTextContent('2026-11-08')
+  expect(within(rows[1]).getByRole('cell', { name: '未知 已记 200.000' })).toBeVisible()
+  expect(within(rows[2]).getByRole('cell', { name: '3.125' })).toBeVisible(); expect(within(rows[2]).getAllByRole('cell', { name: '—' })).toHaveLength(2)
   fireEvent.click(dialog.getByRole('button', { name: '下一页' }))
-  await dialog.findByRole('cell', { name: '2026-11-09' })
-  expect(dialog.getByRole('cell', { name: '3.125' })).toBeVisible()
-  expect(dialog.getAllByRole('cell', { name: '—' })).toHaveLength(2)
-  expect(dialog.queryByRole('button', { name: '下一页' })).not.toBeInTheDocument()
-  fireEvent.click(dialog.getByRole('button', { name: '回到首页' }))
-  await dialog.findByRole('cell', { name: '2026-11-08' })
-  expect(paths.filter(path => path.endsWith('/daily-totals'))).toHaveLength(2)
-  expect(paths.filter(path => path.endsWith('/daily-totals?cursor=next'))).toHaveLength(1)
+  expect(await dialog.findByRole('cell', { name: day(0) })).toBeVisible()
+  expect(dialog.queryByRole('cell', { name: '2026-11-08' })).not.toBeInTheDocument()
+  expect(paths).toHaveLength(1)
 })
 
 it.each(['MORTALITY', 'HARVEST', 'OBSERVATION', 'CLOSE_CYCLE'])('精简作业表单：%s只显示本类必要字段', async eventType => {
@@ -211,7 +211,7 @@ it.each(['MORTALITY', 'HARVEST', 'OBSERVATION', 'CLOSE_CYCLE'])('精简作业表
   const original = globalThis.fetch, posted: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', ...['stock', 'mortality', 'harvest', 'observation', 'close_cycle'].map(code => 'production.' + code)] }, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '一号塘' }] })
-    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); throw new TypeError('response lost') }
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); throw new TypeError('response lost') }
     if (path.includes('/sync/receipts/')) return data({ record_id: 'observed', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })
     return original(path, init)
   }))
@@ -251,7 +251,7 @@ it.each(['OBSERVATION', 'CLOSE_CYCLE'])('精简作业表单：%s可展开填写�
   const original = globalThis.fetch, posted: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'production.stock', 'production.observation', 'production.close_cycle'] }, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '一号塘' }] })
-    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
     return original(path, init)
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
@@ -279,7 +279,7 @@ it('精简作业表单：放养来源折叠后仍可提交，字段功能保留'
   const original = globalThis.fetch, posted: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.stock'] }, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '一号塘' }] })
-    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'stocked', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'stocked', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
     return original(path, init)
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
@@ -340,11 +340,11 @@ it('放苗表单不再读取或显示鱼种生长阶段（目录接口已停用�
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     paths.push(path)
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, species: [{ species_id: 'fish', name: '草鱼' }], units: [{ unit_id: 'pond', name: '34号塘' }] })
-    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'stocked', revision: 1 }) }
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'stocked', revision: 1 }) }
     return original(path, init)
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' }))
-  fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } }); fireEvent.change(screen.getByLabelText('生产单元'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('物种（首次放养必填）'), { target: { value: 'fish' } })
+  fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } }); fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('生产单元'), { target: { value: 'pond' } }); fireEvent.change(screen.getByLabelText('物种（首次放养必填）'), { target: { value: 'fish' } })
   expect(screen.queryByLabelText('鱼种生长阶段')).not.toBeInTheDocument(); expect(screen.queryByText(/阶段标准暂未读取|未选阶段/)).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('数量'), { target: { value: '100' } }); fireEvent.click(within(screen.getByRole('dialog', { name: '记录生产作业' })).getByRole('button', { name: '记录生产作业' }))
   await waitFor(() => expect(posted).toHaveLength(1)); expect(posted[0]).toMatchObject({ event_type: 'STOCK', species_id: 'fish', unit_id: 'pond' }); expect(posted[0]).not.toHaveProperty('alert_standard_id')
@@ -360,7 +360,7 @@ it('仅有放苗权限且无物种读取权限时，物种只来自公司资料�
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' })); fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } })
   const species = screen.getByLabelText('物种（首次放养必填）'); expect(within(species).queryByRole('option', { name: '草鱼' })).not.toBeInTheDocument()
   expect(screen.queryByLabelText('鱼种生长阶段')).not.toBeInTheDocument()
-  expect(paths.some(path => path.endsWith('/species-alert-standards') || path.endsWith('/species'))).toBe(false)
+  expect(paths.some(path => path.endsWith('/species-alert-standards') || path.split('?')[0].endsWith('/species'))).toBe(false)
 })
 it('鸡舍进场保留原作业流程，不显示鱼种阶段选择', async () => {
   const original = globalThis.fetch
@@ -369,13 +369,13 @@ it('鸡舍进场保留原作业流程，不显示鱼种阶段选择', async () =
     if (path.endsWith('/species-alert-standards')) return data(speciesAlertCatalog)
     return original(path, init)
   }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' })); fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } }); fireEvent.change(screen.getByLabelText('生产单元'), { target: { value: 'coop' } })
+  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' })); fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } }); fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('生产单元'), { target: { value: 'coop' } })
   expect(screen.queryByLabelText('鱼种生长阶段')).not.toBeInTheDocument(); expect(within(screen.getByLabelText('物种（首次放养必填）')).getByRole('option', { name: '鸡' })).toBeVisible()
 })
 it.each(['POND', 'BASE', 'AQUACULTURE', 'ACTIVE'])('真实名称和编号%s与枚举同名时保留原文，原文和中文状态都能搜索', async text => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/species')) return data({ items: [{ species_id: 'registered-species', name: text, code: text, note: text, display_name: text, category: 'AQUACULTURE', status: 'ACTIVE', unit_type: 'POND', warehouse_type: 'BASE', date_issue_codes: ['CYCLE_DATE_OVERLAP'], extra_values: { status: text } }], has_more: false })
+    if (path.split('?')[0].endsWith('/species')) return data({ items: [{ species_id: 'registered-species', name: text, code: text, note: text, display_name: text, category: 'AQUACULTURE', status: 'ACTIVE', unit_type: 'POND', warehouse_type: 'BASE', date_issue_codes: ['CYCLE_DATE_OVERLAP'], extra_values: { status: text } }, ...['草鱼', '鲈鱼', '鳜鱼', '鸡', '荔枝'].map((name, index) => ({ species_id: 'other-' + index, name, code: 'other-' + index, category: index > 2 ? 'CROP' : 'AQUACULTURE', status: 'ACTIVE' }))], has_more: false })
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, species: [{ species_id: 'registered-species', name: '已登记品种' }] })
     return original(path, init)
   }))
@@ -383,11 +383,11 @@ it.each(['POND', 'BASE', 'AQUACULTURE', 'ACTIVE'])('真实名称和编号%s与�
   const section = within(screen.getByRole('region', { name: '物种目录' }))
   expect(await section.findByRole('cell', { name: text })).toBeVisible()
   const search = section.getByRole('searchbox')
-  for (const query of [text, '水产', '进行中']) {
+  for (const query of ['水产', '进行中', text]) {
     fireEvent.change(search, { target: { value: query } })
     expect(section.getByRole('cell', { name: text })).toBeVisible()
   }
-  fireEvent.click(section.getByRole('button', { name: '查看详情' }))
+  fireEvent.click(within(section.getByRole('cell', { name: text }).closest('tr')!).getByRole('button', { name: '查看详情' }))
   const dialog = await screen.findByRole('dialog')
   const fact = (label: string) => Array.from(dialog.querySelectorAll('dt')).find(item => item.textContent === label)?.nextElementSibling
   for (const label of ['名称', '编号', '备注', '姓名']) expect(fact(label)).toHaveTextContent(new RegExp(`^${text}$`))
@@ -426,7 +426,7 @@ it.each([[['kb_recognition.create'], true], [['kb_recognition.review'], true], [
   }))
   await selectCompany()
   if (visible) {
-    fireEvent.click(screen.getByRole('button', { name: 'AI 识别' })); expect(await screen.findByRole('table', { name: '识别记录' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'AI 识别' })); expect(await screen.findByRole('region', { name: '识别记录' })).toBeVisible()
     // 换账号（同一公司）后页面按 公司+账号 整体重挂，重新读识别设置，旧请求不会写进新账号的页面
     const configReads = () => calls.filter(call => call.path.endsWith('/kb-recognition/config')).length
     expect(configReads()).toBe(1)
@@ -477,7 +477,7 @@ it('照片日期矛盾在列表和详情直接可见，保留归属和普通类�
   const original = globalThis.fetch
   const photo = { photo_id: 'photo', unit_name: '一号塘', unit_id: 'pond', assignment_state: 'UNIT_CYCLE', category_code: 'NORMAL', cycle_date_state: 'NEEDS_REVIEW', allowed_actions: [], note: '保留原归档' }
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/photos')) return data({ items: [photo], has_more: false })
+    if (path.split('?')[0].endsWith('/photos')) return data({ items: [photo], has_more: false })
     if (path.endsWith('/photos/photo')) return data(photo)
     return original(path, init)
   }))
@@ -498,7 +498,7 @@ it('原关联轮次作废在照片列表和详情明确显示，恢复后自然�
   const photo = { photo_id: 'photo', unit_name: '一号塘', unit_id: 'pond', cycle_id: 'original-cycle', assignment_state: 'UNIT_CYCLE', category_code: 'NORMAL', cycle_date_state: 'NEEDS_REVIEW', cycle_date_issue_codes: ['CYCLE_VOIDED'], capture_at: '2026-10-28T16:06:12.123456Z', capture_local_date: '2026-10-29', time_zone: 'Asia/Shanghai', capture_date_basis: 'BASE_CAPTURE_TIME', allowed_actions: [], note: '保留原照片信息' }
   const frozen = JSON.stringify(photo), photoRequests: RequestInit[] = []; let current = photo
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/photos') || path.endsWith('/photos/photo')) { photoRequests.push(init); return data(path.endsWith('/photos') ? { items: [current], has_more: false } : current) }
+    if (path.split('?')[0].endsWith('/photos') || path.endsWith('/photos/photo')) { photoRequests.push(init); return data(path.split('?')[0].endsWith('/photos') ? { items: [current], has_more: false } : current) }
     return original(path, init)
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
@@ -517,7 +517,7 @@ it.each([
   { cycle_date_state: 'CLEAR', cycle_date_issue_codes: [], expected: '' },
 ])('照片只依据服务端派生码显示轮次作废，其他核对状态保持原提示：$cycle_date_state', async ({ expected, ...state }) => {
   const original = globalThis.fetch, photo = { photo_id: 'photo', assignment_state: 'UNIT_CYCLE', cycle_id: null, balance_count: 0, state: 'VOIDED', allowed_actions: [], ...state }
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/photos') ? data({ items: [photo], has_more: false }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.split('?')[0].endsWith('/photos') ? data({ items: [photo], has_more: false }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); const dialog = await screen.findByRole('dialog')
   expect(within(dialog).queryByText('原关联轮次已作废', { selector: '[role="status"]' })).not.toBeInTheDocument()
   if (expected) expect(within(dialog).getByRole('status')).toHaveTextContent(expected); else expect(within(dialog).queryByRole('status')).not.toBeInTheDocument()
@@ -532,7 +532,7 @@ it('列表读取失败后点击重试重新GET并显示恢复结果', async () =
   const original = globalThis.fetch
   let attempts = 0
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/photos')) {
+    if (path.split('?')[0].endsWith('/photos')) {
       attempts += 1
       return attempts === 1 ? data({ reason_code: 'SERVICE_UNAVAILABLE', message: '照片列表暂时不可读取' }, 503) : data({ items: [{ photo_id: 'recovered-photo', assignment_status: 'UNASSIGNED', note: '重试恢复的照片' }], has_more: false, next_cursor: null })
     }
@@ -556,7 +556,7 @@ it('超时重试先读取已存在的原回执，不重发生产作业', async (
       expect(new Headers(init.headers).get('X-Farm-Expected-Actor')).toBe(bootstrap.member.user_id)
       return data({ record_id: 'record-a', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })
     }
-    if (path.endsWith('/production/events') && init.method === 'POST') {
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') {
       bodies.push(JSON.parse(String(init.body)))
       if (bodies.length === 1) throw new TypeError('connection lost after send')
       return data({ record_id: 'record-a', revision: 1, effect_status: 'POSTED', review_status: 'PENDING', discrepancies: [] })
@@ -566,7 +566,7 @@ it('超时重试先读取已存在的原回执，不重发生产作业', async (
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '记一笔生产作业' }))
   fireEvent.change(screen.getByLabelText(/作业类型/), { target: { value: 'STOCK' } })
-  fireEvent.change(screen.getByLabelText(/生产单元/), { target: { value: 'unit-a' } })
+  fireEvent.change(within(screen.getByRole('dialog')).getByLabelText(/生产单元/), { target: { value: 'unit-a' } })
   fireEvent.change(screen.getByLabelText(/物种（首次放养必填）/), { target: { value: 'species-a' } })
   fireEvent.change(screen.getByLabelText('数量'), { target: { value: '1000' } })
   fireEvent.click(screen.getByRole('dialog').querySelector('button[type=submit]')!)
@@ -593,7 +593,7 @@ it('普通公司成员可读其它塘和未归档照片，查看不会取得更�
 it('作业详情先展示人员数量和时间，完整版本资料折叠保留', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'record', event_type: 'MORTALITY', occurred_at: '2026-10-15T08:00:00Z' }], has_more: false })
+    if (path.split('?')[0].endsWith('/production/events')) return data({ items: [{ record_id: 'record', event_type: 'MORTALITY', occurred_at: '2026-10-15T08:00:00Z' }], has_more: false })
     if (path.endsWith('/records/record')) return data({ record: { record_id: 'record', original_author_id: 'author-id', original_author_name: '王师傅', record_kind: 'MORTALITY' }, current_revision: { submitted_by: 'submitter-id', submitted_by_name: '李负责人', occurred_at: '2026-10-15T08:00:00Z', received_at: '2026-10-15T08:01:00Z', operation: 'CORRECT' }, revision: 2, review_status: 'PENDING', allowed_actions: [], payload: { event_type: 'MORTALITY', count: '23', measurement_basis: 'REPORTED' }, inventory_lines: [], production_lines: [] })
     return original(path, init)
   }))
@@ -614,7 +614,7 @@ it('转塘作业摘要读取真实count_value，按34转出和35转入逐行显�
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'structure.unit.read'] }, units: [{ unit_id: 'pond-a', name: '34号塘' }, { unit_id: 'pond-b', name: '35号塘' }] })
-    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'transfer', event_type: 'TRANSFER' }], has_more: false })
+    if (path.split('?')[0].endsWith('/production/events')) return data({ items: [{ record_id: 'transfer', event_type: 'TRANSFER' }], has_more: false })
     if (path.endsWith('/records/transfer')) return data({ record: { record_id: 'transfer', record_kind: 'TRANSFER' }, current_revision: { operation: 'CREATE' }, revision: 1, review_status: 'EXEMPT', allowed_actions: [], payload: { event_type: 'TRANSFER', source: { count: '10.125' }, destinations: [{ count: '10.125' }] }, inventory_lines: [], production_lines: [{ unit_id: 'pond-a', cycle_id: 'source-cycle', direction: 'OUT', count_value: '10.125', weight_kg: null, measurement_basis: 'ESTIMATED' }, { unit_id: 'pond-b', cycle_id: 'target-cycle', direction: 'IN', count_value: '10.125', weight_kg: null, measurement_basis: 'ESTIMATED' }] })
     return original(path, init)
   }))
@@ -628,7 +628,7 @@ it('转塘作业摘要读取真实count_value，按34转出和35转入逐行显�
 it.each([null, '0'])('数量明细count_value=%s时保留未知与零的区别，不做零值填充', async quantity => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'observation', event_type: 'OBSERVATION' }], has_more: false })
+    if (path.split('?')[0].endsWith('/production/events')) return data({ items: [{ record_id: 'observation', event_type: 'OBSERVATION' }], has_more: false })
     if (path.endsWith('/records/observation')) return data({ record: { record_id: 'observation', record_kind: 'OBSERVATION' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { event_type: 'OBSERVATION' }, inventory_lines: [], production_lines: [{ unit_id: 'pond-a', unit_name: '34号塘', direction: 'OBSERVATION', count_value: quantity, weight_kg: null, measurement_basis: 'REPORTED' }] })
     return original(path, init)
   }))
@@ -642,7 +642,7 @@ it('库存摘要继续按原quantity_kg显示公斤和饲料批号，不新增�
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['inventory.read'] }, feed_lots: [{ lot_id: 'feed-lot', lot_number: '饲料2026' }] })
-    if (path.endsWith('/inventory/documents')) return data({ items: [{ record_id: 'issue', document_type: 'ISSUE' }], has_more: false })
+    if (path.split('?')[0].endsWith('/inventory/documents')) return data({ items: [{ record_id: 'issue', document_type: 'ISSUE' }], has_more: false })
     if (path.endsWith('/records/issue')) return data({ record: { record_id: 'issue', record_kind: 'ISSUE' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { document_type: 'ISSUE' }, production_lines: [], inventory_lines: [{ lot_id: 'feed-lot', quantity_kg: '12.500', line_role: 'ISSUE' }] })
     return original(path, init)
   }))
@@ -657,7 +657,7 @@ it('参考计算与人工校正随作业保存，参考值不会替换本次实�
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, templates: [{ template_id: 'template', name: '本公司参考模板', current_version: 1 }], units: [{ unit_id: 'pond', name: '一号塘' }] })
     if (path.includes('/templates/template/versions')) return data({ items: [{ template_id: 'template', version: 1, required_attachments: 0, fields: [{ key: 'manual', label: '人工测量', value_type: 'NUMBER', required: true }, { key: 'reference', label: '参考计算量', value_type: 'NUMBER', compute: { expression: 'm * 10', scope: 'RECORD', precision: 2, inputs: [{ name: 'm', source: 'EXTRA_VALUE', field_key: 'manual' }] } }] }], has_more: false })
     if (path.endsWith('/calculate')) { const body = JSON.parse(String(init.body)); const correction = body.calculation_corrections[0]; return data({ reference_only: true, source_intakes: [], calculation_snapshots: [{ field_key: 'reference', scope: 'RECORD', intake_id: null, calculated_value: '100', corrected_value: correction?.corrected_value ?? null, correction_reason: correction?.reason ?? null, effective_value: correction?.corrected_value ?? '100', state: correction ? 'CORRECTED' : 'CALCULATED' }] }) }
-    if (path.endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'r', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') { posted.push(JSON.parse(String(init.body))); return data({ record_id: 'r', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
     return original(path, init)
   }))
   await selectCompany()
@@ -696,7 +696,7 @@ it('更正的原模板版本缺失时阻提交，不能静默改用其它版本'
   const original = globalThis.fetch, mutations: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: [...bootstrap.member.permissions, 'records.correct'] }, templates: [{ template_id: 'template', name: '模板', current_version: 1 }], units: [{ unit_id: 'pond', name: '一号塘' }] })
-    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'record', event_type: 'MORTALITY' }], has_more: false })
+    if (path.split('?')[0].endsWith('/production/events')) return data({ items: [{ record_id: 'record', event_type: 'MORTALITY' }], has_more: false })
     if (path.endsWith('/records/record')) return data({ record: { record_id: 'record', record_kind: 'MORTALITY' }, current_revision: {}, revision: 1, review_status: 'PENDING', allowed_actions: ['CORRECT'], payload: { event_type: 'MORTALITY', occurred_at: '2026-10-15T08:00:00Z', unit_id: 'pond', count: '5', measurement_basis: 'REPORTED', template_ref: { template_id: 'template', version: 99 } } })
     if (path.includes('/templates/template/versions')) return data({ items: [{ version: 1, fields: [] }], has_more: false })
     if (path.endsWith('/corrections')) mutations.push(path)
@@ -726,7 +726,7 @@ it('农事预警分区通过新GET显示未保存状态，不调用旧大屏水�
 it('照片列表采用冻结的基地拍摄日和时区，旧图不从原时间或电脑日期推算', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/photos')) return data({ items: [
+    if (path.split('?')[0].endsWith('/photos')) return data({ items: [
       { photo_id: 'shanghai', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: '2026-10-16', time_zone: 'Asia/Shanghai', capture_date_basis: 'BASE_CAPTURE_TIME', unit_name: '上海塘' },
       { photo_id: 'new-york', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: '2026-10-15', time_zone: 'America/New_York', capture_date_basis: 'BASE_CAPTURE_TIME', unit_name: '纽约塘' },
       { photo_id: 'legacy', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: null, time_zone: null, capture_date_basis: 'LEGACY_UNCONFIRMED', unit_name: '旧照片' },
@@ -749,7 +749,7 @@ it('照片列表采用冻结的基地拍摄日和时区，旧图不从原时间�
 
 it('拍摄日期未知仍显示照片已冻结的时区，不从当前基地配置补算旧照片', async () => {
   const original = globalThis.fetch, photo = { photo_id: 'known-zone', unit_id: 'pond-a', unit_name: '确认归属塘', assignment_state: 'UNIT_ONLY', capture_at: null, capture_local_date: null, capture_date_basis: 'CAPTURE_TIME_UNKNOWN', time_zone: 'Asia/Shanghai', allowed_actions: [] }
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/bootstrap') && path.includes('/organizations/') ? data({ ...bootstrap, business_timezones: { base: 'America/New_York' } }) : path.endsWith('/photos') ? data({ items: [photo], has_more: false }) : path.endsWith('/photos/known-zone') ? data(photo) : original(path, init)))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/bootstrap') && path.includes('/organizations/') ? data({ ...bootstrap, business_timezones: { base: 'America/New_York' } }) : path.split('?')[0].endsWith('/photos') ? data({ items: [photo], has_more: false }) : path.endsWith('/photos/known-zone') ? data(photo) : original(path, init)))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); const row = (await screen.findByText('确认归属塘')).closest('tr')!
   expect(within(row).getByText('未知拍摄日期')).toBeVisible(); expect(within(row).getByText('北京时间')).toBeVisible(); expect(within(row).queryByText('时区未识别')).not.toBeInTheDocument(); expect(within(row).queryByText('纽约时间')).not.toBeInTheDocument()
   fireEvent.click(within(row).getByRole('button', { name: '查看详情' })); const basis = within(await screen.findByRole('region', { name: '照片拍摄日期依据' }))
@@ -761,29 +761,30 @@ it('按日期及未知日期在服务端筛选，分页保留日期与归档筛�
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (/\/photos(?:\?|$)/.test(path)) {
       const url = new URL(path, window.location.origin); requested.push(url)
-      return data({ items: [{ photo_id: 'filtered', unit_name: '筛选照片' }], next_cursor: url.searchParams.has('cursor') ? null : 'next-photo', has_more: !url.searchParams.has('cursor') })
+      return data({ items: [{ photo_id: 'filtered', unit_name: '筛选照片' }], total: 45, has_more: url.searchParams.get('offset') !== '40' })
     }
     return original(path, init)
   }))
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
   await screen.findByText('筛选照片')
-  fireEvent.change(screen.getByLabelText('基地拍摄日'), { target: { value: '2026-10-16' } })
-  await waitFor(() => expect(requested.at(-1)?.searchParams.get('capture_date')).toBe('2026-10-16'))
+  fireEvent.change(screen.getByLabelText('拍摄日'), { target: { value: 'custom' } })
+  fireEvent.change(screen.getByLabelText('拍摄日从'), { target: { value: '2026-10-16' } }); fireEvent.change(screen.getByLabelText('拍摄日到'), { target: { value: '2026-10-16' } })
+  await waitFor(() => expect(requested.at(-1)?.searchParams.get('date_to')).toBe('2026-10-16'))
   fireEvent.change(screen.getByLabelText('归档状态'), { target: { value: 'UNASSIGNED' } })
   await waitFor(() => expect(requested.at(-1)?.searchParams.get('assignment_state')).toBe('UNASSIGNED'))
   const next = await screen.findByRole('button', { name: '下一页' })
   await waitFor(() => expect(next).toBeEnabled())
   fireEvent.click(next)
-  await waitFor(() => expect(requested.at(-1)?.searchParams.get('cursor')).toBe('next-photo'))
-  expect(requested.at(-1)?.searchParams.get('capture_date')).toBe('2026-10-16')
+  await waitFor(() => expect(requested.at(-1)?.searchParams.get('offset')).toBe('20'))
+  expect(requested.at(-1)?.searchParams.get('date_from')).toBe('2026-10-16')
   expect(requested.at(-1)?.searchParams.get('assignment_state')).toBe('UNASSIGNED')
-  fireEvent.click(screen.getByLabelText('仅未知拍摄日期'))
+  fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
+  fireEvent.change(screen.getByLabelText('拍摄日期是否已知'), { target: { value: 'UNKNOWN' } })
   await waitFor(() => expect(requested.at(-1)?.searchParams.get('capture_date')).toBe('UNKNOWN'))
-  expect(requested.at(-1)?.searchParams.has('cursor')).toBe(false)
-  expect(screen.getByLabelText('基地拍摄日')).toBeDisabled()
-  expect(screen.getByLabelText('基地拍摄日')).toHaveValue('')
-  fireEvent.click(screen.getByLabelText('仅未知拍摄日期'))
+  expect(requested.at(-1)?.searchParams.get('offset')).toBe('0')
+  expect(requested.at(-1)?.searchParams.has('date_from')).toBe(false)
+  fireEvent.change(screen.getByLabelText('拍摄日期是否已知'), { target: { value: '' } })
   await waitFor(() => expect(requested.at(-1)?.searchParams.has('capture_date')).toBe(false))
 })
 
@@ -797,7 +798,7 @@ it('空塘照片显示归塘状态和基地拍摄日，已归档筛选同时保�
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
   const table = await screen.findByRole('region', { name: '照片' })
-  expect(await within(table).findByText('已归档到塘')).toBeVisible(); expect(within(table).getByText('已归档')).toBeVisible()
+  expect(await within(table).findByText('已归档到塘')).toBeVisible(); expect(within(within(table).getByRole('table')).getByText('已归档')).toBeVisible()
   const emptyPondRow = within(table).getByText('已归档到塘').closest('tr')!
   expect(within(emptyPondRow).getByText('不关联养殖轮次')).toBeVisible(); expect(within(emptyPondRow).queryByText('未归档')).not.toBeInTheDocument()
   await act(async () => { fireEvent.change(screen.getByLabelText('归档状态'), { target: { value: 'ASSIGNED' } }) })
@@ -1079,7 +1080,7 @@ it.each([['Asia/Shanghai', '北京时间'], ['America/New_York', '纽约时间']
   const original = globalThis.fetch, photo = { photo_id: 'photo', current_version: 2, allowed_actions: [], station_id: 'base', assignment_state: 'UNIT_CYCLE', capture_at: '2026-10-15T16:30:00.123456Z', capture_local_date: '2026-10-16', time_zone: zone, capture_date_basis: 'BASE_CAPTURE_TIME' }, frozen = JSON.stringify(photo), reads: RequestInit[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.endsWith('/bootstrap') && path.includes('/organizations/')) return data({ ...bootstrap, business_timezones: { base: 'America/Los_Angeles' } })
-    if (path.endsWith('/photos') || path.endsWith('/photos/photo')) { reads.push(init); return data(path.endsWith('/photos') ? { items: [photo], has_more: false } : photo) }
+    if (path.split('?')[0].endsWith('/photos') || path.endsWith('/photos/photo')) { reads.push(init); return data(path.split('?')[0].endsWith('/photos') ? { items: [photo], has_more: false } : photo) }
     return original(path, init)
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' })); expect(await within(await screen.findByRole('table', { name: '照片' })).findByText(label)).toBeVisible(); fireEvent.click(screen.getByRole('button', { name: '查看详情' })); const dialog = within(await screen.findByRole('dialog'))
@@ -1129,14 +1130,15 @@ it('切换公司清除拍摄日期筛选，旧公司的日期历史迟到响应�
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
   await screen.findByText('原公司照片')
-  fireEvent.change(screen.getByLabelText('基地拍摄日'), { target: { value: '2026-10-16' } })
+  fireEvent.change(screen.getByLabelText('拍摄日期是否已知'), { target: { value: 'UNKNOWN' } })
+  await waitFor(() => expect(photoRequests.at(-1)?.searchParams.get('capture_date')).toBe('UNKNOWN'))
   fireEvent.click(await screen.findByRole('button', { name: '查看详情' }))
   await waitFor(() => expect(releaseHistory).toBeDefined())
   openCompany(other)
   // 原后台会话写锁等待读取结束；模拟已发出的旧响应在切换开始后才到达。
   releaseHistory!(data({ items: [{ capture_date_id: 'old-private-date', date_version: 99 }] }))
   await screen.findByText('第二公司照片')
-  expect(screen.getByLabelText('基地拍摄日')).toHaveValue('')
+  expect(screen.getByLabelText('拍摄日期是否已知')).toHaveValue('')
   expect(photoRequests.at(-1)?.searchParams.has('capture_date')).toBe(false)
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(screen.queryByText('old-private-date')).not.toBeInTheDocument()
@@ -1167,8 +1169,8 @@ it.each([['IN', '转入'], ['OUT', '转出'], ['OBSERVATION', '观察'], ['UNREC
   }))
   await selectCompany()
   fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
-  expect(screen.getByText('IN', { exact: true })).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: '日汇总' }))
+  expect(within(screen.getByRole('table', { name: '日汇总与塘期' })).getByText('IN', { exact: true })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /^日汇总：/ }))
   const dialog = await screen.findByRole('dialog')
   const table = within(await within(dialog).findByRole('table', { name: '按日作业汇总' }))
   expect(await table.findByText(expected, { exact: true })).toBeVisible()
@@ -1179,7 +1181,7 @@ it('无结构或库存读取权的投喂详情采用已授权行塘名，按feed
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
     if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'production.feed', 'records.review'], is_reviewer: true }, units: [], warehouses: [], feed_lots: [] })
-    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'feed', event_type: 'FEED', unit_id: 'pond-a', unit_name: '塘A-同组' }], has_more: false })
+    if (path.split('?')[0].endsWith('/production/events')) return data({ items: [{ record_id: 'feed', event_type: 'FEED', unit_id: 'pond-a', unit_name: '塘A-同组' }], has_more: false })
     if (path.endsWith('/records/feed')) return data({ record: { record_id: 'feed', record_kind: 'FEED', original_author_name: '仅投喂员工' }, current_revision: { operation: 'CREATE' }, revision: 1, review_status: 'PENDING', allowed_actions: ['REVIEW'], payload: { event_type: 'FEED', count: null, weight_kg: null, measurement_basis: 'REPORTED', note: '投喂离线补传验收', feeds: [{ lot_id: 'hidden-feed-a', quantity_kg: '2.000' }, { lot_id: 'hidden-feed-b', quantity_kg: '3.125' }] }, production_lines: [{ unit_id: 'pond-a', unit_name: '塘A-同组', count_value: null, direction: 'OBSERVATION' }], inventory_lines: [] })
     return original(path, init)
   }))
@@ -1192,7 +1194,7 @@ it('无结构或库存读取权的投喂详情采用已授权行塘名，按feed
 it.each([null, '0'])('投喂明细公斤=%s时分别显示未报或真实零，不从鱼数量补值', async quantity => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'feed-quantity', event_type: 'FEED' }], has_more: false })
+    if (path.split('?')[0].endsWith('/production/events')) return data({ items: [{ record_id: 'feed-quantity', event_type: 'FEED' }], has_more: false })
     if (path.endsWith('/records/feed-quantity')) return data({ record: { record_id: 'feed-quantity', record_kind: 'FEED' }, current_revision: { operation: 'CREATE' }, revision: 1, allowed_actions: [], payload: { event_type: 'FEED', count: '99', feeds: [{ quantity_kg: quantity }] }, production_lines: [], inventory_lines: [] })
     return original(path, init)
   }))
@@ -1203,7 +1205,7 @@ it.each([null, '0'])('投喂明细公斤=%s时分别显示未报或真实零，�
 it('没有feeds的投喂版本明确缺少明细，不假定为零或用生产行观察数量代替', async () => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/production/events')) return data({ items: [{ record_id: 'feed-missing', event_type: 'FEED' }], has_more: false })
+    if (path.split('?')[0].endsWith('/production/events')) return data({ items: [{ record_id: 'feed-missing', event_type: 'FEED' }], has_more: false })
     if (path.endsWith('/records/feed-missing')) return data({ record: { record_id: 'feed-missing', record_kind: 'FEED' }, current_revision: { operation: 'VOID' }, revision: 2, allowed_actions: [], payload: null, production_lines: [{ unit_id: 'pond-a', unit_name: '塘A', direction: 'OBSERVATION', count_value: null }], inventory_lines: [] })
     return original(path, init)
   }))
@@ -1258,9 +1260,9 @@ it.each([
 it('差异原因和未知任务状态用中文提示，原错误码与任务数据不改写', async () => {
   const original = globalThis.fetch
   const difference = { reason_code: 'UNIT_BALANCE_NEGATIVE', record_id: 'r', status: 'FUTURE_STATE', created_at: '2026-10-25T00:00:00Z' }, job = { job_id: 'job', name: 'PDF-TIMEOUT-01', state: 'FAILED', error_code: 'UNHANDLED_MODEL_RESULT' }
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/discrepancies') ? data({ items: [difference, { ...difference, reason_code: 'ALLOCATION_EXCEEDS_ISSUE', record_id: 'r4', status: 'ACTIVE' }, { ...difference, reason_code: 'constructor', record_id: 'r2', status: '__proto__' }, { ...difference, reason_code: '__proto__', record_id: 'r3', status: 'constructor' }], has_more: false }) : path.endsWith('/document-jobs') ? data({ items: [job], has_more: false }) : original(path, init)))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.split('?')[0].endsWith('/discrepancies') ? data({ items: [difference, { ...difference, reason_code: 'ALLOCATION_EXCEEDS_ISSUE', record_id: 'r4', status: 'ACTIVE' }, { ...difference, reason_code: 'constructor', record_id: 'r2', status: '__proto__' }, { ...difference, reason_code: '__proto__', record_id: 'r3', status: 'constructor' }], has_more: false }) : path.split('?')[0].endsWith('/document-jobs') ? data({ items: [job], has_more: false }) : original(path, init)))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '复核与差异' }))
-  expect(await screen.findByText('塘内账面数量不足')).toBeVisible(); expect(screen.getByText('分料与组退料合计超过原领料量')).toBeVisible(); expect(screen.getAllByText('状态待核对')).toHaveLength(3); expect(screen.getAllByText('原因待核对')).toHaveLength(2); expect(screen.queryByText('UNIT_BALANCE_NEGATIVE')).not.toBeInTheDocument()
+  expect(await screen.findByText('塘内账面数量不足')).toBeVisible(); expect(within(screen.getByRole('table', { name: '账实差异' })).getByText('分料与组退料合计超过原领料量')).toBeVisible(); expect(screen.getAllByText('状态待核对')).toHaveLength(4); expect(screen.getAllByText('原因待核对')).toHaveLength(2); expect(screen.queryByText('UNIT_BALANCE_NEGATIVE')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '资料与点数' })); expect(await screen.findByText('PDF-TIMEOUT-01')).toBeVisible(); expect(screen.getByText('原因待核对')).toBeVisible()
   expect(difference.reason_code).toBe('UNIT_BALANCE_NEGATIVE'); expect(job.error_code).toBe('UNHANDLED_MODEL_RESULT'); expect(calls.filter(call => call.body).every(call => String(call.path).endsWith('/auth/company-context'))).toBe(true)
 })
@@ -1271,7 +1273,7 @@ it('PDF任务详情关联标签使用中文，原任务与文件编号及脱敏�
   const job = { job_id: 'pdf-job-cn', organization_id: company, created_by: 'pdf-creator-cn', client_job_id: 'client-pdf-cn', result_asset_id: 'result-pdf-cn', name: '中文PDF任务', state: 'SUCCEEDED', created_at: '2026-10-28T13:00:00Z', error_code: null, client_command_id: 'hidden-command', access_token: 'hidden-token', result_hash: 'hidden-hash' }
   const unchanged = { ...job }
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.endsWith('/document-jobs')) return data({ items: [job], has_more: false })
+    if (path.split('?')[0].endsWith('/document-jobs')) return data({ items: [job], has_more: false })
     if (path.endsWith('/document-jobs/pdf-job-cn')) { detailPaths.push(path); return data(job) }
     return original(path, init)
   }))
@@ -1296,7 +1298,7 @@ it('PDF任务详情关联标签使用中文，原任务与文件编号及脱敏�
 
 it('PDF失败任务的非空错误仍在主要信息显示', async () => {
   const original = globalThis.fetch, job = { job_id: 'pdf-failed', name: '失败PDF任务', state: 'FAILED', error_code: 'UNHANDLED_MODEL_RESULT' }
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/document-jobs') ? data({ items: [job], has_more: false }) : path.endsWith('/document-jobs/pdf-failed') ? data(job) : original(path, init)))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.split('?')[0].endsWith('/document-jobs') ? data({ items: [job], has_more: false }) : path.endsWith('/document-jobs/pdf-failed') ? data(job) : original(path, init)))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))
   fireEvent.click(await within(await screen.findByRole('region', { name: 'PDF整理任务' })).findByRole('button', { name: '查看详情' }))
   const detail = await screen.findByRole('dialog', { name: 'PDF任务进度与结果' }), main = within(within(detail).getByRole('region', { name: '任务主要信息' }))
@@ -1306,7 +1308,7 @@ it('PDF失败任务的非空错误仍在主要信息显示', async () => {
 
 it('点数任务的结果和标注图操作不随技术编号一起折叠', async () => {
   const original = globalThis.fetch, job = { job_id: 'count-job', created_by: 'count-creator', name: '点数结果', state: 'SUCCEEDED', result: { count: 37 }, output_asset_id: 'count-image' }
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/counting-jobs') ? data({ items: [job], has_more: false }) : path.endsWith('/counting-jobs/count-job') ? data(job) : original(path, init)))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.split('?')[0].endsWith('/counting-jobs') ? data({ items: [job], has_more: false }) : path.endsWith('/counting-jobs/count-job') ? data(job) : original(path, init)))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '资料与点数' }))
   fireEvent.click(await within(await screen.findByRole('region', { name: '点数任务' })).findByRole('button', { name: '查看详情' }))
   const detail = await screen.findByRole('dialog', { name: '点数任务结果' }), main = within(within(detail).getByRole('region', { name: '任务主要信息' }))
@@ -1320,7 +1322,7 @@ it('照片原件Blob在关闭及权限变化时回收，不把旧副本留在详
   const revoke = vi.fn(); MediaURL.revokeObjectURL = revoke; vi.stubGlobal('URL', MediaURL)
   const original = globalThis.fetch
   const photo = { photo_id: 'photo', asset_id: 'asset-a', content_type: 'image/png', current_version: 1, assignment_version: 1, assignment_state: 'UNASSIGNED', category_code: 'OTHER', operation: 'POST', allowed_actions: [], note: '只读原图' }
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/photos') ? data({ items: [photo], has_more: false, next_cursor: null }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.split('?')[0].endsWith('/photos') ? data({ items: [photo], has_more: false, next_cursor: null }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
   let count = 0
   const media = vi.spyOn(FarmClient.prototype, 'mediaUrl').mockImplementation(async () => 'blob:http://localhost/photo-' + (++count))
   try {
@@ -1339,7 +1341,7 @@ it('照片详情关闭后迟到副本回收，不恢复已关闭的详情', asyn
   const revoke = vi.fn(); MediaURL.revokeObjectURL = revoke; vi.stubGlobal('URL', MediaURL)
   const original = globalThis.fetch
   const photo = { photo_id: 'photo', asset_id: 'asset-a', content_type: 'image/png', current_version: 1, assignment_version: 1, assignment_state: 'UNASSIGNED', operation: 'POST', allowed_actions: [] }
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.endsWith('/photos') ? data({ items: [photo], has_more: false, next_cursor: null }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => path.split('?')[0].endsWith('/photos') ? data({ items: [photo], has_more: false, next_cursor: null }) : path.endsWith('/photos/photo') ? data(photo) : original(path, init)))
   let finish!: (url: string) => void
   const media = vi.spyOn(FarmClient.prototype, 'mediaUrl').mockImplementation(() => new Promise(resolve => { finish = resolve }))
   try {

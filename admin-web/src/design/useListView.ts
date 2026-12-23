@@ -198,6 +198,8 @@ export function timeValue(value: string | null | undefined): number | null {
   return Number.isNaN(ms) ? null : ms
 }
 const compact = (text: string) => text.replace(/\s+/g, '').toLowerCase()
+// 名单上打了星号的手机号（138****0000）：输入完整号码也找得到人，只对看得见的那几位
+const finds = (hay: string, word: string) => hay.includes(word) || (/^\d{11}$/.test(word) && hay.includes(`${word.slice(0, 3)}****${word.slice(7)}`))
 
 /** “全部基地” → “基地”，给读屏起名。 */
 export const filterName = (all: string) => all.replace(/^全部/, '')
@@ -253,7 +255,7 @@ export function useListView<T>(source: readonly T[] | null | undefined, spec: Li
 
   const words = state.query.toLowerCase().split(/\s+/).filter(Boolean)
   const searched = words.length && text
-    ? rows.filter(row => { const hay = compact(text(row).filter(part => part != null).join('\n').replace(/\n/g, '\u0001')); return words.every(word => hay.includes(word)) })
+    ? rows.filter(row => { const hay = compact(text(row).filter(part => part != null).join('\n').replace(/\n/g, '\u0001')); return words.every(word => finds(hay, word)) })
     : rows
   const entries = Object.entries(filters)
   // 选项从全部数据里来：搜索、别的筛选变了，下拉里的项目不会忽多忽少，只有数量变

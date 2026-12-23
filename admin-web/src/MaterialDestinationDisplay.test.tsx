@@ -36,7 +36,7 @@ it('实际模拟响应按第一组展示汇总，详情保留两塘原始数值�
   expect(table.getByRole('columnheader', { name: '领用位置' })).toBeVisible()
   expect(table.queryByRole('columnheader', { name: '生产单元' })).not.toBeInTheDocument()
   expect(table.getAllByRole('row')).toHaveLength(2)
-  for (const amount of ['100', '50', '10', '40', '0.000']) expect(table.getByRole('cell', { name: amount })).toBeVisible()
+  for (const amount of ['100', '50', '10', '40', '0']) expect(table.getByRole('cell', { name: amount })).toBeVisible()
   fireEvent.click(table.getByRole('button', { name: '查看详情' }))
   const detail = within(screen.getByRole('dialog', { name: '领用来源与投喂、退料去向' }))
   const unitRows = detail.getByText('各塘明细').nextElementSibling!.querySelectorAll(':scope > ol > li')

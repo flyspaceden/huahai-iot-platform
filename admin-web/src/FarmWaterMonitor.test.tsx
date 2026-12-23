@@ -73,3 +73,13 @@ it('响应资源与当前单元不符时不展示其它单元的事件', async (
   expect(await screen.findByRole('alert')).toHaveTextContent('回执不完整')
   expect(screen.queryByText('其它单元的私有事件')).not.toBeInTheDocument()
 })
+it('一页 10 张、进行中的在前，按类型筛', async () => {
+  const items = Array.from({ length: 24 }, (_, index) => ({ ...saved.items[0], event_id: 'e' + index, kind: index % 2 ? 'PH' : 'DO', label: index % 2 ? 'pH 联调' : '溶氧联调', message: '事件' + index, status: index === 23 ? 'OPEN' : 'RESOLVED', triggered_at: new Date(Date.UTC(2026, 9, 1, index === 23 ? 0 : index)).toISOString() }))
+  render(<FarmWaterMonitor client={clientFor(vi.fn().mockResolvedValue({ ...saved, items }))} company="A" units={units} stations={stations} allowed />)
+  fireEvent.change(screen.getByLabelText('水质联调生产单元'), { target: { value: 'unit-a' } })
+  expect(await screen.findByText('事件23')).toBeVisible()
+  expect(screen.getAllByRole('article').map(card => card.querySelector('p')!.textContent).slice(0, 3)).toEqual(['事件23', '事件22', '事件21'])
+  expect(screen.getAllByRole('article')).toHaveLength(10)
+  fireEvent.change(screen.getByLabelText('类型'), { target: { value: 'DO' } })
+  expect(screen.getAllByRole('heading', { level: 3 }).every(title => title.textContent === '溶氧联调')).toBe(true)
+})

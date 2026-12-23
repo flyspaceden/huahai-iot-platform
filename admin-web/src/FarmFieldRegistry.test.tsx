@@ -17,7 +17,7 @@ function mockClient(routes: Record<string, unknown | (() => unknown)>) {
     calls.push({ key, body })
     if (key in routes) { const value = routes[key]; return typeof value === 'function' ? value() : value }
     if (key === 'GET /pond-maps/options') return PARENTS
-    if (key === 'GET /units?limit=50') return { items: [], has_more: false, next_cursor: null }
+    if (key === 'GET /units?limit=200') return { items: [], has_more: false, next_cursor: null }
     if (key === 'GET /crops') return CROPS
     throw new Error('unexpected ' + key)
   })
@@ -71,7 +71,7 @@ it('作物下拉读平台清单、没有“其他”，不再提交作物名称�
 
 it('编辑已有地块：它的作物已停用时下拉里仍显示，标“已停用”，保存时照原样带回', async () => {
   const OLD = { ...PROFILE, crop_code: 'c_ffffffffffff', crop_name: '火龙果', crop_status: 'DISABLED' }
-  const m = mockClient({ 'GET /units?limit=50': { items: [FIELD_UNIT], has_more: false, next_cursor: null }, 'GET /units/f1/field-profile': OLD, 'PUT /units/f1/field-profile': { ...OLD, version: 2 } })
+  const m = mockClient({ 'GET /units?limit=200': { items: [FIELD_UNIT], has_more: false, next_cursor: null }, 'GET /units/f1/field-profile': OLD, 'PUT /units/f1/field-profile': { ...OLD, version: 2 } })
   render(<FarmFieldRegistry client={m.client} company="org" permissions={permissions} />)
   const row = await screen.findByRole('button', { name: /荔枝一区/ })
   await waitFor(() => expect(row).toHaveTextContent('火龙果（已停用）'))
@@ -86,9 +86,28 @@ it('编辑已有地块：它的作物已停用时下拉里仍显示，标“已�
 })
 
 it('读地块档案失败时列表写“未读取”，不写“未填写”', async () => {
-  const m = mockClient({ 'GET /units?limit=50': { items: [FIELD_UNIT], has_more: false, next_cursor: null }, 'GET /units/f1/field-profile': () => { throw new FarmRequestError('HTTP_500', '服务暂不可用', 500) } })
+  const m = mockClient({ 'GET /units?limit=200': { items: [FIELD_UNIT], has_more: false, next_cursor: null }, 'GET /units/f1/field-profile': () => { throw new FarmRequestError('HTTP_500', '服务暂不可用', 500) } })
   render(<FarmFieldRegistry client={m.client} company="org" permissions={permissions} />)
   const row = await screen.findByRole('button', { name: /荔枝一区/ })
   await waitFor(() => expect(row).toHaveTextContent('未读取'))
   expect(row).toHaveTextContent(/^荔枝一区未读取面积未填写/)
+})
+
+it('每页 20 块、按名称认数字排；作物只读眼前这一页；翻页不丢正在改的内容，点一下能回去', async () => {
+  const fields = Array.from({ length: 45 }, (_, index) => ({ ...FIELD_UNIT, unit_id: 'f' + (45 - index), name: `${45 - index}号地` }))
+  const m = mockClient({ 'GET /units?limit=200': { items: fields.slice(0, 30), has_more: true, next_cursor: 'n' }, 'GET /units?limit=200&cursor=n': { items: fields.slice(30), has_more: false, next_cursor: null }, ...Object.fromEntries(fields.map(row => [`GET /units/${row.unit_id}/field-profile`, { ...PROFILE, unit_id: row.unit_id }])) })
+  render(<FarmFieldRegistry client={m.client} company="org" permissions={permissions} />)
+  const read = () => m.calls.filter(call => call.key.endsWith('/field-profile')).map(call => call.key.split('/')[2])
+  await waitFor(() => expect(read()).toEqual(Array.from({ length: 20 }, (_, index) => 'f' + (index + 1))))
+  fireEvent.click(await screen.findByRole('button', { name: /^2号地 ?荔枝/ }))
+  fireEvent.change(await screen.findByLabelText('地块名称'), { target: { value: '改到一半' } })
+  fireEvent.click(screen.getByRole('button', { name: '第 3 页' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: /^45号地 ?荔枝/ })).toBeVisible())
+  expect(read()).not.toContain('f30')
+  expect(screen.getByLabelText('地块名称')).toHaveValue('改到一半')
+  fireEvent.click(screen.getByRole('button', { name: /^45号地/ }))
+  expect(screen.getByRole('alert')).toHaveTextContent('未保存')
+  fireEvent.click(screen.getByRole('button', { name: '回到这块地' }))
+  expect(await screen.findByRole('button', { name: /^2号地/ })).toBeVisible()
+  expect(screen.getByLabelText('地块名称')).toHaveValue('改到一半')
 })

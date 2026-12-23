@@ -99,7 +99,7 @@ async function selectCompany() {
 it.each([401, 403, 409])('补苗未知结果后再遇%d保留原内容；会话故障可重试，明确冲突可关闭', async status => {
   const bodies: Array<Record<string, unknown>> = []
   const calls = installFetch((path, init) => {
-    if (path.endsWith('/production/events') && init.method === 'POST') {
+    if (path.split('?')[0].endsWith('/production/events') && init.method === 'POST') {
       bodies.push(JSON.parse(String(init.body)))
       if (bodies.length === 1) return Promise.reject(new TypeError('保存后连接断开'))
       if (bodies.length === 2) return response({ reason_code: status === 401 ? 'AUTH_REQUIRED' : status === 409 ? 'VERSION_CONFLICT' : 'SCOPE_FORBIDDEN', message: '会话或授权变化' }, status)
@@ -140,7 +140,7 @@ it('更正补苗明确选择按实际时间匹配后提交null cycle_id，不保
   let submitted: Record<string, unknown> | undefined
   installFetch((path, init) => {
     if (path.endsWith('/bootstrap') && !path.endsWith('/auth/session/bootstrap')) return response({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'production.supplement', 'records.correct'] }, units: [unitA, unitB] })
-    if (path.endsWith('/production/events') && init.method !== 'POST') return response(page([{ record_id: 'original-supplement', event_type: 'SUPPLEMENT', occurred_at: original.occurred_at, unit_id: unitA.unit_id }]))
+    if (path.split('?')[0].endsWith('/production/events') && init.method !== 'POST') return response(page([{ record_id: 'original-supplement', event_type: 'SUPPLEMENT', occurred_at: original.occurred_at, unit_id: unitA.unit_id }]))
     if (path.endsWith('/records/original-supplement')) return response({ record: { record_id: 'original-supplement', record_kind: 'SUPPLEMENT' }, current_revision: { occurred_at: original.occurred_at, operation: 'CREATE' }, revision: 1, review_status: 'PENDING', payload: original, production_lines: [{ unit_id: unitA.unit_id, cycle_id: oldCycle.cycle_id }], allowed_actions: ['CORRECT'] })
     if (path.endsWith('/records/original-supplement/corrections') && init.method === 'POST') { submitted = JSON.parse(String(init.body)); return response({ record_id: 'original-supplement', revision: 2, effect_status: 'POSTED', review_status: 'PENDING' }) }
     if (path.endsWith('/overview-settings')) return response({ version: 0, metric_codes: [], metric_options: [] })
@@ -174,7 +174,7 @@ it.each([false, true])('更正补苗原时刻保持精度，明确改时才转�
   let submitted: Record<string, unknown> | undefined
   installFetch((path, init) => {
     if (path.endsWith('/bootstrap') && !path.endsWith('/auth/session/bootstrap')) return response({ ...bootstrap, member: { ...bootstrap.member, permissions: ['production.read', 'production.supplement', 'records.correct'] }, units: [unitA] })
-    if (path.endsWith('/production/events') && init.method !== 'POST') return response(page([{ record_id: 'precise-supplement', event_type: 'SUPPLEMENT', occurred_at: occurred, unit_id: unitA.unit_id }]))
+    if (path.split('?')[0].endsWith('/production/events') && init.method !== 'POST') return response(page([{ record_id: 'precise-supplement', event_type: 'SUPPLEMENT', occurred_at: occurred, unit_id: unitA.unit_id }]))
     if (path.endsWith('/records/precise-supplement')) return response({ record: { record_id: 'precise-supplement', record_kind: 'SUPPLEMENT' }, current_revision: { occurred_at: occurred, operation: 'CREATE' }, revision: 1, review_status: 'PENDING', payload: original, production_lines: [{ unit_id: unitA.unit_id, cycle_id: oldCycle.cycle_id }], allowed_actions: ['CORRECT'] })
     if (path.endsWith('/records/precise-supplement/corrections') && init.method === 'POST') { submitted = JSON.parse(String(init.body)); return response({ record_id: 'precise-supplement', revision: 2, effect_status: 'POSTED', review_status: 'PENDING' }) }
     if (path.endsWith('/overview-settings')) return response({ version: 0, metric_codes: [], metric_options: [] })

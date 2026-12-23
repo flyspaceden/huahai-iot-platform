@@ -42,6 +42,18 @@ describe('网页里分页的列表', () => {
     expect(names()).toHaveLength(10)
   })
 
+  it('打了星号的手机号：输入完整号码、后四位都找得到，看不见的几位不拿来对', () => {
+    const phones = Array.from({ length: 12 }, (_, index) => ({ ...rows[index], base: `139****00${10 + index}` }))
+    render(<Local data={phones} />)
+    const search = (value: string) => fireEvent.change(screen.getByLabelText('搜索塘'), { target: { value } })
+    search('13912340013')
+    expect(names()).toEqual(['4号塘'])
+    search('0015')
+    expect(names()).toEqual(['6号塘'])
+    search('13812340013')
+    expect(screen.getByText('没有符合条件的塘')).toBeInTheDocument()
+  })
+
   it('离开再回来接着原来的条件和页码；换公司从头开始；几条数据时不摆工具条和翻页条', () => {
     const first = render(<Local />)
     fireEvent.change(screen.getByLabelText('基地'), { target: { value: '东区' } })

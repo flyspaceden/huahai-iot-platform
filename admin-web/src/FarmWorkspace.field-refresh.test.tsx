@@ -44,7 +44,8 @@ it('新建地块后刷新 bootstrap.units：下方单元列表出现新地块，
   expect(await within(panel).findByText('地块已建好。')).toBeInTheDocument()
   await waitFor(() => expect(bootstrapReads).toBe(reads + 1))
   // 下方“管理组与采样位置”的单元列表里出现新地块
-  await waitFor(() => expect(screen.getAllByText('示例基地 / 一组 / 荔枝一区').length).toBeGreaterThan(0))
+  const list = within(screen.getByText('管理组与采样位置').closest('details')!)
+  await waitFor(() => expect(list.getByText('荔枝一区').closest('tr')).toHaveTextContent('示例基地 / 一组'))
   // 同一个地块面板（没有重挂），刚才的提示还在
   expect(screen.getByRole('region', { name: '地块' })).toBe(panel)
   expect(within(panel).getByText('地块已建好。')).toBeInTheDocument()

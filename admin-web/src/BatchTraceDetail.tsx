@@ -1,6 +1,7 @@
 import Identifier from './Identifier'
 import type { ReactNode } from 'react'
 import { collectionTime } from './collectionTime'
+import { ListFrame, useListView } from './design'
 import './batch-trace-detail.css'
 
 type Row = Record<string, unknown>
@@ -42,11 +43,17 @@ function Facts({ entries }: { entries: Array<[string, ReactNode]> }) {
   return <dl className="batch-trace-facts">{entries.map(([label, value], index) => <div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
 }
 
+/** 批次养得久了，来源、轮次、转塘都会很长：一页 10 条，少的时候和原来一样直接摆着。 */
+function Paged({ id, scope, label, items, children }: { id: string; scope: string; label: string; items: unknown[]; children: (item: unknown, index: number) => ReactNode }) {
+  const list = useListView(items.map((item, index) => ({ item, index })), { id: 'farm.batch.' + id, scope, size: 10 })
+  return <ListFrame list={list} label={label}><ul className="batch-trace-list">{list.rows.map(({ item, index }) => <li key={index}>{children(item, index)}</li>)}</ul></ListFrame>
+}
+
 export default function BatchTraceDetail({ value, names, timezones = {} }: { value: unknown; names: Map<string, string>; timezones?: Record<string, string> }) {
   const detail = row(value), batch = row(detail.batch), cycles = rows(detail.cycles), intakes = rows(detail.intakes), edges = rows(detail.edges), events = rows(detail.lifecycle_events), contexts = rows(detail.source_contexts)
   const name = (id: unknown) => names.get(text(id)) !== text(id) ? names.get(text(id)) : undefined
   const species = name(batch.species_id) || text(batch.species) || '鱼种未提供'
-  const batchCode = text(batch.batch_code)
+  const batchCode = text(batch.batch_code), scope = text(batch.batch_id)
   const title = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(batchCode) ? `${species}批次` : batchCode || '批次名称未提供'
   const time = (value: unknown, station = batch.station_id) => {
     if (!present(value)) return '未提供'
@@ -90,44 +97,44 @@ export default function BatchTraceDetail({ value, names, timezones = {} }: { val
     </section>
 
     <section aria-label="放养来源与供应商"><h3>放养来源与供应商</h3>
-      {intakes.length ? <><p className="batch-trace-note">含历次登记与更正前资料，有效性以对应作业记录为准。</p><ul className="batch-trace-list">{intakes.map((intake, index) => <li key={index}>
+      {intakes.length ? <><p className="batch-trace-note">含历次登记与更正前资料，有效性以对应作业记录为准。</p><Paged id="intakes" scope={scope} label="放养来源" items={intakes}>{item => { const intake = item as Row; return <>
         <header><strong>{term(intake.intake_kind, '放养方式待核对')}</strong><span>{time(intake.arrival_at, intake.station_id)}</span></header>
         <Facts entries={[
           ['供应商', text(intake.supplier_name) || '未填写'], ['来源凭据', text(intake.source_reference) || '未填写'],
           ...(present(intake.count ?? intake.count_value) ? [['记录数量', text(intake.count ?? intake.count_value)] as [string, ReactNode]] : []),
           ...(present(intake.weight_kg) ? [['记录重量（公斤）', text(intake.weight_kg)] as [string, ReactNode]] : []),
         ]} />
-      </li>)}</ul></> : <p>未取得放养来源记录。</p>}
+      </> }}</Paged></> : <p>未取得放养来源记录。</p>}
     </section>
 
     <section aria-label="各塘轮次"><h3>各塘轮次</h3>
-      {cycles.length ? <ul className="batch-trace-list">{cycles.map((cycle, index) => <li key={index}>
+      {cycles.length ? <Paged id="cycles" scope={scope} label="轮次" items={cycles}>{item => { const cycle = item as Row; return <>
         <header><strong>{pond(cycle)}</strong><span className={['CONFLICT', 'VOIDED'].includes(text(cycle.state)) ? 'batch-trace-warning' : 'batch-trace-status'}>{state(cycle.state, cycleStates)}</span></header>
         <Facts entries={[
           ['开始', time(cycle.opened_at, cycle.station_id)], ['结束', present(cycle.closed_at) ? time(cycle.closed_at, cycle.station_id) : cycle.state === 'OPEN' ? '尚未结束' : '未提供'],
           ['结束依据', present(cycle.close_record_id) ? '已关联结束作业，编号见内部关联资料' : cycle.state === 'OPEN' ? '尚无结束记录' : '未取得结束记录'],
         ]} />
         {Array.isArray(cycle.date_issue_codes) && cycle.date_issue_codes.length > 0 && <p className="batch-trace-warning">{cycle.date_issue_codes.map(code => term(code, '日期事项待核对')).join('；')}</p>}
-      </li>)}</ul> : <p>未取得养殖轮次。</p>}
+      </> }}</Paged> : <p>未取得养殖轮次。</p>}
     </section>
 
     <section aria-label="转塘关系"><h3>转塘关系</h3>
-      {edges.length ? <><p className="batch-trace-note">以下为历次转塘记录，包含更正前关系，不代表当前在塘存量。</p><ul className="batch-trace-list">{edges.map((edge, index) => <li key={index}>
+      {edges.length ? <><p className="batch-trace-note">以下为历次转塘记录，包含更正前关系，不代表当前在塘存量。</p><Paged id="edges" scope={scope} label="转塘记录" items={edges}>{item => { const edge = item as Row; return <>
         <div className="batch-trace-route"><strong>{cycleName(edge.from_cycle_id)}</strong><span aria-label="转入">→</span><strong>{cycleName(edge.to_cycle_id)}</strong></div>
         <p className="batch-trace-note">{time(edge.occurred_at, edge.station_id)}</p>
-      </li>)}</ul></> : <p>暂无转塘关系记录。</p>}
+      </> }}</Paged></> : <p>暂无转塘关系记录。</p>}
     </section>
 
     <section aria-label="结束与恢复依据"><h3>结束与恢复依据</h3>
       {latest ? <><strong>{term(latest.action)}</strong><p>{term(latest.reason_code, '变化原因待核对')}；{time(latest.occurred_at, latest.station_id)}</p></> : <p>{present(batch.last_lifecycle_event_id) ? '最近状态变化的依据未取得。' : '未记录批次结束或恢复事件。'}</p>}
       {events.length > 0 && <details><summary>结束与恢复历史（{events.length} 条{events.some(event => event.action === 'CLOSURE_CONFLICT') ? '，含冲突记录' : ''}）</summary>
-        <ul className="batch-trace-list">{events.map((event, index) => <li key={index}><strong>{term(event.action)}</strong><p>{term(event.reason_code, '变化原因待核对')}</p><p className="batch-trace-note">{time(event.occurred_at, event.station_id)}</p>{archiveValue(event.relevant_cycles, 'relevant_cycles')}</li>)}</ul>
+        <Paged id="events" scope={scope} label="结束与恢复历史" items={events}>{item => { const event = item as Row; return <><strong>{term(event.action)}</strong><p>{term(event.reason_code, '变化原因待核对')}</p><p className="batch-trace-note">{time(event.occurred_at, event.station_id)}</p>{archiveValue(event.relevant_cycles, 'relevant_cycles')}</> }}</Paged>
       </details>}
     </section>
 
     <details className="batch-trace-archive"><summary>来源版本与内部关联资料</summary>
       <p className="batch-trace-note">来源解释版本的结束不代表鱼已离塘；原始编号保留在各项资料中。</p>
-      {Object.entries(detail).map(([key, entry]) => <details key={key}><summary>{Object.hasOwn(labels, key) ? labels[key] : '其他资料'}{Array.isArray(entry) ? `（${entry.length} 条）` : ''}</summary>{archiveValue(entry, key)}</details>)}
+      {Object.entries(detail).map(([key, entry]) => <details key={key}><summary>{Object.hasOwn(labels, key) ? labels[key] : '其他资料'}{Array.isArray(entry) ? `（${entry.length} 条）` : ''}</summary>{Array.isArray(entry) && entry.length ? <Paged id={'archive.' + key} scope={scope} label={Object.hasOwn(labels, key) ? labels[key] : '其他资料'} items={entry}>{item => archiveValue(item, key)}</Paged> : archiveValue(entry, key)}</details>)}
       <a download="批次追溯原始资料.json" href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(value, null, 2))}>下载原始资料</a>
     </details>
   </div>

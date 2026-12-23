@@ -1,0 +1,23 @@
+/* 农事功能里的列表和折叠明细；只用 design/tokens.css 的令牌。 */
+.farm-section > h2 { margin-bottom: var(--sp-12); }
+.farm-row-actions { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); }
+.farm-cell-sub { display: block; color: var(--muted); font-size: var(--fs-12); }
+.farm-cell-warn { display: block; color: var(--crit-ink); font-size: var(--fs-12); }
+.farm-list-note { margin: 0 0 var(--sp-12); color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); }
+
+/* 一条一折：点开才看完整内容 */
+.farm-folds { border: 1px solid var(--line); border-radius: var(--r-10); overflow: hidden; }
+.farm-folds > details + details { border-top: 1px solid var(--line); }
+.farm-folds > details > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-12); padding: var(--sp-12) var(--sp-16); cursor: pointer; font-size: var(--fs-14); overflow-wrap: anywhere; }
+.farm-folds > details > summary::before { content: '›'; color: var(--muted); }
+.farm-folds > details[open] > summary::before { transform: rotate(90deg); }
+.farm-folds > details[open] > summary { background: var(--surface-sunken); }
+.farm-folds > details > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.farm-fold-body { padding: var(--sp-8) var(--sp-16) var(--sp-16); }
+.farm-detail-section { margin: var(--sp-20) 0; }
+.farm-detail-section > h3 { margin: 0 0 var(--sp-12); }
+
+/* 管理组：点一组，右边只列这一组 */
+.farm-structure > aside { max-height: 70vh; overflow-y: auto; }
+.farm-group-pick { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; }
+.farm-group-pick > .ds-btn:first-child { flex: 1 1 auto; justify-content: flex-start; }

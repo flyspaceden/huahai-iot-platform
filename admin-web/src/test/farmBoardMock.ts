@@ -82,7 +82,7 @@ function route(method: string, path: string): unknown {
   if (!path.startsWith(org)) return undefined
   const rest = path.slice(org.length)
   if (rest === '/bootstrap') return { organization: { organization_id: ORG, name: LONG_COMPANY }, member: { user_id: 'me', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_reviewer: true, permissions }, stations, groups: [], units, species: [{ species_id: 'sp-1', name: '南美白对虾' }, { species_id: 'sp-2', name: '草鱼' }], feed_products: [{ product_id: 'p-1', brand: '示例饲料', name: '膨化料 3 号' }] }
-  if (rest.startsWith('/pond-board/units/')) { const id = decodeURIComponent(rest.split('/')[3]); const card = cards.find(c => c.unit_id === id) ?? cards[0]; return { ...card, area_value: '8.5', area_unit: '亩', totals: card.cycle ? { stocked_count: '1300000', feed_kg: '48210.25', mortality_count: '13600', harvest_count: null, harvest_kg: '0' } : null, timeline: card.cycle ? timeline : [] } }
+  if (rest.startsWith('/pond-board/units/')) { const id = decodeURIComponent(rest.split('?')[0].split('/')[3]); const card = cards.find(c => c.unit_id === id) ?? cards[0]; if (/[?&]offset=/.test(rest)) { const items = card.cycle ? timeline : []; return { items, total: items.length, has_more: false, next_cursor: null } } return { ...card, area_value: '8.5', area_unit: '亩', totals: card.cycle ? { stocked_count: '1300000', feed_kg: '48210.25', mortality_count: '13600', harvest_count: null, harvest_kg: '0' } : null, timeline: card.cycle ? timeline : [] } }
   if (rest.startsWith('/pond-board/review-days')) return { items: reviewDays }
   if (rest.startsWith('/pond-board/unreconciled-feeds')) return { items: unreconciled }
   if (rest.startsWith('/pond-board')) return { date: '2026-11-18', items: cards }

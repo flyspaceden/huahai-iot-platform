@@ -3,9 +3,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { farmError, type FarmClient } from './api/farm'
 import type { FarmPage } from './farmTypes'
 import './farm-unit-registry.css'
-import { Button } from './design'
+import { Button, ListFrame, useListView } from './design'
+import { readAllUnits, unitFilters, unitOrder, unitSorts, useShowRow } from './farmUnitList'
+import { readDenied } from './qualityReportRead'
 
-type Unit = { unit_id: string; station_id: string; group_id: string; unit_type: string; name: string; code: string | null; code_aliases?: string[]; area_value: string | null; area_unit: string | null; status: string; version: number }
+type Unit = { unit_id: string; station_id: string; group_id: string; unit_type: string; name: string; code: string | null; code_aliases?: string[]; area_value: string | null; area_unit: string | null; status: string; version: number; created_at?: string }
 type Parents = { stations: { station_id: string; name: string }[]; groups: { group_id: string; station_id: string; name: string }[] }
 const validParents=(value:Parents)=>Array.isArray(value?.stations)&&Array.isArray(value?.groups)&&value.stations.every(row=>row&&typeof row.station_id==='string'&&!!row.station_id&&typeof row.name==='string')&&value.groups.every(row=>row&&typeof row.group_id==='string'&&!!row.group_id&&typeof row.station_id==='string'&&!!row.station_id&&typeof row.name==='string')
 type History = { revision_id: string; created_at: string; reason: string | null; previous_unit_version: number; unit_version: number; before_value: Record<string, unknown>; after_value: Record<string, unknown> }
@@ -15,9 +17,12 @@ const fields: Record<string, string> = { name: '名称', code: '塘号', area_va
 const label = (value: unknown) => value === 'ACTIVE' ? '在用' : value === 'INACTIVE' ? '停用' : value == null || value === '' ? '未填写' : String(value)
 const reasonCode = (error: unknown) => error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
 
+// 新塘保存后外层会重读资料、把这里整块重挂一次：记住刚加的是哪口，重挂后翻到它那一页
+let added: { company: string; unit: string; at: number } | null = null
+
 export default function FarmUnitRegistry({ client, company, permissions, timezones = {}, onPendingChange, onSaved, initialStationId, onCreateGroup, createdGroup, onGroupReadDenied }: { client: FarmClient; company: string; permissions: string[]; timezones?: Record<string, string>; initialStationId?:string; onCreateGroup?:(station:string)=>void; createdGroup?:{group_id:string;station_id:string}|null; onGroupReadDenied?:()=>void; onPendingChange?: (pending: boolean) => void; onSaved?: () => void }) {
-  const [rows, setRows] = useState<Unit[]>([]), [parents, setParents] = useState<Parents>({ stations: [], groups: [] })
-  const [cursor, setCursor] = useState<string | null>(null), [search, setSearch] = useState(''), [status, setStatus] = useState('ACTIVE')
+  const [rows, setRows] = useState<Unit[] | null>(null), [parents, setParents] = useState<Parents>({ stations: [], groups: [] })
+  const [readFailed, setReadFailed] = useState(''), [reload, setReload] = useState(0), [fresh, setFresh] = useState('')
   const [selected, setSelected] = useState<Unit | null>(null), [creating, setCreating] = useState(false), [draft, setDraft] = useState<Draft>(blank)
   const [history, setHistory] = useState<History[]>([]), [historyCursor, setHistoryCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [denied, setDenied] = useState(false), [conflict, setConflict] = useState(false), [uncertain, setUncertain] = useState(false)
@@ -31,27 +36,41 @@ export default function FarmUnitRegistry({ client, company, permissions, timezon
   activeCompany.current = company
   const path = (value: string) => client.organizationPath(company, value)
   const active = (ticket: number) => epoch.current === ticket && activeCompany.current === company
+  const parentLabel = (unit: Unit) => [parents.stations.find(station => station.station_id === unit.station_id)?.name, parents.groups.find(group => group.group_id === unit.group_id)?.name].filter(Boolean).join(' / ')
+  const list = useListView(rows && unitOrder(rows), {
+    id: 'farm.ponds', scope: company,
+    text: row => [row.name, row.code, ...row.code_aliases ?? [], parentLabel(row)],
+    filters: unitFilters<Unit>(parents), sorts: unitSorts<Unit>(), natural: '在用的在前',
+  })
+  const show = useShowRow(list, rows ?? [], row => row.unit_id)
   function failed(failure: unknown) {
     const code = reasonCode(failure); setError(farmError(failure))
     if (['AUTH_REQUIRED', 'SCOPE_FORBIDDEN'].includes(code)) { setDenied(true); setRows([]); setSelected(null); setParents({ stations: [], groups: [] }); setDraft(blank()); setHistory([]); setCreating(false); pending.current = null; setUncertain(false) }
   }
   useEffect(() => {
     const ticket = ++epoch.current; readEpoch.current++; lock.current = false; readLock.current = false; pending.current = null
-    setRows([]); setSelected(null); setDraft(blank()); setCreating(false); setHistory([]); setDenied(false); setError(''); setNotice(''); setBusy(false); setConflict(false); setUncertain(false)
+    setRows(null); setReadFailed(''); setFresh(''); setSelected(null); setDraft(blank()); setCreating(false); setHistory([]); setDenied(false); setError(''); setNotice(''); setBusy(false); setConflict(false); setUncertain(false)
     if (!permissions.some(code => ['structure.unit.read', 'structure.unit.create', 'structure.unit.update'].includes(code))) return
     readLock.current = true; setLoading(true)
     void Promise.all([
       client.request<Parents>(path('/pond-maps/options')),
-      permissions.includes('structure.unit.read') ? client.request<FarmPage<Unit>>(path('/units?limit=50')) : Promise.resolve({ items: [], has_more: false, next_cursor: null }),
-    ]).then(([nextParents, page]) => {
+      permissions.includes('structure.unit.read') ? readAllUnits<Unit>(query => client.request<FarmPage<Unit>>(path(query)), 'POND', () => active(ticket)) : Promise.resolve([]),
+    ]).then(([nextParents, ponds]) => {
       if (!active(ticket)) return
-      if (!validParents(nextParents) || !Array.isArray(page.items) || typeof page.has_more !== 'boolean' || (page.has_more && !page.next_cursor)) throw new Error('塘档案目录未完整读取，请刷新工作台。')
-      setParents(nextParents); setRows(page.items.filter(row => row.unit_type === 'POND')); setCursor(page.has_more ? page.next_cursor : null)
-    }).catch(failure => { if (active(ticket)) failed(failure) }).finally(() => { if (active(ticket)) { readLock.current = false; setLoading(false) } })
+      if (!validParents(nextParents)) throw new Error('塘档案目录未完整读取，请刷新工作台。')
+      setParents(nextParents); setRows(ponds)
+      if (added?.company === company && Date.now() - added.at < 60_000) { setFresh(added.unit); show(added.unit) }
+      added = null
+    }).catch(failure => {
+      if (!active(ticket)) return
+      // 看不了了：整块收起来；只是没读到：在列表的位置给“重试”
+      if (!permissions.includes('structure.unit.read') || readDenied(failure)) failed(failure)
+      setReadFailed(farmError(failure))
+    }).finally(() => { if (active(ticket)) { readLock.current = false; setLoading(false) } })
     return () => { epoch.current++; readEpoch.current++ }
     // 公司或认证客户端切换时丢弃原范围，写权限仍由接口再次验证。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, company, permissions])
+  }, [client, company, permissions, reload])
   const [groupReadRetry,setGroupReadRetry]=useState(0),[groupReadError,setGroupReadError]=useState('')
   const creationStation=parents.stations.find(row=>row.station_id===initialStationId)??(parents.stations.length===1?parents.stations[0]:undefined)
   const creationGroups=creationStation?parents.groups.filter(row=>row.station_id===creationStation.station_id):parents.groups
@@ -61,26 +80,17 @@ export default function FarmUnitRegistry({ client, company, permissions, timezon
     client.request<Parents>(path('/pond-maps/options')).then(next=>{if(!live||!active(ticket))return;if(!validParents(next))throw new Error('选项未完整读取');setParents(next);const targetStation=next.stations.find(row=>row.station_id===initialStationId)??(next.stations.length===1?next.stations[0]:undefined);const match=next.groups.find(row=>row.group_id===createdGroup.group_id&&row.station_id===createdGroup.station_id&&(!targetStation||row.station_id===targetStation.station_id));if(!match)throw new Error('新管理组选项尚未出现');setDraft(previous=>previous.group_id?previous:{...previous,group_id:match.group_id})}).catch(failure=>{if(live&&active(ticket)){setGroupReadError('管理组已创建，选项暂未读取，请重新读取选项。');if(['AUTH_REQUIRED','SCOPE_FORBIDDEN'].includes(reasonCode(failure))||failure&&typeof failure==='object'&&'status'in failure&&[401,403].includes(Number(failure.status))){failed(failure);onGroupReadDenied?.()}}})
     return()=>{live=false}
   },[createdGroup,groupReadRetry,client,company])
-  async function more() {
-    if (!cursor || busy || readLock.current || !canRead) return
-    const ticket = epoch.current, captured = cursor; readLock.current = true; setLoading(true)
-    try {
-      const page = await client.request<FarmPage<Unit>>(path('/units?limit=50&cursor=' + encodeURIComponent(captured)))
-      if (!active(ticket)) return
-      if (!Array.isArray(page.items) || (page.has_more && (!page.next_cursor || page.next_cursor === captured))) throw new Error('塘档案分页未完成，请重新读取。')
-      setRows(previous => [...previous, ...page.items.filter(row => row.unit_type === 'POND' && !previous.some(old => old.unit_id === row.unit_id))]); setCursor(page.has_more ? page.next_cursor : null)
-    } catch (failure) { if (active(ticket)) failed(failure) } finally { if (active(ticket)) { readLock.current = false; setLoading(false) } }
-  }
   async function open(unit: Unit, keepDraft = false) {
     if (lock.current || readLock.current || uncertain || !canRead) return
-    if (!keepDraft && selected?.unit_id !== unit.unit_id && dirty()) { setError('请先保存或放弃未保存的修改。'); return }
+    // 点的就是正在改的这口塘：不重读，免得把没保存的内容盖掉
+    if (!keepDraft && dirty()) { if (creating || selected?.unit_id !== unit.unit_id) setError('请先保存或放弃未保存的修改。'); return }
     const ticket = epoch.current, read = ++readEpoch.current, baseline = selected; readLock.current = true; setLoading(true); setError('')
     try {
       const next = await client.request<Unit>(path(`/units/${encodeURIComponent(unit.unit_id)}`))
       if (!active(ticket) || read !== readEpoch.current) return
       if (next.unit_id !== unit.unit_id || next.unit_type !== 'POND' || !Number.isSafeInteger(next.version)) throw new Error('塘档案回执不完整，请重试。')
       setSelected(next); setCreating(false); setConflict(false); setHistory([]); setHistoryCursor(null)
-      setRows(previous => previous.map(row => row.unit_id === next.unit_id ? next : row))
+      setRows(previous => previous && previous.map(row => row.unit_id === next.unit_id ? next : row))
       setDraft(previous => {
         const nextDraft = { code: next.code || '', name: next.name, area_value: next.area_value || '', area_unit: next.area_unit || '', group_id: next.group_id, reason: '' }
         if (!keepDraft || !baseline) return nextDraft
@@ -114,7 +124,8 @@ export default function FarmUnitRegistry({ client, company, permissions, timezon
       if (!active(ticket)) return
       if (!next.unit_id || next.unit_type !== 'POND' || !Number.isSafeInteger(next.version) || (frozen.method === 'PATCH' && next.unit_id !== frozen.path.split('/').pop())) throw new Error('保存回执尚未确认，请继续确认原请求。')
       pending.current = null; setUncertain(false); setConflict(false); setCreating(false); setSelected(next); setHistory([]); setHistoryCursor(null)
-      setRows(previous => previous.some(row => row.unit_id === next.unit_id) ? previous.map(row => row.unit_id === next.unit_id ? next : row) : [next, ...previous])
+      setRows(previous => previous?.some(row => row.unit_id === next.unit_id) ? previous.map(row => row.unit_id === next.unit_id ? next : row) : [next, ...previous ?? []])
+      if (frozen.method === 'POST') { added = { company, unit: next.unit_id, at: Date.now() }; setFresh(next.unit_id); show(next.unit_id) }
       setDraft({ code: next.code || '', name: next.name, area_value: next.area_value || '', area_unit: next.area_unit || '', group_id: next.group_id, reason: '' })
       setNotice(next.status === 'INACTIVE' ? '塘已停用，历史与关联保留。' : '塘档案已保存。')
       saved = true
@@ -161,16 +172,17 @@ export default function FarmUnitRegistry({ client, company, permissions, timezon
     if (creating) setCreating(false)
     setError(''); setNotice('未保存的修改已放弃。')
   }
-  if (!permissions.some(code => ['structure.unit.read', 'structure.unit.create', 'structure.unit.update'].includes(code))) return null
   const historyTime = (value: string) => { const date = new Date(value), zone = selected && timezones[selected.station_id]; if (!Number.isFinite(date.getTime())) return '时间未提供'; try { return zone ? new Intl.DateTimeFormat('zh-CN', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(date) + (' ' + timeZoneLabel(zone)) : date.toISOString().replace('T', ' ').slice(0, 19) + ' 协调世界时' } catch { return date.toISOString() } }
-  const parentLabel = (unit: Unit) => [parents.stations.find(station => station.station_id === unit.station_id)?.name, parents.groups.find(group => group.group_id === unit.group_id)?.name].filter(Boolean).join(' / ')
-  const listed = rows.filter(row => (!status || row.status === status) && (row.name + ' ' + (row.code || '') + ' ' + (row.code_aliases || []).join(' ') + ' ' + parentLabel(row)).toLowerCase().includes(search.trim().toLowerCase()))
+  if (!permissions.some(code => ['structure.unit.read', 'structure.unit.create', 'structure.unit.update'].includes(code))) return null
+  const away = selected && dirty() && !list.rows.some(row => row.unit_id === selected.unit_id)
   return <section className="farm-section unit-registry" aria-label="塘档案管理"><header><h2>塘档案</h2>{canCreate && <Button variant="primary" disabled={busy || uncertain || loading} onClick={() => { if (dirty()) { setError('请先保存或放弃未保存的修改。'); return } readEpoch.current++; setCreating(true); setSelected(null); setDraft(blank()); setHistory([]); setConflict(false); setError(''); setNotice('') }}>新增塘</Button>}</header>
-    {error && <p className="form-error" role="alert">{error}</p>}{notice && <p className="farm-notice" role="status">{notice}</p>}{loading && <p role="status">正在读取塘档案…</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}{notice && <p className="farm-notice" role="status">{notice}</p>}{loading && (rows || !canRead) && <p role="status">正在读取塘档案…</p>}
     {uncertain && <Button disabled={busy} onClick={() => { if (pending.current) void send(pending.current) }}>继续确认原请求</Button>}
-    <div className="unit-registry-layout"><div><div className="unit-registry-filter"><input aria-label="搜索塘档案" placeholder="搜索塘号或名称" value={search} onChange={event => setSearch(event.target.value)} /><select aria-label="塘档案状态" value={status} onChange={event => setStatus(event.target.value)}><option value="ACTIVE">在用</option><option value="INACTIVE">停用</option><option value="">全部</option></select></div>
-      {listed.map(unit => <button className={'unit-registry-row ' + (selected?.unit_id === unit.unit_id ? 'selected' : '')} key={unit.unit_id} disabled={!canRead || busy || uncertain || loading} onClick={() => { void open(unit) }}><span><strong>{unit.code || unit.name}</strong>{!!unit.code_aliases?.length && <small>（旧号：{unit.code_aliases.join('、')}）</small>}<span style={{ display: 'block' }}>{parentLabel(unit)}</span></span><span>{unit.area_value ? `${unit.area_value} ${unit.area_unit || ''}` : '面积未填写'}</span><em>{unit.status === 'ACTIVE' ? '在用' : '停用'}</em></button>)}
-      {!loading && !listed.length && <p>{cursor ? '当前列表未找到塘，可继续读取。' : '暂无符合条件的塘。'}</p>}{cursor && <Button disabled={loading || busy || uncertain} onClick={() => { void more() }}>更多塘档案</Button>}</div>
+    <div className={'unit-registry-layout' + (creating || selected ? '' : ' is-solo')}><div>
+      {away && <p className="unit-registry-away" role="status"><span>{selected.code || selected.name} 有 1 处没保存</span><Button size="sm" onClick={() => show(selected.unit_id)}>回到这口塘</Button></p>}
+      {(canRead || !!rows?.length) && <ListFrame list={{ ...list, failed: readFailed || undefined, retry: () => { if (dirty()) setError('请先保存或放弃未保存的修改。'); else setReload(value => value + 1) } }} label="塘档案" unit="口" search="塘号、旧号、名称" sortable empty="还没有塘">
+        {list.rows.map(unit => <button type="button" className={'unit-registry-row ' + ((selected?.unit_id ?? fresh) === unit.unit_id ? 'selected' : '')} key={unit.unit_id} disabled={!canRead || busy || uncertain || loading} onClick={() => { void open(unit) }}><span><strong>{unit.code || unit.name}</strong>{!!unit.code_aliases?.length && <small>（旧号：{unit.code_aliases.join('、')}）</small>}<span style={{ display: 'block' }}>{parentLabel(unit)}</span></span><span>{unit.area_value ? `${unit.area_value} ${unit.area_unit || ''}` : '面积未填写'}</span><em>{unit.status === 'ACTIVE' ? '在用' : '停用'}</em></button>)}
+      </ListFrame>}</div>
       {(creating || selected) && <form onSubmit={save} className="unit-registry-editor"><h3>{creating ? '新增塘' : `${selected?.code || selected?.name} · ${selected?.status === 'ACTIVE' ? '在用' : '停用'}`}</h3><fieldset disabled={busy || uncertain || loading || conflict || (!creating && !canEdit)}>
         <label>塘号<input aria-label="塘号" value={draft.code} maxLength={64} onChange={event => setDraft({ ...draft, code: event.target.value })} /></label><label>名称<input aria-label="塘名称" placeholder="默认按塘号命名" value={draft.name} maxLength={200} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
         <label>面积<input aria-label="塘面积" inputMode="decimal" value={draft.area_value} onChange={event => setDraft({ ...draft, area_value: event.target.value })} /></label><label>单位<select aria-label="塘面积单位" value={draft.area_unit} onChange={event => setDraft({ ...draft, area_unit: event.target.value })}><option value="">请选择</option>{['亩', '平方米', '公顷'].map(unit => <option key={unit}>{unit}</option>)}</select></label>
