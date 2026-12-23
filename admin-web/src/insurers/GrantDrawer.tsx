@@ -94,7 +94,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const datesValid = DATE.test(draft.valid_from) && DATE.test(draft.valid_until)
   const orderError = datesValid && draft.valid_until < draft.valid_from ? '结束日期要晚于开始日期。' : ''
   const canSave = Boolean(draft.organization_id && options && picked > 0 && datesValid && !orderError && !busy)
-  const summary = options && options.organization.id === draft.organization_id ? grantSummary(insurer.name, draft, shown, catalog) : '请先勾选要给看的基地或塘。'
+  const summary = options && options.organization.id === draft.organization_id ? grantSummary(insurer.name, draft, shown, catalog, MANY) : { text: '请先勾选要给看的基地或塘。' }
 
   async function save() {
     if (!canSave) return
@@ -123,7 +123,10 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const presetOn = (categories: readonly string[]) => sameSet(withCamera(codes.filter(code => categories.includes(code) || required.includes(code))), draft.categories)
   const footer = (
     <>
-      <p className="ins-summary" role="status" tabIndex={picked > MANY ? 0 : undefined}>{summary}</p>
+      <div className="ins-summary">
+        <p role="status">{summary.text}</p>
+        {summary.names && <p className="ins-summary__names" tabIndex={0} aria-label="勾着的塘">{summary.names}</p>}
+      </div>
       {error && <p className="ins-error" role="alert">{error}</p>}
       <Button onClick={onClose} disabled={busy}>取消</Button>
       <Button variant="primary" onClick={() => void save()} disabled={!canSave} loading={busy}>保存授权</Button>

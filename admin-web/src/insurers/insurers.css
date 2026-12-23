@@ -156,15 +156,14 @@ button.ins-tree__head:focus-visible { outline: 2px solid var(--focus-ring); outl
 .ins-dates .ds-field { flex: 0 1 180px; min-width: 150px; }
 .ins-summary {
   flex: 1 0 100%;
-  margin: 0;
   padding: var(--sp-8) var(--sp-12);
   border-radius: var(--r-6);
   background: var(--accent-weak);
   color: var(--accent-strong);
   overflow-wrap: anywhere;
-  max-height: 6.5em;
-  overflow-y: auto;
 }
+.ins-summary p { margin: 0; }
+.ins-summary__names { max-height: 4.5em; margin-top: var(--sp-4); overflow-y: auto; font-size: var(--fs-12); }
 .ds-overlay__foot .ins-error { flex: 1 0 100%; }
 
 /* —— 按塘看 —— */

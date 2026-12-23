@@ -174,9 +174,10 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
       {drawer && (
         <GrantDrawer key={drawer.serial} open insurer={insurer} grant={drawer.grant} catalog={catalog}
           onClose={() => setDrawer(null)}
-          onSaved={() => {
-            // 新建的排在最前：清掉条件回到第一页，让人看得到；修改的留在原来的位置
+          onSaved={saved => {
+            // 新建的排在最前：清掉条件回到第一页，让人看得到；修改的留在原来的位置，改了日期换到另一边的说一声
             if (!drawer.grant) { setPicked(null); list.clear(); list.setSort(null) }
+            else if (lifeOf(saved) !== lifeOf(drawer.grant)) setNotice(`${saved.organization.name}：授权已改好，现在在“${lifeOf(saved) === 'live' ? '还有效' : '到期 / 已收回'}”里`)
             setDrawer(null); setView('list'); reload()
           }} />
       )}

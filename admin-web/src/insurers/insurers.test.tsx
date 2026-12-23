@@ -483,6 +483,19 @@ it('授权默认只看还有效的，到期和已收回的带数量、能切过�
   expect(await screen.findByRole('article', { name: /老公司/ })).toBeVisible()
 })
 
+it('把过期的授权改回有效：说明换到了哪一边', async () => {
+  const expired: Grant = { ...grant, grant_id: 'g9', organization: { id: 'o1', name: '华海公司' }, state: 'EXPIRED', expires_in_days: null }
+  serve([{ ...grant, organization: { id: 'x', name: '别的公司' } }, expired])
+  mutate.mockResolvedValue({ ...expired, state: 'ACTIVE', expires_in_days: 300, version: 4 })
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('radio', { name: /到期 \/ 已收回/ }))
+  fireEvent.click(within(screen.getByRole('article', { name: /华海公司/ })).getByRole('button', { name: '修改' }))
+  const drawer = await screen.findByRole('dialog', { name: '修改授权 · 保险公司甲' })
+  await within(drawer).findByRole('checkbox', { name: '3 号塘' })
+  await act(async () => { fireEvent.click(within(drawer).getByRole('button', { name: '保存授权' })) })
+  expect(await screen.findByText('华海公司：授权已改好，现在在“还有效”里')).toBeVisible()
+})
+
 it('按塘看：同一个基地跨页时标题照样在', () => {
   const units = Array.from({ length: 25 }, (_, i) => ({ unit_id: `u${i}`, name: `${i + 1} 号塘`, unit_type: 'POND', active: ['PROFILE'], pending: [], valid_until: '2027-11-16' }))
   render(<GrantMatrix catalog={BUILTIN_CATALOG} groups={[{ organization: { id: 'o1', name: '华海公司' }, station: { station_id: 's1', name: '示例基地' }, units }]} />)

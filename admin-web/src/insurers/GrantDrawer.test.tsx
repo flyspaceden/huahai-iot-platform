@@ -128,6 +128,26 @@ it('搜索、全选搜到的、折叠、只看已选都不会多带或少带一�
   expect(mutate.mock.calls[0][2].scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: ['东1', '西3', '西20'] })
 })
 
+it('全选某个基地只选那个基地的；勾得多时先说数量、数据和日期，塘名另外列', async () => {
+  read.mockImplementation(async () => manyUnits)
+  render(<GrantDrawer open insurer={{ insurer_id: 'i1', name: '保险公司甲' }} grant={{ ...grant, scope: { mode: 'UNITS', stations: [], units: [] } }} catalog={BUILTIN_CATALOG} onClose={() => {}} onSaved={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: /^西基地/ }))
+  fireEvent.click(screen.getByRole('button', { name: '全选西基地的 20 口塘' }))
+  expect(screen.getByText(/^保险公司甲 可以看 华海公司 的 20 口塘；数据：.+；2026-11-17 至 2027-11-16。$/)).toBeVisible()
+  expect(screen.getByLabelText('勾着的塘')).toHaveTextContent(/^西基地：西 1 号塘、.+、西 20 号塘$/)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存授权' })) })
+  expect(mutate.mock.calls[0][2].scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: manyUnits.stations[1].units.map(unit => unit.unit_id) })
+})
+
+it('养殖公司后一页没读到：说没读到，不拿一部分当全部', async () => {
+  const first = '/organizations?status=ACTIVE&limit=200'
+  cursors[first] = 'c/2'
+  read.mockImplementation(async (path: string) => { if (path !== first) throw new Error('断网'); return [{ organization_id: 'o1', name: '养殖公司 1', status: 'ACTIVE', business_type: 'AQUACULTURE' }] })
+  render(<GrantDrawer open insurer={{ insurer_id: 'i1', name: '保险公司甲' }} grant={null} catalog={BUILTIN_CATALOG} onClose={() => {}} onSaved={() => {}} />)
+  expect(await screen.findByText('养殖公司没有读到')).toBeVisible()
+  expect(screen.queryByText('养殖公司 1')).toBeNull()
+})
+
 it('养殖公司读完所有页，能搜；换公司后原来勾的塘不带过去', async () => {
   const first = '/organizations?status=ACTIVE&limit=200', second = `${first}&cursor=c%2F2`
   const company = (n: number) => ({ organization_id: `o${n}`, name: `养殖公司 ${n}`, status: 'ACTIVE', business_type: 'AQUACULTURE' })

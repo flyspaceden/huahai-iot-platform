@@ -63,11 +63,25 @@ export function draftScope(draft: Pick<GrantBody, 'scope'>, options: GrantOption
   }
 }
 
-/** 抽屉底部的一句话总结；还没勾范围时提示先勾。 */
-export function grantSummary(insurerName: string, draft: GrantBody, options: GrantOptions | ScopeOptions | null, catalog: Catalog): string {
-  const scope = draftScope(draft, options)
-  if (!options || (scope.mode === 'STATIONS' ? scope.stations.length : scope.units.length) === 0) return '请先勾选要给看的基地或塘。'
-  return `${insurerName} 可以看 ${options.organization.name} 的 ${scopeText({ scope })}；数据：${presetLabel(draft.categories, catalog)}；${draft.valid_from} 至 ${draft.valid_until}。`
+/** 勾得多时先说有多少。 */
+function scopeCount(scope: Grant['scope']): string {
+  if (scope.mode === 'STATIONS') return `${scope.stations.length} 个基地（整个基地）`
+  const bases = new Set(scope.units.map(unit => unit.station_id)).size
+  return `${bases > 1 ? `${bases} 个基地的 ` : ''}${scope.units.length} ${scope.units.every(unit => unit.unit_type === 'POND') ? '口塘' : '个塘和地块'}`
+}
+
+/**
+ * 抽屉底部的一句话总结；还没勾范围时提示先勾。
+ * 超过 few 个时名字另放 names：几十个塘名排在前面，看哪些数据、到哪天就被挤得看不见了。
+ */
+export function grantSummary(insurerName: string, draft: GrantBody, options: GrantOptions | ScopeOptions | null, catalog: Catalog, few: number): { text: string; names?: string } {
+  const scope = draftScope(draft, options), count = scope.mode === 'STATIONS' ? scope.stations.length : scope.units.length
+  if (!options || count === 0) return { text: '请先勾选要给看的基地或塘。' }
+  const names = scopeText({ scope }), many = count > few
+  return {
+    text: `${insurerName} 可以看 ${options.organization.name} 的 ${many ? scopeCount(scope) : names}；数据：${presetLabel(draft.categories, catalog)}；${draft.valid_from} 至 ${draft.valid_until}。`,
+    ...(many && { names }),
+  }
 }
 
 const parseDay = (value: string) => {
