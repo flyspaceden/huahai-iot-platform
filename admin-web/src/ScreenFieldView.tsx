@@ -115,7 +115,7 @@ function BaseFields({ field, pending }: { field: ScreenFieldSnapshot | null; pen
       : field.module_status.nutrients === 'FORBIDDEN' ? <p className="command-empty">当前无权查看化验数据</p>
       : !field.base_fields.length ? <p className="command-empty">本基地暂无可显示的地块</p>
       : <div className="sf-table-wrap"><table className="sf-table">
-        <thead><tr><th scope="col">地块</th><th scope="col">速效氮</th><th scope="col">速效磷</th><th scope="col">速效钾</th></tr></thead>
+        <thead><tr><th scope="col">地块</th><th scope="col">碱解氮</th><th scope="col">有效磷</th><th scope="col">速效钾</th></tr></thead>
         <tbody>{field.base_fields.map(row => <tr key={row.unit_id} className={row.selected ? 'is-selected' : undefined} aria-current={row.selected || undefined}>
           <th scope="row">{row.name}{row.crop_name && <small>{row.crop_name}</small>}</th>
           <td><BaseValue value={row.N} /></td><td><BaseValue value={row.P} /></td><td><BaseValue value={row.K} /></td>
