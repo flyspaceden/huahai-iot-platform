@@ -7,12 +7,16 @@ service contracts.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
+from zoneinfo import ZoneInfo
 
 from huahai_iot.advice import AdviceSeverity, AdviceStatus, DataQuality
 from huahai_iot.feeding import FeedingFactors, FeedingPlanStatus
+
+CHINA = ZoneInfo("Asia/Shanghai")
 
 
 class SystemRole(StrEnum):
@@ -972,6 +976,57 @@ class SecurityAuditEvent:
     station_id: str | None = None
     remote_address: str | None = None
     user_agent_hash: str | None = None
+
+    @property
+    def action_name(self) -> str:
+        """有些写操作存成“动作|接口地址”：只认前面的动作名，中文名和筛选才对得上。"""
+        return self.action.partition("|")[0]
+
+
+@dataclass(frozen=True, slots=True)
+class AuditEventFilter:
+    """系统审计的可见范围和筛选。范围由接口按登录人判断，没给就什么都看不到。"""
+
+    can_see_organization: Callable[[str], bool]
+    platform: bool = False
+    stations: frozenset[str] | None = frozenset()  # None 表示不受基地限制
+    organization_id: str | None = None
+    station_id: str | None = None
+    action: str | None = None
+    result: str | None = None
+    actor: str | None = None
+    q: str = ""
+    date_from: date | None = None
+    date_to: date | None = None
+    oldest_first: bool = False
+
+    def page(
+        self, events: list[SecurityAuditEvent], limit: int, offset: int
+    ) -> tuple[list[SecurityAuditEvent], int]:
+        """在读出来的全部记录（最近的在前）里筛选、切页；和库里的 admin_rpc.page_audit_events 是同一套条件。"""
+        wanted = self.q.casefold()
+        found = [
+            event
+            for event in events
+            if (self.organization_id is None or event.organization_id == self.organization_id)
+            and (self.station_id is None or event.station_id == self.station_id)
+            and (self.action is None or event.action_name == self.action)
+            and (self.result is None or event.result == self.result)
+            and (self.actor is None or event.actor_hint == self.actor)
+            and (self.date_from is None or event.occurred_at.astimezone(CHINA).date() >= self.date_from)
+            and (self.date_to is None or event.occurred_at.astimezone(CHINA).date() <= self.date_to)
+            and (not wanted or any(wanted in (text or "").casefold() for text in (
+                event.actor_hint, event.action, event.target_hint, event.reason_code, event.trace_id)))
+            and (
+                self.platform
+                if event.organization_id is None
+                else self.can_see_organization(event.organization_id)
+                and (self.stations is None or event.station_id in self.stations)
+            )
+        ]
+        if self.oldest_first:
+            found.reverse()
+        return found[offset : offset + limit], len(found)
 
 
 ROLE_DESCRIPTIONS: dict[SystemRole, tuple[str, tuple[str, ...]]] = {

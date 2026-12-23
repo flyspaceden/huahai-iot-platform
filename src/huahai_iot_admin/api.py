@@ -13,7 +13,6 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
-from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -35,6 +34,7 @@ from .metadata_repository import MetadataRepositoryError, WriteCommand
 from .models import (
     AdminSession,
     AdminUser,
+    AuditEventFilter,
     ManagedUserRecord,
     MfaChallenge,
     OrganizationRecord,
@@ -68,7 +68,6 @@ from .security import (
 )
 
 API_PREFIX = "/api/iot/admin/v1"
-CHINA = ZoneInfo("Asia/Shanghai")
 SESSION_COOKIE = "__Host-huai_admin_session"
 MFA_COOKIE = "__Host-huai_admin_mfa"
 # 保险电脑账号能用的全部带会话接口（登录本身不带会话、不经 require_session）：其余一律 INSURER_SCREEN_ONLY
@@ -1915,42 +1914,25 @@ def create_admin_app(
         # 总数放在响应头 X-Total-Count：正文一直是数组，旧页面和小程序照常读
         require_global_auditor(request, principal)
 
-        def named(event):  # 有些写操作存成“动作|接口地址”：只认前面的动作名，中文名和筛选才对得上
-            return event.action.partition("|")[0]
-
-        wanted = (q or "").strip().casefold()
-        events = [
-            event
-            for event in repo.list_audit_events()
-            if (organization_id is None or event.organization_id == organization_id)
-            and (action is None or named(event) == action)
-            and (result is None or event.result == result)
-            and (actor is None or event.actor_hint == actor)
-            and (date_from is None or event.occurred_at.astimezone(CHINA).date() >= date_from)
-            and (date_to is None or event.occurred_at.astimezone(CHINA).date() <= date_to)
-            and (not wanted or any(wanted in (text or "").casefold() for text in (
-                event.actor_hint, event.action, event.target_hint, event.reason_code, event.trace_id)))
-            and (station_id is None or event.station_id == station_id)
-            and (
-                (event.organization_id is None and principal.user.has_global_read_scope)
-                or (event.organization_id is not None and can_access_organization(principal.user, event.organization_id)
-                    and (not principal.user.has_station_scope_limit or event.station_id in principal.user.station_scopes))
-            )
-        ]
-        if oldest_first:
-            events.reverse()
+        user = principal.user
+        events, total = repo.page_audit_events(
+            AuditEventFilter(
+                can_see_organization=lambda org: can_access_organization(user, org),
+                platform=user.has_global_read_scope,
+                stations=frozenset(user.station_scopes) if user.has_station_scope_limit else None,
+                organization_id=organization_id, station_id=station_id, action=action, result=result, actor=actor,
+                q=(q or "").strip(), date_from=date_from, date_to=date_to, oldest_first=oldest_first,
+            ),
+            limit=limit, offset=offset,
+        )
         response = _success(
             request,
             [
-                {
-                    **asdict(event),
-                    "action": named(event),
-                    "occurred_at": event.occurred_at.isoformat(),
-                }
-                for event in events[offset : offset + limit]
+                {**asdict(event), "action": event.action_name, "occurred_at": event.occurred_at.isoformat()}
+                for event in events
             ],
         )
-        response.headers["X-Total-Count"] = str(len(events))
+        response.headers["X-Total-Count"] = str(total)
         return response
 
     install_phase2_routes(

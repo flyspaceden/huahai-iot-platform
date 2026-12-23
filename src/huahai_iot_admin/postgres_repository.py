@@ -32,6 +32,7 @@ from .metadata_repository import MetadataRepositoryError, WriteCommand, WriteRes
 from .models import (
     AdminSession,
     AdminUser,
+    AuditEventFilter,
     ChangeRequestRecord,
     ChangeRequestReview,
     ChangeRequestStatus,
@@ -1717,24 +1718,56 @@ class _PostgresAdminCore:
         )
 
     def list_audit_events(self) -> list[SecurityAuditEvent]:
-        values = self._protected_rpc("audit.read", "SELECT admin_rpc.list_audit_events()")
-        return [
-            SecurityAuditEvent(
-                event_id=str(value["event_id"]),
-                trace_id=str(value.get("trace_id") or ""),
-                actor_hint=value.get("actor_hint"),
-                action=str(value["action"]),
-                target_hint=value.get("target_hint"),
-                result=str(value.get("result") or "RECORDED"),
-                reason_code=str(value["reason_code"]),
-                occurred_at=_dt(value["occurred_at"]),
-                organization_id=(str(value["organization_id"]) if value.get("organization_id") else None),
-                station_id=str(value["station_id"]) if value.get("station_id") else None,
-                remote_address=value.get("remote_address"),
-                user_agent_hash=value.get("user_agent_hash"),
+        return [_audit_event(value) for value in
+                self._protected_rpc("audit.read", "SELECT admin_rpc.list_audit_events()")]
+
+    def page_audit_events(
+        self, wanted: AuditEventFilter, *, limit: int, offset: int
+    ) -> tuple[list[SecurityAuditEvent], int]:
+        """只读要看的那一页（迁移 156）；库里还没有这两个函数时，照旧整表读出来再切页。"""
+        if "\0" in "".join(filter(None, (wanted.organization_id, wanted.station_id, wanted.action,
+                                         wanted.result, wanted.actor, wanted.q))):
+            return [], 0  # 库里存不了这个字符，不可能有
+        try:
+            organizations = self._protected_rpc("audit.read", "SELECT admin_rpc.audit_event_organizations()")
+            found = self._protected_rpc(
+                "audit.read",
+                "SELECT admin_rpc.page_audit_events(%s,%s,%s)",
+                (Jsonb({
+                    "platform": wanted.platform,
+                    # 逐家核对权限要查库：选定了一家就只核对它
+                    "organizations": [org for org in organizations
+                                      if wanted.organization_id in (None, org) and wanted.can_see_organization(org)],
+                    "stations": None if wanted.stations is None else sorted(wanted.stations),
+                    "organization_id": wanted.organization_id, "station_id": wanted.station_id,
+                    "action": wanted.action, "result": wanted.result, "actor": wanted.actor, "q": wanted.q,
+                    "date_from": wanted.date_from and wanted.date_from.isoformat(),
+                    "date_to": wanted.date_to and wanted.date_to.isoformat(),
+                    "oldest_first": wanted.oldest_first,
+                }), limit, offset),
             )
-            for value in values
-        ]
+        except MetadataRepositoryError as error:
+            if not isinstance(error.__cause__, psycopg.errors.UndefinedFunction):
+                raise
+            return wanted.page(self.list_audit_events(), limit, offset)
+        return [_audit_event(value) for value in found["items"]], found["total"]
+
+
+def _audit_event(value: dict[str, Any]) -> SecurityAuditEvent:
+    return SecurityAuditEvent(
+        event_id=str(value["event_id"]),
+        trace_id=str(value.get("trace_id") or ""),
+        actor_hint=value.get("actor_hint"),
+        action=str(value["action"]),
+        target_hint=value.get("target_hint"),
+        result=str(value.get("result") or "RECORDED"),
+        reason_code=str(value["reason_code"]),
+        occurred_at=_dt(value["occurred_at"]),
+        organization_id=(str(value["organization_id"]) if value.get("organization_id") else None),
+        station_id=str(value["station_id"]) if value.get("station_id") else None,
+        remote_address=value.get("remote_address"),
+        user_agent_hash=value.get("user_agent_hash"),
+    )
 
 
 class PostgresPhase2Repository(_PostgresAdminCore):
