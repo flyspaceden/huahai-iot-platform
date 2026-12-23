@@ -98,3 +98,19 @@ it('地块化验缺日期被拒时，显示后端给的提示', async () => {
   expect(await screen.findByText('地块的土壤化验要填采样日期或报告日期')).toBeInTheDocument()
   expect(h.props.onSaved).not.toHaveBeenCalled()
 })
+
+it('塘口很多时能搜、能全选符合条件的；搜索不丢已选，只看已选写出总数，保存全部已选', async () => {
+  uploadName = '其他说明.pdf'
+  const h = harness(), units = Array.from({ length: 30 }, (_, i) => ({ ...options.unit_options[0], unit_type: 'POND', unit_id: id(100 + i), name: i + 1 + '号塘', base_name: i < 20 ? '海湾基地' : '山地基地' }))
+  render(<QualityLabV2Editor {...h.props} options={{ ...options, unit_options: units }} />)
+  fireEvent.click(screen.getByRole('radio', { name: '其他资料' })); fireEvent.click(screen.getByRole('button', { name: '选择原件' }))
+  const box = within(screen.getByRole('group', { name: '所属塘口或地块' }))
+  fireEvent.click(box.getByRole('checkbox', { name: '塘口 · 海湾基地 / 1号塘' }))
+  fireEvent.change(box.getByRole('searchbox'), { target: { value: '山地' } })
+  expect(box.getAllByRole('checkbox')).toHaveLength(10)
+  fireEvent.click(box.getByRole('button', { name: '全选符合条件的（10）' }))
+  fireEvent.change(box.getByRole('searchbox'), { target: { value: '' } })
+  fireEvent.click(box.getByRole('button', { name: '只看已选（11）' })); expect(box.getAllByRole('checkbox')).toHaveLength(11)
+  fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); await waitFor(() => expect(h.props.onSaved).toHaveBeenCalledOnce())
+  expect(h.request.mock.calls.find(([, method]) => method === 'POST')![2].unit_ids).toHaveLength(11)
+})
