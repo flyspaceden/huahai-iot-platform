@@ -1,13 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { ListFrame, Table, forgetListPlaces, timeRange, useListView, useServerList, type ServerQuery, type TableColumn } from './index'
+import { ListFrame, Table, compareValues, forgetListPlaces, timeRange, useListView, useServerList, type ServerQuery, type TableColumn } from './index'
 
 interface Row { id: string; name: string; base: string; kg: number | null }
 const rows: Row[] = Array.from({ length: 45 }, (_, index) => ({ id: `r${index + 1}`, name: `${index + 1}号塘`, base: index % 3 ? '东区' : '西区', kg: index === 0 ? null : index }))
 const columns: TableColumn<Row>[] = [{ key: 'name', title: '塘' }, { key: 'base', title: '基地' }, { key: 'kg', title: '公斤', align: 'right' }]
 
-function Local({ data = rows, scope = 'a' }: { data?: Row[]; scope?: string }) {
+function Local({ data = rows, scope = 'a', brought }: { data?: Row[]; scope?: string; brought?: string }) {
   const list = useListView(data, {
-    id: 'test.local', scope, text: row => [row.name, row.base],
+    id: 'test.local', scope, initial: brought ? { filters: { base: brought } } : undefined, text: row => [row.name, row.base],
     filters: { base: { all: '全部基地', of: row => row.base } },
     sorts: { name: { label: '塘', of: row => row.name }, kg: { label: '公斤', of: row => row.kg, first: 'desc' } },
   })
@@ -68,6 +68,18 @@ describe('网页里分页的列表', () => {
     back.rerender(<Local scope="c" data={rows.slice(0, 3)} />)
     expect(screen.queryByRole('group', { name: '塘筛选' })).not.toBeInTheDocument()
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  })
+
+  it('从别处带着条件点进来的，离开后不带给下一次打开；自己改过的才记', () => {
+    render(<Local brought="西区" />).unmount()
+    const plain = render(<Local />)
+    expect(screen.getByLabelText('基地')).toHaveValue('')
+    plain.unmount()
+    const changed = render(<Local brought="西区" />)
+    fireEvent.change(screen.getByLabelText('基地'), { target: { value: '东区' } })
+    changed.unmount()
+    render(<Local />)
+    expect(screen.getByLabelText('基地')).toHaveValue('东区')
   })
 
   it('退出登录或换人后，上一个人搜了什么、翻到第几页都不留；还没关掉的列表也不会再写回来', () => {
@@ -228,4 +240,10 @@ describe('接口分页的列表', () => {
     await waitFor(() => expect(names()[0]).toBe('1号塘'))
     expect(load.mock.calls.at(-1)![0].cursor).toBeUndefined()
   })
+})
+
+it('名字里的数字按大小排，中文数字也认得；不是编号的“三角塘”照原样', () => {
+  const order = (names: string[]) => [...names].sort((a, b) => compareValues(a, b, 'asc'))
+  expect(order(['东湾十组', '东湾二组', '东湾一组', '东湾二十一组', '东湾十二组'])).toEqual(['东湾一组', '东湾二组', '东湾十组', '东湾十二组', '东湾二十一组'])
+  expect(order(['10号塘', '三号塘', '2号塘'])).toEqual(['2号塘', '三号塘', '10号塘']); expect(order(['三角塘', '1号塘'])).toEqual(['1号塘', '三角塘'])
 })

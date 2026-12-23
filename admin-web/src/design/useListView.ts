@@ -84,6 +84,11 @@ export interface ListStateOptions {
 // 离开不久又回来（看完详情后退、点回列表）时接着原来的条件和页码；隔久了就从头开始，免得忘了自己筛过。
 const KEEP_MS = 10 * 60_000
 const left = new Map<string, { at: number; state: Remembered }>()
+// 从别处带着条件点进来的（如“未归档照片”），那些条件还在就不记：下次从菜单进来不该还筛着
+const stillBrought = (brought: Partial<Remembered> | undefined, now: Remembered) => {
+  const filters = Object.entries(brought?.filters ?? {})
+  return Boolean(brought?.query || filters.length) && (brought!.query ?? now.query) === now.query && filters.every(([key, value]) => now.filters[key] === value)
+}
 const sizeKey = (id: string) => `huahai.list.${id}.size`
 let account = 0
 /** 换账号、退出时：上一个人搜过什么、筛过什么，不带给下一个人；还开着的列表随后关掉也不再记。 */
@@ -131,8 +136,10 @@ export function useListState({ id, scope = '', sort = null, first, size: wantedS
 
   const latest = useRef({ key, state })
   latest.current = { key, state }
-  const born = useRef(account)
-  useEffect(() => () => { if (born.current === account) left.set(latest.current.key, { at: Date.now(), state: latest.current.state }) }, [])
+  const born = useRef(account), brought = useRef(initial)
+  useEffect(() => () => {
+    if (born.current === account && !stillBrought(brought.current, latest.current.state)) left.set(latest.current.key, { at: Date.now(), state: latest.current.state })
+  }, [])
 
   const update = useCallback((change: (state: Remembered) => Partial<Remembered>) => {
     setHeld(now => ({ ...now, state: { ...now.state, ...change(now.state) } }))
@@ -191,12 +198,17 @@ export function timeRange(value: string, now = Date.now()): { from?: number; to?
 
 // ———————————————— 网页里筛、排、分页 ————————————————
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+const DIGITS = '零一二三四五六七八九'
+/** “二组”“十二号塘”换成“2组”“12号塘”再比，中文数字也按大小排。 */
+const numbered = (text: string) => text.replace(/([一二三四五六七八九]?)(十?)([一二三四五六七八九]?)(?=[组号塘池棚区队班期场排栋舍园片块])/g, (_, a: string, ten: string, b: string) =>
+  ten ? String((DIGITS.indexOf(a) || 1) * 10 + DIGITS.indexOf(b)) : a && `${DIGITS.indexOf(a)}${b && DIGITS.indexOf(b)}`)
+const compareText = (a: string, b: string) => collator.compare(numbered(a), numbered(b))
 export type SortValue = string | number | null | undefined
-/** 空值总排在最后；数字按大小，文字按拼音并认得“2 号塘”小于“10 号塘”。 */
+/** 空值总排在最后；数字按大小，文字按拼音并认得“2 号塘”小于“10 号塘”、“二组”小于“十组”。 */
 export function compareValues(a: SortValue, b: SortValue, dir: SortDir): number {
   const none = (value: SortValue) => value == null || value === '' || (typeof value === 'number' && Number.isNaN(value))
   if (none(a) || none(b)) return none(a) === none(b) ? 0 : none(a) ? 1 : -1
-  const order = typeof a === 'number' && typeof b === 'number' ? a - b : collator.compare(String(a), String(b))
+  const order = typeof a === 'number' && typeof b === 'number' ? a - b : compareText(String(a), String(b))
   return dir === 'asc' ? order : -order
 }
 /** 时间文字 → 毫秒，给排序用；读不懂的当作没有。 */
@@ -205,7 +217,7 @@ export function timeValue(value: string | null | undefined): number | null {
   return Number.isNaN(ms) ? null : ms
 }
 /** 编号 → 名称，变成下拉的选项：按名称排，和 compareValues 一个顺序。 */
-export const optionsByName = (names: Iterable<readonly [string, string]>): ListOption[] => [...names].map(([value, label]) => ({ value, label })).sort((a, b) => collator.compare(a.label, b.label))
+export const optionsByName = (names: Iterable<readonly [string, string]>): ListOption[] => [...names].map(([value, label]) => ({ value, label })).sort((a, b) => compareText(a.label, b.label))
 const compact = (text: string) => text.replace(/\s+/g, '').toLowerCase()
 // 名单上打了星号的手机号（138****0000）：输入完整号码也找得到人，只对看得见的那几位
 const finds = (hay: string, word: string) => hay.includes(word) || (/^\d{11}$/.test(word) && hay.includes(`${word.slice(0, 3)}****${word.slice(7)}`))

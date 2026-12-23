@@ -169,3 +169,5 @@ def test_pool_names_sort_by_number_inside():
     names = ["10号塘", "2号塘", "1号塘", "东池", "1号塘B", None, "池²", "１２号"]
     expected = [None, "1号塘", "1号塘B", "2号塘", "10号塘", "１２号", "东池", "池²"]
     assert sorted(names, key=_natural_key) == expected
+    groups = ["十组", "二组", "一组", "二十一组", "十二组"]
+    assert sorted(groups, key=_natural_key) == ["一组", "二组", "十组", "十二组", "二十一组"]
