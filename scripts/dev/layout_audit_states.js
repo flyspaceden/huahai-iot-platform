@@ -225,25 +225,40 @@
   states.people = async () => {
     const out = []
     const main = document.querySelector('main')
-    await waitFor(() => find('改职责和塘', main), 5000)
-    out.push(audit('成员与申请'))
-    const search = main.querySelector('input[type=search]')
+    const openPerson = async () => {
+      const edit = await waitFor(() => findAll(/^查看 /, main).find(b => text(b) === '修改'), 5000)
+      if (!edit) { out.push({ label: '人员资料（找不到“修改”）', n: 1 }); return null }
+      edit.click(); await sleep(700)
+      return overlay()
+    }
+    await waitFor(() => find(/^查看 /, main), 5000)
+    out.push(audit('人员名单'))
+    const search = main.querySelector('section[aria-label="公司成员"] input[type=search]')
     if (search) { setVal(search, '没有这个人'); await sleep(300); out.push(audit('搜索无结果')); setVal(search, ''); await sleep(300) }
-    await tryOpen(out, '通过申请对话框', '通过', main)
+    await tryOpen(out, '添加人员抽屉', '添加人员', main)
+    await tryOpen(out, '通过申请抽屉', '通过', main)
     await tryOpen(out, '不通过对话框', '不通过', main)
-    await tryOpen(out, '改职责和塘对话框', '改职责和塘', main, 1000)
+    // 人员资料抽屉：资料 → 停用确认 → 改职责和塘
+    let person = await openPerson()
+    if (person) {
+      out.push(audit('人员资料抽屉'))
+      await click('停用', person); out.push(audit('停用确认'))
+      await click('取消', overlay(), 300)
+      await click('改职责和塘', person, 700); out.push(audit('改职责和塘'))
+      await closeOverlay()
+    }
     // 个人调整抽屉：初始 → 打开一项（多给高亮 + 底部摘要）→ 进阶 / 运维
-    const adjust = await waitFor(() => find('个人调整', main), 2500)
-    if (adjust) {
-      adjust.click(); await sleep(900)
+    person = await openPerson()
+    if (person) {
+      await click('调整', person, 900)
       const d = overlay()
       out.push(audit('个人调整抽屉'))
       const off = d && [...d.querySelectorAll('button[role=switch][aria-checked=false]:not(:disabled)')].find(visibleEl)
       if (off) { off.click(); await sleep(250); out.push(audit('个人调整：多给一项')) }
       for (const tier of ['进阶', '运维']) { const t = d && find(tier, d, '[role=radio]'); if (t) { t.click(); await sleep(250); out.push(audit('个人调整：' + tier)) } }
       await closeOverlay()
-    } else out.push({ label: '个人调整（找不到入口）', n: 1 })
-    await click('停用', main, 900); out.push(audit('停用后提示'))
+    }
+    await click('大屏幕', main, 700); out.push(audit('大屏幕账号'))
     await shell(out)
     return out
   }
@@ -266,7 +281,7 @@
     } else out.push({ label: '开通公司抽屉：缺少输入框', n: 1 })
     await closeOverlay()
     // 超级管理员抽屉：名单 → 添加表单 → 完成卡片
-    const sa = await waitFor(() => find('超级管理员', document.querySelector('.org-page table') || document))
+    const sa = await waitFor(() => find(/^超级管理员：/, document.querySelector('.org-page table') || document))
     if (sa) {
       sa.click(); await sleep(700); out.push(audit('超级管理员抽屉'))
       const add = find('添加超级管理员')
@@ -304,22 +319,6 @@
     return out
   }
 
-  states.permissions = async () => {
-    const out = []
-    await waitFor(() => find('加入申请'), 5000)
-    await click('加入申请', document, 700); out.push(audit('加入申请'))
-    await tryOpen(out, '处理申请', '处理申请')
-    const status = selectByLabel('申请状态') || [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'PROCESSED'))
-    if (status) { setVal(status, 'PROCESSED'); await sleep(700); out.push(audit('处理记录')); if (find('查看记录')) await tryOpen(out, '记录对话框', '查看记录'); setVal(status, 'PENDING'); await sleep(500) }
-    await click('公司成员与工作范围', document, 800); out.push(audit('公司成员'))
-    await click('后台账号与高级授权', document, 800); out.push(audit('后台账号-未选公司'))
-    const org = selectByLabel('权限所属公司'); if (org && await pickOption(org, 1, 900)) out.push(audit('后台账号-已选公司'))
-    if (find('查看功能权限')) await tryOpen(out, '功能权限对话框', '查看功能权限', document, 900)
-    if (find('公司最高负责人')) { await click('公司最高负责人', document, 600); out.push(audit('公司最高负责人')) }
-    await shell(out)
-    return out
-  }
-
   // 职责设置：按职责看（日常 / 进阶 / 运维、改动摘要、公司超级管理员只读）→ 按类别看（矩阵、改动摘要）
   states.roles = async () => {
     const out = []
@@ -336,23 +335,6 @@
       if (cell) { cell.click(); await sleep(300); out.push(audit('按类别看：有改动')) }
       if (find('设备运维')) { await click('设备运维', document, 300); out.push(audit('按类别看：设备运维')) }
     } else out.push({ label: '按类别看（找不到切换）', n: 1 })
-    await shell(out)
-    return out
-  }
-
-  states.identity = async () => {
-    const out = [audit('列表')]
-    await click('新增用户', document, 500); out.push(audit('新增用户-手机号'))
-    const radios = [...document.querySelectorAll('input[type=radio]')].filter(visibleEl)
-    if (radios[1]) { radios[1].click(); await sleep(300); out.push(audit('新增用户-密码')) }
-    if (find('收起新增用户')) await click('收起新增用户', document, 300)
-    const edit = findAll('查看与维护')[0]
-    if (edit) {
-      edit.click(); await sleep(900)
-      out.push(audit('维护面板'))
-      for (const name of ['新增角色授权', '撤销既有角色']) if (find(name)) { await click(name, document, 400); out.push(audit('维护:' + name)) }
-      await closeOverlay(); if (find('关闭编辑')) await click('关闭编辑', document, 300)
-    }
     await shell(out)
     return out
   }

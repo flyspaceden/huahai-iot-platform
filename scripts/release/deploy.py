@@ -329,7 +329,7 @@ def evaluate_gate(target: str, repo: RepoState, changes: Changes, flags: Flags,
     if l2_hits and not flags.l2_approved:
         shown = list(l2_hits)[:30]
         more = f"\n      …… 另有 {len(l2_hits) - 30} 个" if len(l2_hits) > 30 else ""
-        errors.append(f"有 {len(l2_hits)} 个改动命中 L2（需要用户另行批准后加 --l2-approved）：\n      "
+        errors.append(f"有 {len(l2_hits)} 个改动命中 L2（在 PR 里查到用户同意上线的记录才能加 --l2-approved，见 docs/operations/release-tiers.md 第一节）：\n      "
                       + "\n      ".join(shown) + more)
 
     if target == "backend":
@@ -1709,7 +1709,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--migrations-applied", action="store_true", help="sql/ 有变化时：确认已人工执行迁移")
         sp.add_argument("--nginx-done", action="store_true", help="deploy/ nginx 有变化时：确认已人工改好两层 nginx")
         sp.add_argument("--deploy-reviewed", action="store_true", help="deploy/ 其他变化：确认已人工核对线上单元/env")
-        sp.add_argument("--l2-approved", action="store_true", help="改动命中 L2：确认用户已另行批准")
+        sp.add_argument("--l2-approved", action="store_true", help="改动命中 L2：确认每个都在 PR 里查到用户同意上线的记录")
 
     def add_name(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--name", required=True, help="短名，如 species、images（小写字母/数字/短横线）")

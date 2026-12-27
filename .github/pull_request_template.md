@@ -9,9 +9,13 @@
 - [ ] L1 普通功能和修复
 - [ ] L2 高风险（命中：<!-- sql / deploy / 权限鉴权 / MQTT 网关固件 / 真人通知 / 依赖 / CI 发布脚本 / 流程规则 -->）
 
+## 用户同意（只有 L2 填）
+
+<!-- 用户哪天同意、原话一句、同意做到合并还是上线 -->
+
 ## 怎么验证的
 
-<!-- 跑了哪些命令、看了哪些页面；需要数据库的测试是否在本地跑过（scripts/dev/live_test_db.sh）；哪些没测及原因 -->
+<!-- 按 docs/operations/acceptance.md 做了哪几项；跑了哪些命令、看了哪些页面；需要数据库的测试是否在本地跑过（scripts/dev/live_test_db.sh）；哪些没测及原因 -->
 
 ## 迁移 / nginx / 配置
 
@@ -22,4 +26,8 @@
 
 ## 怎么回滚
 
-<!-- 通常：scripts/release/deploy.py rollback + revert 本 PR；有迁移、nginx、数据写入的写清额外步骤 -->
+<!-- 通常：scripts/release/deploy.py rollback + revert 本 PR；有迁移、nginx、数据写入的写清额外步骤；最难退回的是哪个改动 -->
+
+## 替用户做的决定
+
+<!-- 和方案不同的小偏差、方案没写明的地方怎么定的；没有就写“无” -->

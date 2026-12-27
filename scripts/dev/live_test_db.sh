@@ -35,7 +35,12 @@ up() {
            179_managed_people_and_join_queries; do
     psql_db -d "$DB" < "$BASE/user_system_20261115/$s.sql"
   done
-  for f in "$BASE"/next/*.sql; do [ -e "$f" ] && psql_db -d "$DB" < "$f"; done
+  for f in "$BASE"/next/*.sql; do
+    [ -e "$f" ] || continue
+    # 024 只给线上已有的 90 条历史契约换指纹；空库没有这些记录，会报 “024 requires contract90” 停下。后面的迁移不依赖它。
+    case "$f" in */024_history_contract_reapprove.sql) continue ;; esac
+    psql_db -d "$DB" < "$f"
+  done
   # 采集/塘图等“审计库”用例要求库名以 huahai_farm_audit_ 开头：从同一基线克隆一份。
   AUDIT=huahai_farm_audit_live
   echo "CREATE DATABASE $AUDIT TEMPLATE $DB;" | psql_db

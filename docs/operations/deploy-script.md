@@ -66,7 +66,7 @@ python3 scripts/release/deploy.py check [--migrations-applied] [--nginx-done] [-
 | `pyproject.toml`、`uv.lock` | 拒绝 |
 | `scripts/ci/`、`scripts/release/`、`scripts/dev/`、`docs/`、`tests/` 等 | 忽略。工具目录也不打进安装包 |
 
-**L2 闸门**：脚本按路径导入 `scripts/ci/scope.py`，用和 CI 同一套规则判断“线上..HEAD”：`l2_hit(路径)`，加上 `l2_content_hit`（对 `git diff -U0 <线上>..HEAD` 的**新增和删除行**查鉴权特征，规则见 `release-tiers.md`）。只要有命中，就列出这些文件（按内容命中的标“改动行含鉴权特征”），并要求加 `--l2-approved` 才能继续。如果这个文件不存在或导入失败，按**全部改动都是 L2** 处理，并给出提示。
+**L2 闸门**：脚本按路径导入 `scripts/ci/scope.py`，用和 CI 同一套规则判断“线上..HEAD”：`l2_hit(路径)`，加上 `l2_content_hit`（对 `git diff -U0 <线上>..HEAD` 的**新增和删除行**查鉴权特征，规则见 `release-tiers.md`）。只要有命中，就列出这些文件（按内容命中的标“改动行含鉴权特征”），并要求加 `--l2-approved` 才能继续；什么时候可以加，见 `release-tiers.md` 第一节。如果这个文件不存在或导入失败，按**全部改动都是 L2** 处理，并给出提示。
 
 ### `backend`
 
