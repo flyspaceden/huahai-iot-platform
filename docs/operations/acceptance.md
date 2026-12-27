@@ -87,7 +87,7 @@ node scripts/dev/layout_audit_matrix.mjs --only people
 
 **4. 换身份看。** 不只看菜单藏没藏，还要用没有权限的账号直接请求接口。至少试两个：`other_owner` 读第一家公司的数据，`viewer` 做一次只有老板能做的操作。请求要带 `Origin: http://127.0.0.1:4192`；写操作再带登录返回的 `csrf_token`（请求头 `X-CSRF-Token`）。
 
-只看到 403 不算通过，要看返回里的 `reason_code`：`SCOPE_FORBIDDEN`、`FUNCTION_FORBIDDEN`、`SCREEN_ONLY` 才是权限拦住的，查别家公司的单条资料返回 404 也对；`ORIGIN_DENIED`、`CSRF_REQUIRED`、`CSRF_INVALID` 是请求没带对，等于没测到。
+只看到 403 不算通过，还要看返回里的 `reason_code`：讲权限或范围的（如 `SCOPE_FORBIDDEN`、`ROLE_FORBIDDEN`、`SCREEN_ONLY`）才是拦住了；`ORIGIN_`、`CSRF_` 开头的是请求没带对，等于没测到。查别家公司的单条资料，返回 404 也对。
 
 **5. 上线后再看。** `deploy.py` 只证明服务起来了，不证明页面对。打开线上页面，用真实数据把第 1、2 项再走一遍：
 
