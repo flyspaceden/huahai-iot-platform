@@ -87,7 +87,8 @@ function route(method: string, path: string): unknown {
   if (rest.startsWith('/pond-board/unreconciled-feeds')) return { items: unreconciled }
   if (rest.startsWith('/pond-board')) return { date: '2026-11-18', items: cards }
   if (rest.startsWith('/production/feed-sources')) return { items: feedSources }
-  if (rest === '/members' || rest.startsWith('/members?')) return { items: members, has_more: false, next_cursor: null }
+  if (rest === '/me/member-authority') return { kind: 'SUPER_ADMIN', all_company: true, can_adjust: true, station_ids: [], assignable_roles: Object.keys(FACTORY_ROLE_ITEMS), pending_count: joinRequests.length }
+  if (rest === '/members' || rest.startsWith('/members?')) return { items: members.map(m => ({ can_manage: true, ...m })), has_more: false, next_cursor: null }
   // 大屏幕账号（人员页第二个标签）：一条超长名称、一条已停用
   if (rest === '/screen-accounts') return method === 'GET'
     ? { items: [
