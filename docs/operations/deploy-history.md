@@ -117,6 +117,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 2027-01-01 | 第一次装 ED2 盒子可以选 4G 或 WiFi（PR #75，只更新网页） | 不变 | — | 不变 | `index-LXbmhoEB.js` → `index-C-jGNfIB.js` | 不变 | `deploy.py rollback web --name box-first-4g-web --date 20270101 --yes`；已经用 4G 装好的盒子不受影响 |
 | 2027-01-01 | 在后台改了盒子联网方式，约 1 分钟内来取（PR #73，盒子要装 2.5.1-ed2 才有）；打开调球机开关；下发服务换到新目录 | `1ba95e20` / `farm-20270101-box-refresh` | 159（只加一个查询函数） | 不变 | `index-BupUkMJ8.js` → `index-LXbmhoEB.js` | 不变 | `deploy.py rollback web --name box-refresh-web --date 20270101 --yes`，再 `rollback backend --name box-refresh` 同日期；下发服务和迁移见 `docs/DEPLOYMENT.md` 第 39 章 |
 | 2026-12-31 | 盒子 4G 和 WiFi 主备自动换，后台和插 USB 都能改（PR #72）；登记 2.5.0-ed2 | `43a51427` / `farm-20261231-box-network` | 157、158 | 两层都改 | `index-BpGzB2pj.js` → `index-BupUkMJ8.js` | 不变 | `deploy.py rollback web --name box-network-web --date 20261231 --yes`，再 `rollback backend --name box-network` 同日期（先退 01-01 的）；退 157 会删掉已存的联网设置，见第 38 章 |
 | 2026-12-24 | 系统审计只读当前页，翻页、筛选、搜索变快（PR #67）；塘总览里的种植地块不再写“空塘”、不给放苗（PR #66） | `782bfdf7` / `farm-20261224-audit-page` | 156（只加两个只读函数，不动表和数据） | 不变 | `index-DaDb_YEr.js` → `index-2MOvOLmI.js` | 不变 | `deploy.py rollback web --name audit-page-web --date 20261224 --yes`，再 `rollback backend --name audit-page` 同日期（之后又有新发布时先退新的）；退迁移见 `docs/DEPLOYMENT.md` 第 37 章，不用重启服务 |
