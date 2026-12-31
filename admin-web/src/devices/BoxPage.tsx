@@ -6,7 +6,7 @@ import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../de
 import { plainError } from '../pondBoard/api'
 import { notFound, useCommand } from '../useCommand'
 import BoxPondProvider, { useBoxPondStopped } from './BoxPondProvider'
-import { APP_SETTLED, BoxPlace, BoxRecords, BoxSettings, useUpgrade, type BoxDialog } from './box/BoxCards'
+import { APP_SETTLED, BoxPlace, BoxRecords, BoxSettings, networkWaiting, useUpgrade, type BoxDialog } from './box/BoxCards'
 import BoxTechnical from './box/BoxTechnical'
 import CheckInstall from './box/CheckInstall'
 import { when } from './box/Line'
@@ -16,6 +16,7 @@ import { pendingText } from './box/settingsText'
 import WhyDrawer from './box/WhyDrawer'
 import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openAccessCheck, openDevice, openInstall, openNewProbe, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
 import { BoxCameraDialog } from './dialogs/BoxCamera'
+import { BoxNetworkDialog } from './dialogs/BoxNetwork'
 import { BoxWifiDialog } from './dialogs/BoxWifi'
 import { BusParamsDialog } from './dialogs/BusParams'
 import { CalibrateDialog } from './dialogs/Calibrate'
@@ -37,7 +38,7 @@ const BoxCameras = lazy(() => import('../fieldCameras/BoxCameras'))
 export type BoxPageProps = { client: FarmClient; org: string; deviceId: string; access: DeviceAccess }
 
 const DIALOGS: Record<BoxDialog | ProbeDialog, ComponentType<BoxDialogProps>> = {
-  move: MoveBoxDialog, replace: ReplaceBoxDialog, retire: RetireBoxDialog, rename: RenameDialog, wifi: BoxWifiDialog, camera: BoxCameraDialog, upgrade: UpgradeDialog, busParams: BusParamsDialog, report: ReportDialog,
+  move: MoveBoxDialog, replace: ReplaceBoxDialog, retire: RetireBoxDialog, rename: RenameDialog, wifi: BoxWifiDialog, network: BoxNetworkDialog, camera: BoxCameraDialog, upgrade: UpgradeDialog, busParams: BusParamsDialog, report: ReportDialog,
   calibrate: CalibrateDialog, address: ChangeAddressDialog, moveProbe: MoveProbeDialog, removeProbe: RemoveProbeDialog,
 }
 type Panel = 'why' | 'check' | { dialog: BoxDialog | ProbeDialog; probe?: ProbeDetail; order?: WorkOrder }
@@ -81,9 +82,9 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     }
   }, [reread])
   useEffect(() => { void load(false); return () => { ticket.current += 1 } }, [load])
-  // 升级是盒子自己做的：做完前隔一会儿看一次，开着弹窗时先不看；没装、已报废的等不到，不看
-  const upgrading = !!detail?.settings.app && !APP_SETTLED.includes(detail.settings.app.status) && detail.box.installed && detail.box.state !== 'SCRAPPED' && !panel
-  useAutoRefresh(upgrading, 10_000, () => {
+  // 升级、换联网方式是盒子自己做的：做完前隔一会儿看一次，开着弹窗时先不看；没装、已报废的等不到，不看
+  const working = !!detail && (!!detail.settings.app && !APP_SETTLED.includes(detail.settings.app.status) || networkWaiting(detail)) && detail.box.installed && detail.box.state !== 'SCRAPPED' && !panel
+  useAutoRefresh(working, 10_000, () => {
     reread().then(fresh => { if (fresh.settings.app && APP_SETTLED.includes(fresh.settings.app.status)) setMessage(old => old?.upgrade ? null : old) }, () => {})
   })
   const allowUpgrade = !!detail?.unit && canDo(access, org, 'UPGRADE')
@@ -187,7 +188,7 @@ function Side({ client, org, detail, can, placed, staff, allowUpgrade, reread, o
 }) {
   const upgrade = useUpgrade(detail, allowUpgrade)
   const common = { detail, can, onDialog }
-  return <><BoxPlace {...common} /><BoxSettings {...common} upgrade={upgrade} /><BoxTechnical {...common} placed={placed} client={client} org={org} staff={staff && can('CONFIGURE')} upgrade={upgrade} reread={reread} onSaved={onSaved} /></>
+  return <><BoxPlace {...common} /><BoxSettings {...common} client={client} org={org} upgrade={upgrade} onSaved={onSaved} /><BoxTechnical {...common} placed={placed} client={client} org={org} staff={staff && can('CONFIGURE')} upgrade={upgrade} reread={reread} onSaved={onSaved} /></>
 }
 
 /** 权限变了或没权限了：塘上下文停住，要重新读过才能接着用。 */

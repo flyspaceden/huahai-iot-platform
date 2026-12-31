@@ -1,7 +1,7 @@
 // 盒子页：抬头和按钮跟状态走，提示条，探头展开后能看能改，没装、已报废、按塘成员各少了什么。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { FarmClient } from '../api/farm'
-import { boxDetail, boxInfo, deviceAccess, equipmentAccess, ids, ownerAccess, probeDetail, twoBusDetail, viewerAccess, workOrder } from '../test/devicesMock'
+import { boxDetail, boxInfo, boxNetwork, deviceAccess, equipmentAccess, ids, networkDetail, ownerAccess, probeDetail, twoBusDetail, viewerAccess, workOrder } from '../test/devicesMock'
 import type { BoxDetail, BoxState, DeviceAccess } from './devices.api'
 import type { BoxDialogProps } from './dialogs/dialogProps'
 import { BoxPage } from './BoxPage'
@@ -392,6 +392,50 @@ it('页面在后台时不刷，回到前台马上读一次', async () => {
     expect(request.mock.calls.length - before).toBe(1)
     expect(await readsIn(10_000)).toBe(1)
   } finally { vi.useRealTimers(); hidden.mockRestore() }
+})
+
+it('联网方式：盒子不支持时和原来一样', async () => {
+  const one = twoBusDetail()
+  detail = one
+  const view = await open(), before = screen.getByRole('region', { name: '设置' }).innerHTML
+  view.unmount()
+  detail = { ...one, settings: { ...one.settings, network: { support: 'UNSUPPORTED', seal_key: null, desired: null, reported: null } } }
+  await open()
+  expect(screen.getByRole('region', { name: '设置' }).innerHTML).toBe(before)
+  expect(button('改 WiFi')).toBeVisible()
+})
+
+it('联网方式：一行代替原来的 WiFi；没有改 WiFi 权限的人只能看，也不能再试', async () => {
+  const one = boxNetwork()
+  detail = networkDetail({ desired: { ...one.desired!, status: 'FAILED', reason_code: 'WIFI_AUTH_FAILED', can_retry: true } })
+  const view = await open(viewerAccess())
+  const row = () => screen.getByText('联网方式').closest('.box-line') as HTMLElement
+  expect(row()).toHaveTextContent('没换成，仍在用 4G：密码不对')
+  expect(within(row()).queryByRole('button')).toBeNull()
+  expect(screen.queryByText('WiFi')).toBeNull()
+  view.unmount()
+  await open()
+  const respond = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body) => path.endsWith('/network-settings/retries') ? boxNetwork() : respond(path, method, body))
+  fireEvent.click(within(row()).getByRole('button', { name: '再试一次' }))
+  expect(await screen.findByText('已让盒子再试一次')).toBeVisible()
+  fireEvent.click(within(row()).getByRole('button', { name: '改联网方式' }))
+  expect(screen.getByRole('dialog', { name: '联网方式' })).toBeVisible()
+})
+
+it('联网方式：等盒子来取时自己刷新，换好就停', async () => {
+  const one = boxNetwork()
+  detail = networkDetail({ desired: { ...one.desired!, status: 'PENDING' } })
+  vi.useFakeTimers()
+  try {
+    render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('等盒子来取（最多 10 分钟）')).toBeVisible()
+    detail = networkDetail()
+    expect(await readsIn(10_000)).toBe(1)
+    expect(screen.getByText('4G，信号好')).toBeVisible()
+    expect(await readsIn(30_000)).toBe(0)
+  } finally { vi.useRealTimers() }
 })
 
 it('没装的盒子：能装上和报废，没有当场读、改地址、校准、升级', async () => {

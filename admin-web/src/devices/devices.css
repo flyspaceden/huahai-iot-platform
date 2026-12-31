@@ -70,6 +70,10 @@
 .box-line { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-4) var(--sp-12); min-height: 52px; padding: var(--sp-8) var(--sp-20); border-top: 1px solid var(--line); }
 .box-line:first-child { border-top: 0; }
 .box-line__value { min-width: 0; overflow-wrap: anywhere; }
+.box-network { display: block; }
+.box-network[data-tone="wait"] { color: var(--warn-ink); }
+.box-network[data-tone="bad"] { color: var(--crit-ink); }
+.box-network ~ .ds-btn { margin-top: var(--sp-8); }
 .box-actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); padding: var(--sp-12) var(--sp-20); border-top: 1px solid var(--line); }
 
 .box-probes, .box-log, .box-changes, .box-steps { margin: 0; padding: 0; list-style: none; }

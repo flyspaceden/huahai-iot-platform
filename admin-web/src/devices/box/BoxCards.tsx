@@ -1,11 +1,15 @@
 // 盒子页的位置、设置、记录三张卡片。
 import { useEffect, useState } from 'react'
+import type { FarmClient } from '../../api/farm'
+import { networkLine, type BoxNetwork } from '../../boxNetwork'
 import { wifiName } from '../../boxWifi'
+import { useUnsavedGuard } from '../../companySelection'
 import { Button } from '../../design'
+import { useCommand } from '../../useCommand'
 import { devicesApi, type BoxDetail, type DeviceAction, type InstallBundle } from '../devices.api'
 import { Line, when } from './Line'
 
-export type BoxDialog = 'move' | 'replace' | 'retire' | 'rename' | 'wifi' | 'camera' | 'upgrade' | 'busParams' | 'report'
+export type BoxDialog = 'move' | 'replace' | 'retire' | 'rename' | 'wifi' | 'network' | 'camera' | 'upgrade' | 'busParams' | 'report'
 type Props = {
   detail: BoxDetail
   can: (action: DeviceAction) => boolean
@@ -58,8 +62,26 @@ export function useUpgrade(detail: BoxDetail, allowed: boolean): string {
   return allowed && latest && newer(latest, app?.active_version ?? null) ? latest : ''
 }
 
-export function BoxSettings({ detail, can, upgrade, onDialog }: Props & { upgrade: string }) {
+/** 存了新的联网方式，盒子还没给结果。 */
+export const networkWaiting = (detail: BoxDetail) => detail.settings.network?.support === 'READY' && ['PENDING', 'FETCHED'].includes(detail.settings.network.desired?.status ?? '')
+
+type Saving = { client: FarmClient; org: string; onSaved: (message: string) => void }
+function NetworkValue({ client, org, detail, network, canRetry, onSaved }: Saving & { detail: BoxDetail; network: BoxNetwork; canRetry: boolean }) {
+  const { run, busy, uncertain, error } = useCommand<BoxNetwork>(key => devicesApi.retryNetwork(client, org, detail.box.gateway_id, key))
+  useUnsavedGuard(busy || uncertain)
+  const { main, sub, tone } = networkLine(network, detail.box.state !== 'OFFLINE')
+  const retry = async () => { if (await run()) onSaved('已让盒子再试一次') }
+  return <>
+    <span className="box-network" data-tone={tone}>{main}</span>
+    {sub && <span className="box-network devices-muted">{sub}</span>}
+    {canRetry && network.desired?.can_retry && <Button size="sm" loading={busy} onClick={() => { void retry() }}>再试一次</Button>}
+    {error && <p role="alert" className="box-error">{error}</p>}
+  </>
+}
+
+export function BoxSettings({ client, org, detail, can, upgrade, onDialog, onSaved }: Props & Saving & { upgrade: string }) {
   const { box, settings: { hardware, app, wifi_ssid_hex } } = detail
+  const network = detail.settings.network?.support === 'READY' ? detail.settings.network : null
   const edit = (dialog: BoxDialog, name: string) => <Button variant="text" size="sm" aria-label={`改${name}`} onClick={() => onDialog(dialog)}>改</Button>
   const status = app && APP_STATUS[app.status]
   const wifi = wifiName(wifi_ssid_hex)
@@ -67,9 +89,10 @@ export function BoxSettings({ detail, can, upgrade, onDialog }: Props & { upgrad
     <h2>设置</h2>
     <div className="box-lines">
       <Line name="名称" action={can('RENAME') && edit('rename', '名称')}>{box.name}</Line>
-      {hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
+      {network && <Line name="联网方式" action={can('CHANGE_WIFI') && edit('network', '联网方式')}><NetworkValue client={client} org={org} detail={detail} network={network} canRetry={can('CHANGE_WIFI')} onSaved={onSaved} /></Line>}
+      {!network && hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
       {/* WiFi 名称能打开盒子页的人都能看；“改”只给有权限的人。没名称又不能改时不显示空的一行 */}
-      {hardware?.network_mode === 'WIFI' && (wifi || can('CHANGE_WIFI')) && <Line name="WiFi" action={can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{wifi}</Line>}
+      {!network && hardware?.network_mode === 'WIFI' && (wifi || can('CHANGE_WIFI')) && <Line name="WiFi" action={can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{wifi}</Line>}
       {/* 相机设置经 USB 写进盒子，只有 ED2 带相机模块 */}
       {hardware?.code === 'ED2-V1' && can('CHANGE_WIFI') && <Line name="相机设置" action={edit('camera', '相机设置')}>{''}</Line>}
       <Line name="程序" action={upgrade && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}>{app?.active_version ?? '—'}{status && <span className="devices-muted">，{status}</span>}</Line>
