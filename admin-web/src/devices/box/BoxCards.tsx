@@ -1,15 +1,16 @@
 // 盒子页的位置、设置、记录三张卡片。
 import { useEffect, useState } from 'react'
 import type { FarmClient } from '../../api/farm'
-import { networkLine, type BoxNetwork } from '../../boxNetwork'
+import { isWritten, networkLine, type BoxNetwork, type Written } from '../../boxNetwork'
 import { wifiName } from '../../boxWifi'
 import { useUnsavedGuard } from '../../companySelection'
 import { Button } from '../../design'
 import { reasonOf, useCommand } from '../../useCommand'
+import { newer } from '../../versions'
 import { devicesApi, type BoxDetail, type BoxState, type DeviceAction, type InstallBundle } from '../devices.api'
 import { Line, when } from './Line'
 
-export type BoxDialog = 'move' | 'replace' | 'retire' | 'rename' | 'wifi' | 'network' | 'camera' | 'upgrade' | 'busParams' | 'report'
+export type BoxDialog = 'move' | 'replace' | 'retire' | 'rename' | 'wifi' | 'network' | 'camera' | 'upgrade' | 'program' | 'busParams' | 'report'
 type Props = {
   detail: BoxDetail
   can: (action: DeviceAction) => boolean
@@ -40,14 +41,6 @@ export const APP_STATUS: Record<string, string> = {
 }
 /** 停在这些状态才算做完，也才能再发；别的都是正在做。 */
 export const APP_SETTLED = ['EMPTY', 'HEALTHY', 'DOWNLOAD_FAILED', 'VERIFY_FAILED', 'BOOT_FAILED', 'ROLLED_BACK', 'RECOVERY_REQUIRED']
-const numbers = (version: string) => (version.match(/\d+/g) ?? []).slice(0, 3).map(Number)
-/** 只提示升到更新的：现场试用的版本可能比安装包新。 */
-export function newer(latest: string, active: string | null): boolean {
-  if (!active) return false
-  const [a, b] = [numbers(latest), numbers(active)]
-  const at = [0, 1, 2].find(index => (a[index] ?? 0) !== (b[index] ?? 0))
-  return at !== undefined && (a[at] ?? 0) > (b[at] ?? 0)
-}
 /** 同型号最新的程序，比盒子上的新才返回。读不出来时不提示升级，不影响这一页。 */
 export function useUpgrade(detail: BoxDetail, allowed: boolean): string {
   const [bundles, setBundles] = useState<InstallBundle[]>([])
@@ -65,13 +58,13 @@ export function useUpgrade(detail: BoxDetail, allowed: boolean): string {
 /** 平台不让连、或没在用的盒子：不会来取设置，报告也是旧的。 */
 const IDLE: BoxState[] = ['ACCESS_STOPPED', 'NOT_INSTALLED', 'SCRAPPED']
 const unsettled = (network: BoxNetwork) => network.desired?.status === 'PENDING' || network.desired?.status === 'FETCHED'
-/** 存了新的联网方式，盒子很快会给结果；离线、停了接入、等人插 USB 的等不到，刚用 USB 写好的（written）等得到。 */
-export const networkWaiting = ({ box, settings: { network } }: BoxDetail, written = false) => !!network && unsettled(network) && !IDLE.includes(box.state)
-  && (written && network.desired?.via === 'USB' || network.support === 'READY' && network.desired?.via !== 'USB' && box.state !== 'OFFLINE')
+/** 存了新的联网方式，盒子很快会给结果；离线、停了接入、等人插 USB 的等不到，刚用 USB 写好的等得到。 */
+export const networkWaiting = ({ box, settings: { network } }: BoxDetail, written?: Written | null) => !!network && unsettled(network) && !IDLE.includes(box.state)
+  && (isWritten(network, written) && !written!.late || network.support === 'READY' && network.desired?.via !== 'USB' && box.state !== 'OFFLINE')
 
 const RETRY_REFUSED: Record<string, string> = { NETWORK_RETRY_UNAVAILABLE: '现在不能再试，请重新填写后保存', NETWORK_SWITCH_UNSUPPORTED: '这台盒子的程序还不支持，请先升级或用 USB 改' }
 type Saving = { client: FarmClient; org: string; onSaved: (message: string, result?: { pending: boolean }) => void }
-function NetworkValue({ client, org, detail, network, canRetry, written, onSaved }: Saving & { detail: BoxDetail; network: BoxNetwork; canRetry: boolean; written: boolean }) {
+function NetworkValue({ client, org, detail, network, canRetry, written, onSaved }: Saving & { detail: BoxDetail; network: BoxNetwork; canRetry: boolean; written?: Written | null }) {
   const { run, busy, uncertain, error } = useCommand<BoxNetwork | string>(key => devicesApi.retryNetwork(client, org, detail.box.gateway_id, key).catch((reason: unknown) => {
     // 被拒说明页面上的状态旧了：当成有结果，好让盒子页重读
     const text = RETRY_REFUSED[reasonOf(reason)]
@@ -94,9 +87,11 @@ function NetworkValue({ client, org, detail, network, canRetry, written, onSaved
   </>
 }
 
-export function BoxSettings({ client, org, detail, can, upgrade, written = false, onDialog, onSaved }: Props & Saving & { upgrade: string; written?: boolean }) {
+export function BoxSettings({ client, org, detail, can, upgrade, placed = false, written, onDialog, onSaved }: Props & Saving & { upgrade: string; placed?: boolean; written?: Written | null }) {
   const { box, settings: { hardware, app, wifi_ssid_hex } } = detail
-  const network = detail.settings.network?.support === 'READY' ? detail.settings.network : null
+  const network = detail.settings.network?.support === 'READY' ? detail.settings.network : null, ed2 = hardware?.code === 'ED2-V1'
+  // 程序太旧的 ED2：能改联网方式的人也从这里进，要用 4G 时弹窗会带着先换程序
+  const old = ed2 && detail.settings.network?.support === 'UNSUPPORTED' && can('CHANGE_NETWORK') ? detail.settings.network : null
   const edit = (dialog: BoxDialog, name: string) => <Button variant="text" size="sm" aria-label={`改${name}`} onClick={() => onDialog(dialog)}>改</Button>
   const status = app && APP_STATUS[app.status]
   const wifi = wifiName(wifi_ssid_hex)
@@ -107,10 +102,14 @@ export function BoxSettings({ client, org, detail, can, upgrade, written = false
       {network && <Line name="联网方式" action={can('CHANGE_NETWORK') && edit('network', '联网方式')}><NetworkValue client={client} org={org} detail={detail} network={network} canRetry={can('CHANGE_NETWORK')} written={written} onSaved={onSaved} /></Line>}
       {!network && hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
       {/* WiFi 名称能打开盒子页的人都能看；“改”只给有权限的人。没名称又不能改时不显示空的一行 */}
-      {!network && hardware?.network_mode === 'WIFI' && (wifi || can('CHANGE_WIFI')) && <Line name="WiFi" action={can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{wifi}</Line>}
+      {old && <Line name="联网方式" action={edit('network', '联网方式')}>{unsettled(old) ? networkLine(old, false, written).main : wifi ? `WiFi：${wifi}` : 'WiFi'}</Line>}
+      {!network && !old && hardware?.network_mode === 'WIFI' && (wifi || can('CHANGE_WIFI')) && <Line name="WiFi" action={can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{wifi}</Line>}
       {/* 相机设置经 USB 写进盒子，只有 ED2 带相机模块 */}
-      {hardware?.code === 'ED2-V1' && can('CHANGE_WIFI') && <Line name="相机设置" action={edit('camera', '相机设置')}>{''}</Line>}
-      <Line name="程序" action={upgrade && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}>{app?.active_version ?? '—'}{status && <span className="devices-muted">，{status}</span>}</Line>
+      {ed2 && can('CHANGE_WIFI') && <Line name="相机设置" action={edit('camera', '相机设置')}>{''}</Line>}
+      <Line name="程序" action={<div className="box-line__actions">
+        {upgrade && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}
+        {ed2 && placed && can('REPLACE_PROGRAM') && <Button variant="text" size="sm" aria-label="用 USB 换程序" onClick={() => onDialog('program')}>用 USB 换</Button>}
+      </div>}>{app?.active_version ?? '—'}{status && <span className="devices-muted">，{status}</span>}</Line>
       <Line name="型号">{hardware?.display_name ?? '—'}</Line>
     </div>
   </section>

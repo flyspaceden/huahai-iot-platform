@@ -1,32 +1,22 @@
 // 升级到这种盒子最新的程序，或换回上一版。盒子自己执行，这里每 10 秒看一次做到哪。
 import { useEffect, useState } from 'react'
-import { adminApi } from '../../api'
 import { usePondApi } from '../../AdminPondContext'
 import { Button } from '../../design'
 import { TRY_AGAIN, useCommand } from '../../useCommand'
-import { APP_SETTLED, APP_STATUS, newer } from '../box/BoxCards'
-import { devicesApi } from '../devices.api'
+import { newer } from '../../versions'
+import { APP_SETTLED, APP_STATUS } from '../box/BoxCards'
 import type { BoxDialogProps } from './dialogProps'
 import { DialogForm, explained, InBoxPond, Reading, useLoaded } from './shared'
+import { readProgram, statePath, UPGRADE_TEXT, type AppState } from './useProgram'
 
 export const UpgradeDialog = (props: BoxDialogProps) => <InBoxPond detail={props.detail}><Upgrade {...props} /></InBoxPond>
 
-type Release = { version: string; target_hardware: string }
-type AppState = { deployment_version: number; deployment_id: string | null; status: string; active_version: string | null; previous_version: string | null; desired_version: string | null; capability_ready: boolean; hardware: string | null }
-const TEXT: Record<string, string> = {
-  APP_RELEASE_NOT_COMPATIBLE: '这个版本不适合这台盒子。', APP_RELEASE_DEPLOYMENT_CONFLICT: '盒子正在升级，请稍后再看。', NO_PREVIOUS_HEALTHY_RELEASE: '没有能退回的上一版。',
-}
 /** 退回过一次以后，“上一版”可能比现在的新，照实际方向说。 */
 const direction = (to: string, from: string | null) => `${from && newer(to, from) ? '升到' : '退回到'} ${to}`
 
 function Upgrade({ detail: { box }, onClose, onDone }: BoxDialogProps) {
-  const api = usePondApi(), path = `/gateways/${encodeURIComponent(box.gateway_id)}/application-state`
-  const loaded = useLoaded(async () => {
-    const [state, releases, bundles] = await Promise.all([api.read<AppState>(path), adminApi.read<Release[]>('/gateway-app-releases'), devicesApi.installBundles()])
-    // 最新是哪一版由后端标；登记过程序的才发得出去
-    const version = bundles.find(bundle => bundle.latest && bundle.hardware === state.hardware)?.version
-    return { state, latest: releases.some(release => release.target_hardware === state.hardware && release.version === version) ? version : undefined }
-  }, [box.gateway_id])
+  const api = usePondApi(), path = statePath(box.gateway_id)
+  const loaded = useLoaded(() => readProgram(api, box.gateway_id), [box.gateway_id])
   const [polled, setPolled] = useState<AppState | null>(null), [goBack, setGoBack] = useState(false)
   const { run, busy, uncertain, error } = useCommand<true>(undefined, undefined, TRY_AGAIN)
   const state = polled ?? loaded.data?.state, latest = loaded.data?.latest, ready = state !== undefined
@@ -43,7 +33,7 @@ function Upgrade({ detail: { box }, onClose, onDone }: BoxDialogProps) {
   const submit = async () => {
     const sent = await run(key => explained((goBack
       ? api.mutate(`/gateway-app-deployments/${state.deployment_id}/rollback`, 'POST', { expected_version: state.deployment_version }, { idempotencyKey: key })
-      : api.mutate('/gateway-app-deployments', 'POST', { gateway_id: box.gateway_id, release_version: target, expected_version: state.deployment_version }, { idempotencyKey: key })).then(() => true as const), TEXT),
+      : api.mutate('/gateway-app-deployments', 'POST', { gateway_id: box.gateway_id, release_version: target, expected_version: state.deployment_version }, { idempotencyKey: key })).then(() => true as const), UPGRADE_TEXT),
     async () => { setPolled(await api.read<AppState>(path)); return undefined })
     if (sent) onDone(`开始${goBack ? back : `升级到 ${target}`}，盒子联网后自己做完`)
   }

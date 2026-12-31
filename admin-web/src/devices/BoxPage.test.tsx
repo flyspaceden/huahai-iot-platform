@@ -12,7 +12,7 @@ vi.mock('../api', () => ({ adminApi: api }))
 const stub = vi.hoisted(() => (title: string) => ({ probe, order, onDone }: BoxDialogProps) => <div role="dialog" aria-label={title}>{[probe?.name, order?.title].filter(Boolean).join()}<button onClick={() => onDone('弹窗做完了')}>做完</button><button onClick={() => onDone('盒子上线后会收到', { pending: true })}>做完但没收到</button></div>)
 vi.mock('./dialogs/RemoveProbe', () => ({ RemoveProbeDialog: stub('取下探头') }))
 vi.mock('./dialogs/ReplaceBox', () => ({ ReplaceBoxDialog: stub('换一台新盒子') }))
-vi.mock('./dialogs/BoxCamera', () => ({ BoxCameraDialog: ({ onDone }: BoxDialogProps) => <button onClick={() => onDone('已写进盒子', { pending: false, usb: true })}>USB 写好</button> }))
+vi.mock('./dialogs/BoxCamera', () => ({ BoxCameraDialog: ({ onDone }: BoxDialogProps) => <button onClick={() => onDone('已写进盒子', { pending: false, written: 4 })}>USB 写好</button> }))
 vi.mock('./dialogs/Report', () => ({ ReportDialog: stub('报修') }))
 vi.mock('./dialogs/Upgrade', () => ({ UpgradeDialog: stub('升级程序') }))
 
@@ -395,15 +395,35 @@ it('页面在后台时不刷，回到前台马上读一次', async () => {
   } finally { vi.useRealTimers(); hidden.mockRestore() }
 })
 
-it('联网方式：盒子不支持时和原来一样', async () => {
-  const one = twoBusDetail()
-  detail = one
-  const view = await open(), before = screen.getByRole('region', { name: '设置' }).innerHTML
+it('联网方式：盒子程序太旧时，能改的人也从这里进；别人看到的和原来一样', async () => {
+  const one = twoBusDetail(), wifi_ssid_hex = 'e7a4bae4be8be69e9ce59bad'
+  const settings = (network?: ReturnType<typeof boxNetwork>) => ({ ...one, settings: { ...one.settings, wifi_ssid_hex, network } })
+  const html = () => screen.getByRole('region', { name: '设置' }).innerHTML
+  detail = settings()
+  const view = await open(viewerAccess()), before = html()
   view.unmount()
-  detail = { ...one, settings: { ...one.settings, network: { support: 'UNSUPPORTED', seal_key: null, desired: null, reported: null } } }
+  detail = settings(boxNetwork({ support: 'UNSUPPORTED', seal_key: null, desired: null, reported: null }))
+  const again = await open(viewerAccess())
+  expect(html()).toBe(before)
+  again.unmount()
   await open()
-  expect(screen.getByRole('region', { name: '设置' }).innerHTML).toBe(before)
-  expect(button('改 WiFi')).toBeVisible()
+  expect(screen.getByText('联网方式').closest('.box-line')).toHaveTextContent('WiFi：示例果园')
+  expect(button('改 WiFi')).toBeNull()
+  fireEvent.click(button('改联网方式')!)
+  expect(screen.getByRole('dialog', { name: '联网方式' })).toBeVisible()
+})
+
+it('用 USB 换程序：两项权限都有才给，ED1 没有', async () => {
+  detail = twoBusDetail()
+  const farm = ['collection.read', 'collection.deploy']
+  for (const [codes, shown] of [[['gateway:create', 'gateway:update'], true], [['gateway:create'], false], [['gateway:update'], false]] as const) {
+    const view = await open(deviceAccess([...codes], farm))
+    expect(!!button('用 USB 换程序')).toBe(shown)
+    view.unmount()
+  }
+  detail = boxDetail()
+  await open()
+  expect(button('用 USB 换程序')).toBeNull()
 })
 
 it('联网方式：一行代替原来的 WiFi；没有改 WiFi 权限的人只能看，也不能再试', async () => {
@@ -498,7 +518,12 @@ it('联网方式：USB 写好以后接着刷，盒子报上来就停；10 分钟
     await write()
     await readsIn(10 * 60_000)
     expect(await readsIn(60_000)).toBe(0)
+    expect(screen.getByText('已写进盒子，还没联系上')).toBeVisible()
+    // 写好以后又存了新的一版：写进去的不是这一版
+    detail = networkDetail({ desired: { ...boxNetwork().desired!, version: 5, status: 'PENDING', via: 'USB' } })
+    await write()
     expect(screen.getByText('等现场用 USB 写入')).toBeVisible()
+    expect(await readsIn(30_000)).toBe(0)
   } finally { vi.useRealTimers() }
 })
 

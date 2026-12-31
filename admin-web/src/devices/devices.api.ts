@@ -336,7 +336,7 @@ export function useDeviceAccess(farm: ReadonlySet<string>): DeviceAccess {
   return useMemo(() => ({ functions, farm }), [functions, farm])
 }
 export type DeviceAction = NextAction | NoticeAction
-  | 'ADD_BOX' | 'CHANGE_WIFI' | 'CHANGE_NETWORK' | 'MOVE_BOX' | 'FINISH_ORDER' | 'REPORT' | 'MOVE_PROBE' | 'CHANGE_ADDRESS' | 'CALIBRATE'
+  | 'ADD_BOX' | 'CHANGE_WIFI' | 'CHANGE_NETWORK' | 'MOVE_BOX' | 'FINISH_ORDER' | 'REPORT' | 'REPLACE_PROGRAM' | 'MOVE_PROBE' | 'CHANGE_ADDRESS' | 'CALIBRATE'
   | 'CONFIGURE' | 'RENAME' | 'UPGRADE' | 'REGISTER' | 'CORRECT' | 'VOID' | 'REVIEW_CHANGE' | 'CONTROL_PAUSE' | 'CONTROL_RECONFIRM'
 const REPLACE = { backend: ['gateway:create'], farm: ['collection.transfer', 'collection.deploy'] }
 const NEEDS: Record<Exclude<DeviceAction, 'TROUBLESHOOT' | 'DIAGNOSE' | 'REVIEW'>, { backend?: string[]; farm?: string[] }> = {
@@ -345,7 +345,7 @@ const NEEDS: Record<Exclude<DeviceAction, 'TROUBLESHOOT' | 'DIAGNOSE' | 'REVIEW'
   INSTALL: { farm: ['collection.deploy'] }, MOVE_BOX: { farm: ['collection.deploy'] }, RETIRE_BOX: { farm: ['collection.deploy'] }, FINISH_ORDER: { farm: ['collection.deploy'] },
   MOVE_PROBE: { farm: ['collection.transfer'] }, REMOVE_PROBE: { farm: ['collection.transfer'] }, RESEND: { farm: ['collection.transfer'] },
   REPLACE_BOX: REPLACE, CONTINUE_REPLACEMENT: REPLACE,
-  CONFIGURE: { backend: ['gateway:update'] }, RENAME: { backend: ['gateway:update'] }, UPGRADE: { backend: ['gateway:update'] },
+  CONFIGURE: { backend: ['gateway:update'] }, RENAME: { backend: ['gateway:update'] }, UPGRADE: { backend: ['gateway:update'] }, REPLACE_PROGRAM: { backend: ['gateway:create', 'gateway:update'] },
   CALIBRATE: { backend: ['sensor:calibrate'] }, REPORT: { farm: ['repairs.report'] },
   REGISTER: { farm: ['collection.register'] }, CORRECT: { farm: ['collection.correct'] }, VOID: { farm: ['collection.void'] }, REVIEW_CHANGE: { farm: ['collection.review'] },
   CONTROL_PAUSE: { farm: ['collection.control_pause'] }, CONTROL_RECONFIRM: { farm: ['collection.control_reconfirm'] },

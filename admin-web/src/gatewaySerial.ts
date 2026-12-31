@@ -2,6 +2,7 @@
 import { isLegacyEd1, type BoxModel } from './boxModels'
 import { applyWifi, wifiFailure, wifiLines, wifiProblem, WifiRejected, type Wifi, type WifiResult } from './boxWifi'
 import { networkProblem, NetworkRejected, ssidHex, usesLink, type Link } from './boxNetwork'
+import { BAD_RELEASE, INSTALL_LOST, installProblem, NO_SPACE, PROGRAM, programProblem, releaseFiles, UNFINISHED, type AppRelease, type ProgramState } from './boxProgram'
 import { lteFailure, NETWORK_FILE, TRY_LTE, type LteResult } from './networkUsb'
 import { CAMERA_SCHEMA, cameraFile, cameraProblem, CameraRejected, type CameraSettings } from './boxCamera'
 /** wifi.password 留空：沿用盒子里存着的，在盒子上取。用不到 WiFi 时 wifi 是 null。 */
@@ -339,7 +340,7 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
   }
   /** 盒子上这个文件的指纹，没有文件时是 'None'；_hash 由 probe 留在盒子内存里。 */
   private hashOf(path: string) { return this.ask(say(`str(_hash(${q(path)}))`)) }
-  private async write(path: string, bytes: Uint8Array) {
+  private async write(path: string, bytes: Uint8Array, wrote: (size: number) => void = () => {}) {
     const parts = path.split('/').slice(1, -1)
     let prefix = ''
     for (const part of parts) {
@@ -351,6 +352,7 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
       for (let offset = 0; offset < bytes.length; offset += 256) {
         const hex = Array.from(bytes.slice(offset, offset + 256)).map(v => v.toString(16).padStart(2, '0')).join('')
         await this.execute(`import binascii\n_wf.write(binascii.unhexlify(${q(hex)}))`)
+        wrote(Math.min(offset + 256, bytes.length))
       }
     } finally { if (!this.closed) await this.execute('_wf.close()') }
   }
@@ -415,6 +417,41 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     const result = await this.ask(`${NETWORK_FILE}${say(`_network(${q(text)},${q(await sha256(new TextEncoder().encode(text)))})`)}`, '联网方式没有确认写好，请重新连接盒子后再试。', 20000)
     if (result === 'NO_PASSWORD') throw new NetworkRejected(NO_SAVED_PASSWORD)
     if (result !== 'DONE') throw new Error('联网方式没有确认写好，请重新连接盒子后再试。')
+  }
+  /** 盒子里现在是哪一版、这一版要不要装；换不了就抛原因。只读。 */
+  async programState({ version, package_sha256 }: Pick<AppRelease, 'version' | 'package_sha256'>): Promise<{ state: ProgramState; active: string | null }> {
+    if (!/HaaS506-ED2/.test(await this.identify())) throw new Error('插着的不是 ED2 盒子，换不了程序。')
+    const [state, active] = JSON.parse(await this.ask(PROGRAM + say(`_look(${q(version)},${q(package_sha256)})`), programProblem.BROKEN, 30000)) as [string, string | null]
+    if (programProblem[state]) throw new Error(programProblem[state])
+    return { state: state as ProgramState, active }
+  }
+  /** 把新程序传到盒子的临时目录，逐个核对；断开后再来会跳过已经传好的。不动在用的程序。 */
+  async copyProgram(release: AppRelease, report: (text: string) => void): Promise<void> {
+    const files = await releaseFiles(release), base = '/ed1/usb-app/' + release.package_sha256
+    const total = files.reduce((sum, file) => sum + file.bytes.length, 0)
+    let failed = UNFINISHED
+    try {
+      const [free, have] = JSON.parse(await this.ask(PROGRAM + say(`_have(${q(release.package_sha256)},json.loads(${q(JSON.stringify(files.map(file => [file.path, file.sha256])))}))`), UNFINISHED, 60000)) as [number, number[]]
+      const left = files.filter((_, index) => !have.includes(index))
+      // 传一份，再加装的时候盒子自己要留的：两份程序、两份记录
+      if (free < left.reduce((sum, file) => sum + file.bytes.length + 4096, 0) + total * 2 + 2 * 40960 + 16384) { failed = NO_SPACE; throw new Error() }
+      let done = total - left.reduce((sum, file) => sum + file.bytes.length, 0)
+      for (const file of left) {
+        const tell = (size: number) => report(`正在传新程序 ${Math.floor((done + size) / total * 100)}%，别拔线…`)
+        tell(0)
+        await this.write(`${base}/${file.path}`, file.bytes, tell)
+        if (await this.ask(say(`_fp(${q(`${base}/${file.path}`)})`)) !== file.sha256) throw new Error()
+        done += file.bytes.length
+      }
+    } catch { throw new Error(failed) }
+  }
+  /** 用盒子自己的 AppSlots 装进备用位置。成功后下次启动就试新程序，不行盒子自己退回；不重启，由调用方调 restart。 */
+  async installProgram({ version, package_sha256 }: Pick<AppRelease, 'version' | 'package_sha256'>): Promise<void> {
+    const result = await this.ask(`${PROGRAM}${say(`_install(${q(version)},${q(package_sha256)})`)}`, INSTALL_LOST, 180000).catch(() => { throw new Error(INSTALL_LOST) })
+    if (result === 'MANIFEST_MISMATCH') throw new Error(BAD_RELEASE)
+    if (result !== 'READY' && result !== 'ACTIVE') throw new Error(installProblem(result))
+    // 临时文件没清掉不影响使用，下次换程序会再清
+    await this.ask(PROGRAM + "_clean()\n" + say("'DONE'"), '', 30000).catch(() => undefined)
   }
   /** 重启盒子并断开。盒子收到就重启，等不到回话：只发出去，不等结果。 */
   async restart(): Promise<void> {

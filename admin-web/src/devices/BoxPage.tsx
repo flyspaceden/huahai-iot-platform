@@ -1,6 +1,7 @@
 // 盒子页：一句话和按钮、提示条、探头、相机、位置、设置、记录、技术详情。状态和该做什么都由后端给，每次改完重读。
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import type { FarmClient } from '../api/farm'
+import type { Written } from '../boxNetwork'
 import { useUnsavedGuard } from '../companySelection'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../design'
 import { plainError } from '../pondBoard/api'
@@ -17,6 +18,7 @@ import WhyDrawer from './box/WhyDrawer'
 import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openAccessCheck, openDevice, openInstall, openNewProbe, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
 import { BoxCameraDialog } from './dialogs/BoxCamera'
 import { BoxNetworkDialog } from './dialogs/BoxNetwork'
+import { BoxProgramDialog } from './dialogs/BoxProgram'
 import { BoxWifiDialog } from './dialogs/BoxWifi'
 import { BusParamsDialog } from './dialogs/BusParams'
 import { CalibrateDialog } from './dialogs/Calibrate'
@@ -38,7 +40,7 @@ const BoxCameras = lazy(() => import('../fieldCameras/BoxCameras'))
 export type BoxPageProps = { client: FarmClient; org: string; deviceId: string; access: DeviceAccess }
 
 const DIALOGS: Record<BoxDialog | ProbeDialog, ComponentType<BoxDialogProps>> = {
-  move: MoveBoxDialog, replace: ReplaceBoxDialog, retire: RetireBoxDialog, rename: RenameDialog, wifi: BoxWifiDialog, network: BoxNetworkDialog, camera: BoxCameraDialog, upgrade: UpgradeDialog, busParams: BusParamsDialog, report: ReportDialog,
+  move: MoveBoxDialog, replace: ReplaceBoxDialog, retire: RetireBoxDialog, rename: RenameDialog, wifi: BoxWifiDialog, network: BoxNetworkDialog, camera: BoxCameraDialog, upgrade: UpgradeDialog, program: BoxProgramDialog, busParams: BusParamsDialog, report: ReportDialog,
   calibrate: CalibrateDialog, address: ChangeAddressDialog, moveProbe: MoveProbeDialog, removeProbe: RemoveProbeDialog,
 }
 type Panel = 'why' | 'check' | { dialog: BoxDialog | ProbeDialog; probe?: ProbeDetail; order?: WorkOrder }
@@ -82,15 +84,15 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     }
   }, [reread])
   useEffect(() => { void load(false); return () => { ticket.current += 1 } }, [load])
-  // USB 写好后盒子要重启、重新连网，几分钟内才报上来；10 分钟还没来就不再等
-  const [written, setWritten] = useState(0)
+  // USB 写好后盒子要重启、重新连网，几分钟内才报上来；10 分钟还没来就不再刷，改说还没联系上
+  const [written, setWritten] = useState<Written | null>(null)
   useEffect(() => {
-    if (!written) return
-    const timer = window.setTimeout(() => setWritten(0), 10 * 60_000)
+    if (!written || written.late) return
+    const timer = window.setTimeout(() => setWritten({ ...written, late: true }), 10 * 60_000)
     return () => window.clearTimeout(timer)
   }, [written])
   // 升级、换联网方式是盒子自己做的：做完前隔一会儿看一次，开着弹窗时先不看；没装、已报废的等不到，不看
-  const working = !!detail && (!!detail.settings.app && !APP_SETTLED.includes(detail.settings.app.status) || networkWaiting(detail, !!written)) && detail.box.installed && detail.box.state !== 'SCRAPPED' && !panel
+  const working = !!detail && (!!detail.settings.app && !APP_SETTLED.includes(detail.settings.app.status) || networkWaiting(detail, written)) && detail.box.installed && detail.box.state !== 'SCRAPPED' && !panel
   useAutoRefresh(working, 10_000, () => {
     reread().then(fresh => { if (fresh.settings.app && APP_SETTLED.includes(fresh.settings.app.status)) setMessage(old => old?.upgrade ? null : old) }, () => {})
   })
@@ -114,8 +116,8 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     const replaced = typeof panel === 'object' && panel?.dialog === 'removeProbe' && panel.order?.resolution === 'REPLACED' && placed && can('ADD_PROBE') ? panel.probe : undefined
     // 换探头：旧的取下了，接着加新的；盒子还没收到新设置时先让人看到那句话
     if (replaced && !result?.pending) return openNewProbe(box.device_id, replaced)
-    if (result?.usb) setWritten(old => old + 1)
-    setPanel(null); setMessage({ text, pending: result?.pending, replaced, upgrade: typeof panel === 'object' && panel?.dialog === 'upgrade' }); void load(true)
+    if (result?.written !== undefined) setWritten({ version: result.written, late: false })
+    setPanel(null); setMessage({ text, pending: result?.pending, replaced, upgrade: result?.upgrade || typeof panel === 'object' && panel?.dialog === 'upgrade' }); void load(true)
   }
   const open = (dialog: BoxDialog | ProbeDialog, probe?: ProbeDetail, order?: WorkOrder) => { setMessage(null); setPanel({ dialog, probe, order }) }
   const readNow = (probe: string) => { setOpened(probe); setRead(old => ({ probe, serial: (old?.serial ?? 0) + 1 })) }
@@ -163,7 +165,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
         </Suspense></CamerasBoundary>}
         <BoxRecords detail={detail} onCheck={detail.scope === 'COMPANY' && can('REVIEW') ? act.REVIEW : undefined} />
       </div>
-      <div><Side client={client} org={org} detail={detail} can={can} placed={placed} staff={isPlatformStaff(access)} allowUpgrade={allowUpgrade && placed} written={!!written} reread={reread} onDialog={open} onSaved={saved} /></div>
+      <div><Side client={client} org={org} detail={detail} can={can} placed={placed} staff={isPlatformStaff(access)} allowUpgrade={allowUpgrade && placed} written={written} reread={reread} onDialog={open} onSaved={saved} /></div>
     </div>
 
     {panel === 'why' && <WhyDrawer detail={detail} reread={reread} onClose={close} onBack={() => { close(); setMessage({ text: '盒子联系上了' }) }} onReport={canReport ? () => open('report') : undefined} />}
@@ -191,12 +193,12 @@ function Once({ run }: { run: () => void }) {
 }
 
 function Side({ client, org, detail, can, placed, staff, allowUpgrade, written, reread, onDialog, onSaved }: {
-  client: FarmClient; org: string; detail: BoxDetail; can: (action: DeviceAction) => boolean; placed: boolean; staff: boolean; allowUpgrade: boolean; written: boolean
+  client: FarmClient; org: string; detail: BoxDetail; can: (action: DeviceAction) => boolean; placed: boolean; staff: boolean; allowUpgrade: boolean; written: Written | null
   reread: () => Promise<BoxDetail>; onDialog: (dialog: BoxDialog) => void; onSaved: (message: string, result?: Done) => void
 }) {
   const upgrade = useUpgrade(detail, allowUpgrade)
   const common = { detail, can, onDialog }
-  return <><BoxPlace {...common} /><BoxSettings {...common} client={client} org={org} upgrade={upgrade} written={written} onSaved={onSaved} /><BoxTechnical {...common} placed={placed} client={client} org={org} staff={staff && can('CONFIGURE')} upgrade={upgrade} reread={reread} onSaved={onSaved} /></>
+  return <><BoxPlace {...common} /><BoxSettings {...common} client={client} org={org} upgrade={upgrade} placed={placed} written={written} onSaved={onSaved} /><BoxTechnical {...common} placed={placed} client={client} org={org} staff={staff && can('CONFIGURE')} upgrade={upgrade} reread={reread} onSaved={onSaved} /></>
 }
 
 /** 权限变了或没权限了：塘上下文停住，要重新读过才能接着用。 */

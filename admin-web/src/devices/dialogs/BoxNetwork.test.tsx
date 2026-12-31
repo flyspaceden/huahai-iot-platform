@@ -196,7 +196,7 @@ describe('用 USB 改', () => {
     open(offline())
     fill(/^WiFi 名称/, '示例果园2'); fill('WiFi 密码', SECRET)
     fireEvent.click(usb())
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启', { pending: false, usb: true }), { timeout: 15000 })
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启', { pending: false, written: 9 }), { timeout: 15000 })
     expect(request).toHaveBeenCalledTimes(1)
     expect(body()).toMatchObject({ via: 'USB', wifi_ssid: '示例果园2', wifi_password_sealed: null, keep_wifi_password: false })
     expect(JSON.stringify([request.mock.calls, api.read.mock.calls, api.mutate.mock.calls, onDone.mock.calls, { ...localStorage }, { ...sessionStorage }])).not.toContain(SECRET)

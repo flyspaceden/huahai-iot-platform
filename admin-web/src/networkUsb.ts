@@ -11,7 +11,7 @@ export const lteFailure: Record<Exclude<LteResult, 'OK'>, string> = {
 
 // 顺序和数值照 firmware/ed1_v2/net_link.py 的 LteLink，不能随意改。
 // 先关 WiFi，否则连平台时走的可能是 WiFi。
-// 4G 模块开着时再按开机脚反而会关机：盒子存的设置用到 4G 时，先不按、开一次看能不能读到卡；按过还没读到就再按一次。
+// 4G 模块开着时再按开机脚反而会关机，又没法直接问它开没开：先不按，建得出来、读得到卡就是开着；不行才按，最多按这一次。
 export const TRY_LTE = `import network, time, machine
 def _lte(apn, host):
  begin=time.ticks_ms()
@@ -33,11 +33,11 @@ def _lte(apn, host):
    if passed(since,limit): return False
    time.sleep_ms(1000)
   return True
- def start():
+ def start(limit=10000):
   quiet(n.active,True)
   time.sleep_ms(1000)
   if apn: quiet(n.apn,apn)
-  return wait(card,10000)
+  return wait(card,limit)
  def stop():
   quiet(n.active,False)
   time.sleep_ms(3000)
@@ -45,20 +45,17 @@ def _lte(apn, host):
  quiet(w.disconnect)
  quiet(w.active,False)
  try:
-  found=False
-  for press in (False,True,True) if _uses_lte() else (True,True):
+  machine.Pin(3,machine.Pin.OUT,value=1)
+  n=quiet(network.LTE)
+  if n is None or not start():
    if n is not None: stop()
-   machine.Pin(3,machine.Pin.OUT,value=1)
-   if press:
-    key=machine.Pin(48,machine.Pin.OUT,value=0)
-    key.value(1)
-    time.sleep_ms(1000)
-    key.value(0)
-    time.sleep_ms(2000)
-   if n is None: n=network.LTE()
-   found=start()
-   if found: break
-  if not found: return 'NO_SIM'
+   key=machine.Pin(48,machine.Pin.OUT,value=0)
+   key.value(1)
+   time.sleep_ms(1000)
+   key.value(0)
+   time.sleep_ms(2000)
+   n=quiet(network.LTE) or n
+   if n is None or not start(30000): return 'NO_SIM'
   for turn in range(3):
    if turn:
     if passed(begin,150000): return 'FAILED'
@@ -125,9 +122,6 @@ def _old():
   if s is not None: os.rename(_NT,_NP)
   return s
  return _load(_NP)
-def _uses_lte():
- s=_old()
- return bool(s) and any(type(v) is dict and (v.get('primary')=='LTE' or v.get('backup')) for v in (s['current'],s['previous'],s['trying']))
 def _saved(ssid):
  s=_old()
  found=[_wifi()]

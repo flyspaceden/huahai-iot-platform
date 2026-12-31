@@ -41,8 +41,9 @@ it('test_try_lte_reports_no_sim_and_ok', async () => {
   const d = await device()
   expect(await d.driver.tryLte('cmnet')).toBe('OK')
   const steps = (await d.snapshot()).network
-  // 照 net_link.LteLink：供电、按 1000 毫秒、打开、接入点、联网、连平台、关掉
-  expect(steps.filter(step => /^(pin|key|lte|apn|dial|connect )/.test(step))).toEqual(['pin3=1', 'pin48=0', 'pin48=1', 'pin48=0', 'key 1000ms', 'lte active True', 'apn cmnet', 'dial', 'connect iot-admin.huahainongke.com:443', 'lte active False'])
+  // 供电后先不按、直接读卡；读不到再按 1000 毫秒重来；之后照 net_link.LteLink：接入点、联网、连平台、关掉
+  expect(steps.filter(step => /^(pin|key|LTE|lte|apn|dial|connect )/.test(step))).toEqual(['pin3=1', 'LTE', 'lte active True', 'apn cmnet', 'lte active False',
+    'pin48=0', 'pin48=1', 'pin48=0', 'key 1000ms', 'LTE', 'lte active True', 'apn cmnet', 'dial', 'connect iot-admin.huahainongke.com:443', 'lte active False'])
   await d.set({ lte: { sim: false, signal: 22, dial: true, platform: true, on: false } })
   expect(await d.driver.tryLte('')).toBe('NO_SIM')
   await d.set({ lte: { sim: true, signal: 99, dial: true, platform: true, on: false } })
@@ -54,20 +55,11 @@ it('test_try_lte_reports_no_sim_and_ok', async () => {
   expect((await d.snapshot()).network.at(-1)).toBe('lte active False')
 })
 
-it('盒子正在用 4G：模块开着就不按开机脚；其实没开时照样按', async () => {
+it.each([['开着', { on: true }, 0], ['关着，读不到卡', { on: false }, 1], ['关着，LTE() 直接抛错', { on: false, throws: true }, 1]] as const)('4G 模块%s：开着不按开机脚，关着最多按一次', async (_name, lte, presses) => {
   const d = await device()
-  await save(d.root, stored({ current: { ...current(6), primary: 'LTE', lte: { apn: '' } } }))
-  for (const on of [true, false]) {
-    await d.set({ network: [], lte: { sim: true, signal: 22, dial: true, platform: true, on } })
-    expect(await d.driver.tryLte('')).toBe('OK')
-    expect((await d.snapshot()).network.filter(step => step.startsWith('key'))).toHaveLength(on ? 0 : 1)
-  }
-})
-
-it('4G 模块本来就开着：第一次按会关掉，再按一次能救回来', async () => {
-  const d = await device()
-  await d.set({ lte: { sim: true, signal: 22, dial: true, platform: true, on: true } })
+  await d.set({ lte: { sim: true, signal: 22, dial: true, platform: true, ...lte } })
   expect(await d.driver.tryLte('')).toBe('OK')
+  expect((await d.snapshot()).network.filter(step => step.startsWith('key'))).toHaveLength(presses)
 })
 
 it('test_write_network_settings_keeps_previous_and_never_echoes_password', async () => {

@@ -1,7 +1,7 @@
 import type { FarmClient } from '../../api/farm'
 import type { BoxDetail, ProbeDetail, WorkOrder } from '../devices.api'
 
-export type Done = { pending: boolean; usb?: boolean }
+export type Done = { pending: boolean; /** 用 USB 写进盒子的是第几版联网设置。 */ written?: number; /** 程序换完（或没换成）就收起这句话。 */ upgrade?: boolean }
 /** 盒子页所有弹窗同一套入参。 */
 export type BoxDialogProps = {
   client: FarmClient; org: string; detail: BoxDetail

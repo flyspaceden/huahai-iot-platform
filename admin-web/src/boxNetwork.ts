@@ -97,10 +97,15 @@ function clock(seconds: number): string {
 }
 const named = (link: Link, hex: string | null) => link === 'WIFI' && wifiName(hex) ? 'WiFi：' + wifiName(hex) : linkName[link]
 
-/** written：刚用 USB 写进去，盒子还没报上来。 */
-export function networkLine({ desired, reported }: BoxNetwork, online: boolean, written = false): NetworkText {
+/** 用 USB 写进盒子的是哪一版；late：等了 10 分钟盒子还没报上来。 */
+export type Written = { version: number; late: boolean }
+/** 写进去的就是后台等着的这一版。 */
+export const isWritten = ({ desired }: Pick<BoxNetwork, 'desired'>, written?: Written | null) => !!written && desired?.via === 'USB' && desired.version === written.version
+
+export function networkLine({ desired, reported }: BoxNetwork, online: boolean, written?: Written | null): NetworkText {
   const only = (main: string, tone: NetworkText['tone']): NetworkText => ({ main, sub: null, tone })
-  if (desired?.status === 'PENDING') return only(desired.via === 'USB' ? written ? '已写进盒子，等它重启后报上来' : '等现场用 USB 写入' : !online ? '盒子离线，上线后才会取' : reported?.blocked ? '盒子正在忙别的，忙完就来取' : '等盒子来取（最多 10 分钟）', 'wait')
+  if (desired?.status === 'PENDING' && isWritten({ desired }, written)) return only(written!.late ? '已写进盒子，还没联系上' : '已写进盒子，等它重启后报上来', written!.late ? 'bad' : 'wait')
+  if (desired?.status === 'PENDING') return only(desired.via === 'USB' ? '等现场用 USB 写入' : !online ? '盒子离线，上线后才会取' : reported?.blocked ? '盒子正在忙别的，忙完就来取' : '等盒子来取（最多 10 分钟）', 'wait')
   if (desired?.status === 'FETCHED') return only('盒子正在试', 'wait')
   if (desired?.status === 'FAILED') return only('没换成' + (online && reported?.link ? '，仍在用 ' + linkName[reported.link] : '') + because(desired.reason_code), 'bad')
   if (desired?.status === 'EXPIRED') return only('密码已删除，请重新填写', 'bad')

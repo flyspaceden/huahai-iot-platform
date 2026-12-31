@@ -70,6 +70,7 @@
 .box-line { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-4) var(--sp-12); min-height: 52px; padding: var(--sp-8) var(--sp-20); border-top: 1px solid var(--line); }
 .box-line:first-child { border-top: 0; }
 .box-line__value { min-width: 0; overflow-wrap: anywhere; }
+.box-line__actions { display: flex; justify-content: flex-end; }
 .box-network { display: block; }
 .box-network[data-tone="wait"] { color: var(--warn-ink); }
 .box-network[data-tone="bad"] { color: var(--crit-ink); }
@@ -116,6 +117,7 @@
 
 @media (max-width: 900px) { .box-columns { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) {
+  .box-line__actions { flex-direction: column; align-items: flex-end; }
   .box-line, .box-actions, .box-log > li, .box-card > header, .box-card > h2, .box-card > summary { padding-inline: var(--sp-16); }
   .admin-app .box-probe { grid-template-columns: minmax(0, 1fr) auto; padding-inline: var(--sp-16); }
   .box-readings { grid-column: 1 / -1; grid-row: 2; }
