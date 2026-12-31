@@ -427,12 +427,12 @@ Task 9、10 可并行；Task 11、12 在它们之后，互相不冲突可并行�
 | 函数 | 给谁 | 做什么 |
 |---|---|---|
 | `farm._gateway_network_enter(p_node text, p_nonce text, OUT gateway_id uuid, OUT organization_id uuid)` | 内部 | 照 `farm._camera_intake_enter`，但不要求盒子有相机；和它共用随机数表、共用同一个按盒子的锁 |
-| `farm.gateway_network_exchange(p_node text, p_nonce text, p_report jsonb) RETURNS jsonb` | `huahai_camera_intake` | 校验并存报告；`switch_count` 变大就记一条 `SWITCHED`；按报告结算（见下）；返回 `{gateway_id, desired_version, settings}`，其中密码是 `wifi_password_sealed`（base64 或 null） |
+| `farm.gateway_network_exchange(p_node text, p_nonce text, p_report jsonb) RETURNS jsonb` | `huahai_camera_intake` | 校验并存报告；`switch_count` 变大就记一条 `SWITCHED`（每台每小时最多 6 条，超过的只更新当前状态；记的时候删掉这台 180 天以前的 `SWITCHED`，别的不删）；按报告结算（见下）；返回 `{gateway_id, desired_version, settings}`，其中密码是 `wifi_password_sealed`（base64 或 null） |
 | `farm.gateway_network_unreadable(p_gateway uuid, p_version integer) RETURNS void` | `huahai_camera_intake` | 那一版还在路上就标 `FAILED` / `PASSWORD_UNREADABLE`，清掉密文 |
 | `farm.gateway_network_purge() RETURNS integer` | `huahai_camera_intake` | 密文存了超过 7 天且没换好的：清密文，标 `EXPIRED`，记事件 |
 | `farm.gateway_network_save(p_gateway uuid, p_primary text, p_backup boolean, p_lte_apn text, p_wifi_ssid_hex text, p_sealed bytea, p_keep_password boolean, p_via text) RETURNS jsonb` | `huahai_farm_runtime` | 核对盒子属于 `farm.company()`；版本号取“上一版加 1”和“当前 Unix 分钟数”里大的那个（退库重装后不撞号），状态 `PENDING`，顶掉旧版；记 `SAVED` 事件和操作人 |
 | `farm.gateway_network_retry(p_gateway uuid) RETURNS jsonb` | `huahai_farm_runtime` | 只在 `FAILED` 且 7 天内可用：版本号同 `save` 往上走、状态 `PENDING`，密文不动 |
-| `farm.gateway_network_view(p_gateway uuid) RETURNS jsonb` | `huahai_farm_runtime` | 返回“接口约定”里的 `desired`、`reported`、`support`（能力的查法照迁移 149 的 `farm.camera_ptz_box_state`），另带最近 20 条事件；永远不返回密文 |
+| `farm.gateway_network_view(p_gateway uuid) RETURNS jsonb` | `huahai_farm_runtime` | 返回“接口约定”里的 `desired`、`reported`、`support`（能力的查法照迁移 149 的 `farm.camera_ptz_box_state`），另带最近 20 条事件（`SWITCHED` 最多占 10 条）；永远不返回密文 |
 
 结算规则（`exchange` 里）：报告的 `active_version` 等于在路上的那一版 → `APPLIED`、清密文、记事件；`rejected.version` 等于它 → `FAILED` 加原因，密文保留；`override = "DEVICE_CONFIG"` 且那一版已 `APPLIED` → `OVERRIDDEN`；给出 `settings` 时把 `PENDING` 改成 `FETCHED`。报告里的版本比在路上的小，不动状态。
 

@@ -175,6 +175,43 @@ def test_exchange_marks_fetched_then_applied_and_wipes_sealed(scene):
     assert row(s)["status"] == "APPLIED"
 
 
+def test_switch_records_are_capped_and_never_push_out_people(scene):
+    s = scene
+
+    def switches():
+        return s.c.execute(
+            "SELECT count(*) AS n FROM farm.gateway_network_events WHERE gateway_id=%s AND kind='SWITCHED'",
+            (s.farm.gateway,),
+        ).fetchone()["n"]
+
+    def back(interval):
+        s.c.execute(
+            "UPDATE farm.gateway_network_events SET at=at-%s::interval WHERE gateway_id=%s",
+            (interval, s.farm.gateway),
+        )
+
+    for _ in range(6):
+        v = save(s, backup=False, ssid=None)["desired"]["version"]
+        exchange(s, active_version=v)
+    count = 0
+    for hour in range(3):
+        for _ in range(8):
+            count += 1
+            exchange(s, active_version=v, switch_count=count)
+        assert switches() == 6 * (hour + 1)  # 每小时最多 6 条
+        assert s.c.execute(
+            "SELECT switch_count FROM farm.gateway_network_reports WHERE gateway_id=%s", (s.farm.gateway,)
+        ).fetchone()["switch_count"] == count  # 当前状态照样更新
+        back("61 minutes")
+    shown = kinds(s)
+    assert len(shown) == 20 and shown.count("SWITCHED") == 10 and shown[10:] == ["APPLIED", "SAVED"] * 5
+    # 180 天以前的自动换网在下次记录时删掉，人改的留着
+    back("180 days")
+    exchange(s, active_version=v, switch_count=count + 1)
+    assert switches() == 1
+    assert kinds(s) == ["SWITCHED"] + ["APPLIED", "SAVED"] * 6
+
+
 def test_applied_becomes_overridden_when_box_stops_using_it(scene):
     s = scene
     # 现场改过 /device_config.py；设置文件坏了或没了（只报 0）

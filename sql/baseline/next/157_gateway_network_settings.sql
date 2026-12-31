@@ -5,6 +5,7 @@
 --                                  （384 字节），库里没有钥匙；盒子换好、解不开、或存满 7 天就清掉。
 --   farm.gateway_network_reports   盒子最近一次报上来的联网状态，一台一行。
 --   farm.gateway_network_events    联网记录：SAVED / APPLIED / FAILED / SWITCHED / EXPIRED。内容里没有密码，也没有密文。
+--                                  SWITCHED（自动换网）每台每小时最多记 6 条，只留 180 天；别的不删。
 --
 --   函数（SECURITY DEFINER，属主 huahai_owner，search_path pg_catalog, pg_temp，出错 HUAI_REASON:<码>）：
 --   给 huahai_camera_intake（收图服务，盒子请求）：
@@ -20,7 +21,7 @@
 --       码：RESOURCE_NOT_FOUND、VALIDATION_FAILED、WIFI_PASSWORD_REQUIRED
 --     farm.gateway_network_retry(p_gateway uuid) RETURNS jsonb    码：RESOURCE_NOT_FOUND、NETWORK_RETRY_UNAVAILABLE
 --     farm.gateway_network_view(p_gateway uuid) RETURNS jsonb     码：RESOURCE_NOT_FOUND
---       三个都返回 {support, desired, reported, events}；desired、reported 没有就是 null，events 是最近 20 条、新的在前。
+--       三个都返回 {support, desired, reported, events}；desired、reported 没有就是 null，events 是最近 20 条、新的在前，SWITCHED 最多占 10 条。
 --     “加盒子”权限（farm.device_replacement_allowed()）由接口核对，这里只核对盒子属于本公司。
 --   下划线开头的 6 个是内部函数，不授给任何人。
 --
@@ -287,7 +288,12 @@ BEGIN
   -- 第一次报（或刚换公司）只记下次数，不知道以前换了几次，不算换网
   SELECT p.switch_count INTO last_count FROM farm.gateway_network_reports p
   WHERE p.gateway_id = box.gateway_id AND p.organization_id = box.organization_id;
-  IF (r ->> 'switch_count')::integer > last_count THEN
+  -- 次数是盒子自己报的：每小时最多记 6 条，免得有盒子钥匙的人刷满表。超过的只更新下面的当前状态
+  IF (r ->> 'switch_count')::integer > last_count AND (
+      SELECT count(*) FROM farm.gateway_network_events e WHERE e.gateway_id = box.gateway_id AND e.kind = 'SWITCHED'
+        AND e.at > clock_timestamp() - interval '1 hour') < 6 THEN
+    DELETE FROM farm.gateway_network_events e WHERE e.gateway_id = box.gateway_id AND e.kind = 'SWITCHED'
+      AND e.at < clock_timestamp() - interval '180 days';
     PERFORM farm._gateway_network_event(box.gateway_id, box.organization_id, 'SWITCHED',
       CASE WHEN jsonb_typeof(r -> 'last_switch') = 'object' THEN r -> 'last_switch' ELSE '{}'::jsonb END, NULL);
   END IF;
@@ -447,9 +453,16 @@ BEGIN
       SELECT jsonb_agg(jsonb_build_object('event_id', e.event_id, 'at', to_char(e.at AT TIME ZONE 'UTC', utc),
                                           'kind', e.kind, 'detail', e.detail, 'actor_name', e.actor_name)
                        ORDER BY e.at DESC, e.event_id DESC)
+      -- 自动换网最多占 10 条，不把“谁改过、换成没换成”挤掉
       FROM (SELECT v.event_id, v.at, v.kind, v.detail, u.display_name AS actor_name
-            FROM farm.gateway_network_events v LEFT JOIN farm.business_users u ON u.user_id = v.actor_id
-            WHERE v.gateway_id = p_gateway AND v.organization_id = org
+            FROM ((SELECT * FROM farm.gateway_network_events a
+                   WHERE a.gateway_id = p_gateway AND a.organization_id = org AND a.kind = 'SWITCHED'
+                   ORDER BY a.at DESC, a.event_id DESC LIMIT 10)
+                  UNION ALL
+                  (SELECT * FROM farm.gateway_network_events a
+                   WHERE a.gateway_id = p_gateway AND a.organization_id = org AND a.kind <> 'SWITCHED'
+                   ORDER BY a.at DESC, a.event_id DESC LIMIT 20)) v
+            LEFT JOIN farm.business_users u ON u.user_id = v.actor_id
             ORDER BY v.at DESC, v.event_id DESC LIMIT 20) e), '[]'::jsonb));
 END
 $$;

@@ -6701,7 +6701,7 @@ python3 scripts/release/deploy.py web --name box-network-web $F      # 同样先
 
 ### 38.1 迁移（在代码之前）
 
-- **157** `sql/baseline/next/157_gateway_network_settings.sql`：单个事务，可重复执行。依赖 121、149，缺哪个会拒绝并写明。新建联网设置、联网报告、联网记录三张表（强制行级安全，不授给任何运行账号）和它们的函数，分别授给农事接口账号和收图账号。不改已有的表和函数，不动历史契约。
+- **157** `sql/baseline/next/157_gateway_network_settings.sql`：单个事务，可重复执行。依赖 121、149，缺哪个会拒绝并写明。新建联网设置、联网报告、联网记录三张表（强制行级安全，不授给任何运行账号）和它们的函数，分别授给农事接口账号和收图账号。自动换网的记录每台盒子每小时最多记 6 条、只留 180 天（下次记录时顺手删，不用另设定时任务）；谁改过、换成没换成的记录一直留着。不改已有的表和函数，不动历史契约。
 - **158** `sql/baseline/next/158_sensor_app_release_files.sql`：单个事务，可重复执行。依赖 130、141，缺哪个会拒绝并写明。新加两个函数，都是插 USB 给盒子换程序时用，属主 `huahai_admin_data_rpc_owner`，只授 `huahai_admin_login`：
   - `admin_rpc.sensor_app_release_files(text)`：只读，取程序文件。
   - `admin_rpc.sensor_app_deployment_replace(uuid,text,bigint,text,text,uuid,interval)`：盒子离线（最后联系超过 6 小时）时，把卡住的上一次升级收尾成 `RECOVERY_REQUIRED`（原因 `REPLACED_BY_USB`），再登记这一次；盒子没离线照旧拒绝。
