@@ -391,32 +391,20 @@ def test_box_that_is_not_offline_keeps_its_upgrade(scene, silent):
     assert deployments(scene, b) == [(b.first, "OFFERED", None)]
 
 
-@pytest.mark.parametrize("step", ["reserve_release_offer", "store_release_offer", "store_release_grant"])
-def test_box_connecting_while_replaced_does_not_stop_dispatch(scene, step):
-    """顶掉的事务先看到“离线”，盒子随后连上来；下发服务取到旧的那次，走到 step 之前才被顶掉。"""
-    s, b = scene, stuck_box(scene)
-    newer, _, _ = register(s)
-    sent = []
+def dispatcher(s, b, step, interrupt):
+    """真库上的下发服务；第一次走到 step 之前先做 interrupt。"""
+    raced, sent = [], []
 
     def connect():
         c = s.owner()
         c.execute("SET ROLE huahai_config_dispatch")
         return c
 
-    # 单独一条连接，次序才定得住：先开好事务，等下面走到那一步再顶
-    admin = psycopg.connect(s.admin_dsn)
-
     class Racing(AppReleaseRepository):
-        raced = False
-
         def __getattribute__(self, name):
-            if name == step and not Racing.raced:
-                Racing.raced = True
-                admin.execute(
-                    "SELECT admin_rpc.sensor_app_deployment_replace(%s,%s,1,%s,%s,%s,interval '6 hours')",
-                    (b.id, newer, uuid4().hex * 2, uuid4().hex * 2, uuid4()),
-                )
-                admin.commit()
+            if name == step and not raced:
+                raced.append(name)
+                interrupt()
             return super().__getattribute__(name)
 
     repository = Racing(connect_factory=connect)
@@ -438,22 +426,75 @@ def test_box_connecting_while_replaced_does_not_stop_dispatch(scene, step):
             "reported_revision": None, "reported_hash": None, "capabilities": {},
         }).encode(),
     )  # fmt: skip
+    # process 抛出来就等于下发服务退出
+    return SimpleNamespace(hello=lambda: handler.process(hello), raced=raced, sent=sent)
+
+
+@pytest.mark.parametrize("step", ["reserve_release_offer", "store_release_offer", "store_release_grant"])
+def test_box_connecting_while_replaced_does_not_stop_dispatch(scene, step):
+    """顶掉的事务先看到“离线”，盒子随后连上来；下发服务取到旧的那次，走到 step 之前才被顶掉。"""
+    s, b = scene, stuck_box(scene)
+    newer, _, _ = register(s)
+    # 单独一条连接，次序才定得住：先开好事务，等下面走到那一步再顶
+    admin = psycopg.connect(s.admin_dsn)
+
+    def replace():
+        admin.execute(
+            "SELECT admin_rpc.sensor_app_deployment_replace(%s,%s,1,%s,%s,%s,interval '6 hours')",
+            (b.id, newer, uuid4().hex * 2, uuid4().hex * 2, uuid4()),
+        )
+        admin.commit()
+
+    box = dispatcher(s, b, step, replace)
     with admin:
         admin.isolation_level = psycopg.IsolationLevel.SERIALIZABLE
         admin.execute(
             "SELECT iam.authorize_request(%s,'gateway.update',%s,%s)",
             (session_hash(s, b.boss), s.org, s.ids["base"]),
         )
-        handler.process(hello)  # 抛出来就等于下发服务退出
-    assert Racing.raced
+        box.hello()
+    assert box.raced
     assert [row[1:] for row in deployments(s, b)] == [
         ("RECOVERY_REQUIRED", "REPLACED_BY_USB"), ("PENDING_RELEASE", None),
     ]  # fmt: skip
-    before = len(sent)
+    before = len(box.sent)
     assert before == (step == "store_release_grant")  # 已经存好的旧下发照样发出，回执不会算数
-    handler.process(hello)
-    assert len(sent) == before + 1 and newer.encode() in sent[-1]
+    box.hello()
+    assert len(box.sent) == before + 1 and newer.encode() in box.sent[-1]
     assert deployments(s, b)[1][1] == "OFFERED"
+
+
+@pytest.mark.parametrize(
+    ("step", "broken", "restored"),
+    [
+        *(
+            (step, "gateways SET auth_status='QUARANTINED'", "gateways SET auth_status='ACTIVE'")
+            for step in ("pending_release", "reserve_release_offer", "store_release_offer")
+        ),
+        (
+            "reserve_release_offer",
+            "sensor_control_state SET node_id='p158-other'",
+            "sensor_control_state t SET node_id=(SELECT node_id FROM iot.gateways g"
+            " WHERE g.gateway_id=t.gateway_id)",
+        ),
+    ],
+    ids=["disabled-pending", "disabled-reserve", "disabled-store", "node-mismatch"],
+)
+def test_box_losing_access_after_hello_does_not_stop_dispatch(scene, step, broken, restored):
+    """打招呼时还有资格，走到 step 之前被停用（或编号对不上）：这台不下发，服务照常。"""
+    s, b = scene, stuck_box(scene)
+
+    def update(change):
+        with s.owner() as c:
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute(f"UPDATE iot.{change} WHERE gateway_id=%s", (b.id,))
+
+    box = dispatcher(s, b, step, lambda: update(broken))
+    box.hello()
+    assert box.raced and not box.sent
+    update(restored)
+    box.hello()
+    assert len(box.sent) == 1
 
 
 def test_replacing_needs_both_permissions(scene):
