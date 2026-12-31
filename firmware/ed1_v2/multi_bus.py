@@ -180,6 +180,42 @@ class SerialGroup:
             # 不用 str(error)：不能把 WiFi 密码带进状态
             self.net_error = type(error).__name__
 
+    def roll_back(self):
+        """退回上一版程序并重启。退不了回 False，状态不动。
+
+        不用 AppSlots.rollback()：它让旧程序再走一遍试运行，最后变成 HEALTHY，看不出新版失败过，
+        平台会一直重发同一版。状态是 ROLLED_BACK 时，旧程序会告诉平台这一版退回了，不再下载。
+        """
+        try:
+            slots, reboot = self.app.app_slots, self.app.reboot_callback
+            state = slots.state()
+            if not callable(reboot):
+                return False
+            if state["pending_slot"] is not None:
+                if state["active_slot"] is None:
+                    return False  # 这是第一版，退了就没有程序了
+                slots.revert()
+            elif state["status"] == "HEALTHY" and state["previous_slot"] is not None:
+                old = [state["previous_" + name] for name in ("slot", "version", "package_sha256")]
+                slots._require_slot_verified(old[0], old[1], old[2], "PREVIOUS_SLOT_MISSING")
+                state["active_slot"], state["active_version"], state["active_package_sha256"] = old
+                for name in ("slot", "version", "package_sha256"):
+                    state["previous_" + name] = state["pending_" + name] = None
+                state["trial_attempts"] = 0
+                state["status"] = "ROLLED_BACK"
+                state["generation"] += 1
+                slots._write_state(state)
+            else:
+                return False
+        except Exception as error:
+            self.net_error = getattr(error, "reason_code", None) or type(error).__name__
+            return False
+        try:
+            reboot()
+        except Exception:
+            self.app.last_error = "REBOOT_FAILED"  # 已经退好了，下次开机就是旧程序
+        return True
+
     def _camera_step(self, now_ms):
         """相机干一小步。第一次才建；建不起来就不再试。任何错都不往外抛。"""
         try:
