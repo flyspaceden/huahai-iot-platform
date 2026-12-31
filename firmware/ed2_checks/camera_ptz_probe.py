@@ -1,6 +1,7 @@
 # 果园摄像头 球机俯仰、变倍单位实测（装相机的 ED2 上用；不连平台，不拍照）
 # 12-20 已测过水平单位是度；俯仰、变倍的单位和范围还不知道，本脚本转几下球机、读回位置来定。
-# 用法（盒子跑 2.3.0-ed2 或更新的程序包，相机文件已在程序槽里）：
+# 不用上网：电脑用 USB 接盒子，盒子用网口连球机，WiFi 和 4G 都不用。
+# 用法（盒子跑 2.3.0-ed2 或更新的程序包，相机文件已在程序槽里；球机通电满 2 分钟再开始）：
 #   1. Thonny 连上盒子，点“停止”让主程序停下。
 #   2. 打开本文件，按 F5。约 3 分钟，球机会上下转、变倍几次，最后转回开头的位置。
 #   3. 把最后打印的“抄进 camera_ptz.py”那几行和对照表复制发回来，然后按盒子复位键（或拔插电）。
@@ -11,6 +12,7 @@
 # ---- 开关（一般不用改）----
 APP_SLOT = ""  # 留空：自动找当前程序槽；找不到时填 "A" 或 "B"
 CAMERA_NO = 0  # 0 = 清单里第一台球机；有几台球机时填相机编号
+DOME_ADDRESS = ""  # 留空：从拍照清单取；清单读不出来时才填球机地址，例如 "192.168.50.x"
 WAIT_S = 8  # 每次转动后等几秒再读位置
 
 import binascii
@@ -24,6 +26,7 @@ STATUS_PATH = "/cgi-bin/ptz.cgi?action=getStatus&channel=1"
 PORT = 80
 CONNECT_TIMEOUT_S = 3
 RECV_TIMEOUT_S = 8
+LAN_DNS = "223.5.5.5"  # 网口必须填一个域名服务器；本脚本不查域名，用不到
 REPLY_LIMIT = 16384
 TILT_STEP = 3  # 测俯仰比例：从当前位置挪这么多度
 SCALES = (1, 10, 100)
@@ -184,12 +187,15 @@ def read_inputs(settings_path, plan_path):
     except Exception:
         print("  [没通过] 相机设置：" + settings_path + " 读不出用户名和密码，先在后台“相机设置”写入")
         return None
+    if DOME_ADDRESS:
+        print("  球机：地址 %s（脚本顶部填的）；用户名 %s，密码已设（不显示）" % (DOME_ADDRESS, user))
+        return DOME_ADDRESS, user, password
     try:
         with open(plan_path) as handle:
             cameras = json.loads(handle.read())["cameras"]
         domes = sorted((c for c in cameras if c.get("kind") == "PTZ"), key=lambda c: c["slot_no"])
     except Exception:
-        print("  [没通过] 拍照清单：" + plan_path + " 读不出来；让主程序跑一会儿取到清单再试")
+        print("  [没通过] 拍照清单：" + plan_path + " 读不出来；在脚本顶部 DOME_ADDRESS 填球机地址再跑")
         return None
     if CAMERA_NO:
         domes = [c for c in domes if c["slot_no"] == CAMERA_NO]
@@ -411,7 +417,7 @@ def _hint(code):
     if code == "AUTH_FAILED":
         return "（认证被拒，已停，不再重试：查 /camera_settings.json 的用户名密码，或在球机网页看是否被锁）"
     if code in ("UNREACHABLE", "TIMEOUT"):
-        return "（连不上球机：查网线、交换机，和清单里的地址）"
+        return "（连不上球机：刚通电要等 2 分钟；再查网线、交换机和球机地址）"
     return ""
 
 
@@ -451,42 +457,42 @@ def _slot(cfg):
     return None
 
 
-def _open_lan(cfg, hw):
-    import time
-
-    import machine
-    import network
-
-    wlan = network.WLAN(network.STA_IF)
-    wlan.active(True)
-    if not wlan.isconnected() and getattr(cfg, "WIFI_SSID", None):
-        print("  连 WiFi（用盒子里存好的）……")
-        try:  # noqa: SIM105 - MicroPython 没有 contextlib
-            wlan.connect(cfg.WIFI_SSID, getattr(cfg, "WIFI_PASSWORD", ""))
-        except Exception:
-            pass
-        begin = time.ticks_ms()
-        while not wlan.isconnected() and time.ticks_diff(time.ticks_ms(), begin) < 20000:
-            time.sleep_ms(200)
-    if not wlan.isconnected():
-        print("  [没通过] WiFi 没连上（网口要用 WiFi 的 DNS 才开）")
-        return False
+def _open_lan(settings_path, hw, network, machine, clock):
+    """只开网口连球机。不用 camera_hw.Lan：它要等 WiFi 连上才肯开；步骤和引脚跟它一样。"""
     try:
-        with open(SETTINGS_PATH) as handle:
-            lan_address = json.loads(handle.read())["lan_address"]
+        with open(settings_path) as handle:
+            address = json.loads(handle.read())["lan_address"]
     except Exception:
-        print("  [没通过] " + SETTINGS_PATH + " 里读不出网口地址")
+        print("  [没通过] " + settings_path + " 里读不出网口地址")
         return False
-    lan = hw.Lan(network, machine, time, lan_address)
-    code = lan.open(wlan)
-    begin = time.ticks_ms()
-    while code == "NO_LINK" and time.ticks_diff(time.ticks_ms(), begin) < hw.LINK_WAIT_MS:
-        time.sleep_ms(200)
-        code = "UP" if lan.linked() else "NO_LINK"
-    if code != "UP":
-        print("  [没通过] 网口：" + code)
+    network.WLAN(network.STA_IF).active(False)  # 不连 WiFi，也免得和网口撞网段
+    Pin, pins = machine.Pin, hw.LAN_PINS
+    try:
+        Pin(pins["power"], Pin.OUT, value=1)
+        Pin(pins["enable"], Pin.OUT, value=1)
+        reset = Pin(pins["reset"], Pin.OUT, value=0)
+        clock.sleep_ms(10)
+        reset.value(1)
+        clock.sleep_ms(50)
+        lan = network.LAN(
+            mdc=Pin(pins["mdc"]),
+            mdio=Pin(pins["mdio"]),
+            power=None,
+            phy_type=network.PHY_CH182,
+            phy_addr=pins["phy_addr"],
+        )
+        lan.ifconfig((address, hw.LAN_MASK, "0.0.0.0", LAN_DNS))
+        lan.active(True)
+    except Exception as error:
+        print("  [没通过] 网口打不开：" + repr(error) + "；盒子断电再通电，重跑一次")
         return False
-    print("  网口 " + lan_address + " 已接通")
+    begin = clock.ticks_ms()
+    while not lan.isconnected():
+        if clock.ticks_diff(clock.ticks_ms(), begin) >= hw.LINK_WAIT_MS:
+            print("  [没通过] 网线没接通：查盒子网口的灯、网线，和交换机有没有通电")
+            return False
+        clock.sleep_ms(200)
+    print("  网口 " + address + " 已接通（不用 WiFi 和 4G）")
     return True
 
 
@@ -509,11 +515,14 @@ def main_probe():
     import camera_hw
 
     print("  相机文件来自 " + path)
-    if not _open_lan(cfg, camera_hw):
-        return
     import socket
     import time
 
+    import machine
+    import network
+
+    if not _open_lan(SETTINGS_PATH, camera_hw, network, machine, time):
+        return
     probe(SETTINGS_PATH, PLAN_PATH, camera_dahua, socket, time.sleep)
 
 

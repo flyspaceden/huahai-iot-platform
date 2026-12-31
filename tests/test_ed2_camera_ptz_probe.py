@@ -252,3 +252,116 @@ def test_probe_measures_zoom_scale_before_tilt(tmp_path, capsys):
     assert dome.moves[-1] == (120, 200, 10)
     assert (dome.pan, dome.tilt, dome.zoom) == (120, 20, 1)
     assert result["TILT_SCALE"] == 10
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0
+
+    def ticks_ms(self):
+        return self.now
+
+    def ticks_diff(self, new, old):
+        return new - old
+
+    def sleep_ms(self, ms):
+        self.now += ms
+
+
+class Board:
+    """假盒子：记下引脚和网口的操作；一连 WiFi、一开 4G 就报错。"""
+
+    STA_IF = 0
+    PHY_CH182 = 9
+
+    def __init__(self, linked_after=300, broken=False):
+        self.clock = Clock()
+        self.linked_after = linked_after
+        self.broken = broken
+        self.log = []
+        board = self
+
+        class Pin:
+            OUT = 1
+
+            def __init__(self, number, mode=None, value=None):
+                self.number = number
+                if value is not None:
+                    board.log.append((number, value))
+
+            def value(self, value):
+                board.log.append((self.number, value))
+
+        self.Pin = Pin
+
+    def WLAN(self, interface):  # noqa: N802 - 跟盒子上的名字一样
+        board = self
+
+        class Wlan:
+            def active(self, on):
+                board.log.append(("wifi", on))
+
+            def connect(self, *args):
+                raise AssertionError("不该连 WiFi")
+
+        return Wlan()
+
+    def LTE(self):  # noqa: N802
+        raise AssertionError("不该开 4G")
+
+    def LAN(self, **options):  # noqa: N802
+        if self.broken:
+            raise OSError(-1)
+        board = self
+        self.options = options
+
+        class Lan:
+            def ifconfig(self, value):
+                board.log.append(("lan", value))
+
+            def active(self, on):
+                board.log.append(("lan", on))
+
+            def isconnected(self):
+                return board.clock.now >= board.linked_after
+
+        return Lan()
+
+
+def open_lan(tmp_path, board):
+    hw = load("camera_hw", FIRMWARE / "camera_hw.py")
+    return script._open_lan(files(tmp_path)[0], hw, board, board, board.clock)
+
+
+def test_lan_opens_without_wifi_or_4g(tmp_path, capsys):
+    board = Board()
+    assert open_lan(tmp_path, board) is True
+    assert board.log == [
+        ("wifi", False),
+        (40, 1),
+        (14, 1),
+        (16, 0),
+        (16, 1),
+        ("lan", ("192.168.50.2", "255.255.255.0", "0.0.0.0", "223.5.5.5")),
+        ("lan", True),
+    ]
+    assert board.options["phy_type"] == board.PHY_CH182 and board.options["phy_addr"] == 1
+    assert "已接通" in capsys.readouterr().out
+
+
+def test_lan_reports_missing_cable_and_open_failure(tmp_path, capsys):
+    assert open_lan(tmp_path, Board(linked_after=10**9)) is False
+    assert "网线没接通" in capsys.readouterr().out
+    assert open_lan(tmp_path, Board(broken=True)) is False
+    assert "网口打不开" in capsys.readouterr().out
+
+
+def test_probe_uses_typed_address_when_plan_is_missing(tmp_path, capsys, monkeypatch):
+    settings, _ = files(tmp_path)
+    missing = str(tmp_path / "none.json")
+    assert script.probe(settings, missing, dahua, Dome(), lambda s: None) is None
+    assert "DOME_ADDRESS" in capsys.readouterr().out
+    monkeypatch.setattr(script, "DOME_ADDRESS", DOME)
+    result = script.probe(settings, missing, dahua, Dome(tilt_scale=10), lambda s: None)
+    assert result["TILT_SCALE"] == 10
+    assert PASSWORD not in capsys.readouterr().out
