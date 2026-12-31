@@ -23,7 +23,7 @@ REOPEN_MS = 3000
 ROUNDS = 3
 
 # 4G 走到哪一步；字符串（UP、WAIT、原因码）表示不用再往下走
-_POWER, _KEY, _OPEN, _APN, _SIM, _SIGNAL, _DIAL, _JOIN, _CLOSE = range(9)
+_POWER, _OPEN, _APN, _SIM, _SIGNAL, _DIAL, _JOIN, _CLOSE = range(8)
 
 
 class _Link:
@@ -117,7 +117,7 @@ class LteLink(_Link):
         _Link.__init__(self, clock)
         self._network = network
         self._machine = machine
-        self._key = None
+        self._pressed = False
         self._apn = ""
         self._round = 0
         self._at = 0
@@ -146,7 +146,7 @@ class LteLink(_Link):
         self._round = 0
         if self.iface is not None:
             self._go(_OPEN)
-        elif self._key is not None:  # 这次开机已经按过开机脚，再按可能反而关机
+        elif self._pressed:  # 这次开机已经按过开机脚，再按可能反而关机
             self._go(_OPEN, BOOT_MS)
         else:
             self._go(_POWER)
@@ -169,11 +169,11 @@ class LteLink(_Link):
         if step == _POWER:
             Pin = self._machine.Pin
             Pin(POWER_PIN, Pin.OUT, value=1)
-            self._key = Pin(KEY_PIN, Pin.OUT, value=0)
-            self._key.value(1)
-            self._go(_KEY, KEY_MS)
-        elif step == _KEY:
-            self._key.value(0)
+            key = Pin(KEY_PIN, Pin.OUT, value=0)
+            key.value(1)
+            self._clock.sleep_ms(KEY_MS)  # 不拆到下一轮：主循环慢时会按太久，可能反而关机
+            key.value(0)
+            self._pressed = True
             self._go(_OPEN, BOOT_MS)
         elif step == _OPEN:
             if self.iface is None:
@@ -221,9 +221,6 @@ class LteLink(_Link):
 
     def stop(self):
         """只关 4G，不断 3 号脚的电。"""
-        if self._step == _KEY:  # 开机脚按到一半：松开，下次重新按
-            self._key.value(0)
-            self._key = None
         self._step = WAIT
         if self.iface is not None:
             self._quiet("active", False)

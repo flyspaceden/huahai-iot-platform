@@ -22,8 +22,16 @@ class Modem:
             self.calls.append(("LTE",))
             return self.lte
 
+        self.key = []  # 48 号脚每次改电平的 (毫秒, 电平)
+
+        def note(call):
+            self.calls.append(call)
+            if call[1] == 48:
+                self.key.append((self.clock.total, call[2]))
+
+        pins = pin_class(types.SimpleNamespace(append=note))
         self.link = net_link.LteLink(
-            types.SimpleNamespace(LTE=build), types.SimpleNamespace(Pin=pin_class(self.calls)), self.clock)
+            types.SimpleNamespace(LTE=build), types.SimpleNamespace(Pin=pins), self.clock)
 
     def run(self, limit=300000, pause=100):
         begin = self.clock.total
@@ -52,8 +60,8 @@ def test_lte_powers_modem_in_vendor_order(start):
         ("apn", "example.apn"), ("iccid",), ("csq",), ("connect_unb",),
     ]
     at = [moment for moment, _call in box.trace]
-    assert at[3] - at[2] == 1000  # 48 号脚按 1 秒
-    assert at[4] - at[3] == 2000
+    assert box.key == [(0, 0), (0, 1), (1000, 0)]
+    assert at[4] - box.key[-1][0] == 2000
     assert at[6] - at[5] == 1000
     assert box.link.iface is box.lte
     assert box.link.signal() == 23
@@ -66,15 +74,16 @@ def test_lte_powers_modem_in_vendor_order(start):
     assert [call[0] for _at, call in box.trace] == ["active", "iccid", "csq", "connect_unb"]
 
 
-def test_lte_stop_during_power_pulse_releases_key():
+def test_lte_power_pulse_is_exact_and_only_once():
     box = Modem()
     box.link.start({"apn": ""})
-    assert box.run(limit=500) == "WAIT"
+    assert box.run(limit=1, pause=25000) == "WAIT"  # 主循环很慢，下一轮 25 秒后才来
+    assert box.key == [(0, 0), (0, 1), (1000, 0)]
+    assert [call[0] for call in box.calls] == ["pin"] * 4  # 这一步不做别的厂家调用
     box.link.stop()
-    assert box.calls[-1] == ("pin", 48, 0)
-    assert box.link.poll() == "WAIT" and box.calls[-1] == ("pin", 48, 0)
     box.link.start({"apn": ""})
-    assert box.run() == "UP"
+    assert box.run(pause=25000) == "UP"
+    assert len(box.key) == 3
 
 
 def test_lte_waits_for_signal_before_connect():
