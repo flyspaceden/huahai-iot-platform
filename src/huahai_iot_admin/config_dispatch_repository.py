@@ -225,6 +225,11 @@ class ConfigDispatchRepository:
         )
         return _parse_response(_state, value)
 
+    def network_settings_waiting(self, node: str) -> bool:
+        """后台有没有刚存、盒子还没来取的联网设置（迁移 159）。只答有没有，不含内容。"""
+
+        return self._rpc("SELECT service_rpc.gateway_network_waiting(%s)", (node,)) is True
+
     def latest_desired(self, node: str) -> TrustedCompiledTarget | None:
         value = self._rpc("SELECT service_rpc.sensor_control_latest_desired(%s)", (node,))
         return None if value is None else _parse_response(_target, value)

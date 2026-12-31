@@ -623,3 +623,26 @@ def test_odd_history_in_file_is_dropped_not_reported(tmp_path):
     net_switch.save_state(state, path)
     loaded = net_switch.load_state(path)
     assert loaded["current"] == plan() and loaded["rejected"] is loaded["last_switch"] is None
+
+
+def test_platform_notice_fetches_settings_right_away(tmp_path, monkeypatch, platform):
+    from huahai_iot.config_control_service import NETWORK_REFRESH
+
+    assert net_switch.REFRESH == NETWORK_REFRESH
+    monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
+    box = make_box(tmp_path, monkeypatch)
+    monkeypatch.setattr(camera_uplink, "connector", platform.connector)
+    box.configure(snapshot("ED2"))
+    box.boot().run_until(5 * MINUTE)
+    assert box.server.hellos[-1]["capabilities"]["network_refresh_v1"] is True
+    before = len(platform.reports)
+    platform.desired = wire(wifi=HOME, password=False)
+    for _ in range(5):  # 重复、连着来的只算一次
+        box.server.send(f"huahai/control/v1/devices/{box.app.node_id}/desired", net_switch.REFRESH)
+    box.run_until(5 * MINUTE + 10 * SECOND)
+    fetched = [r for r in platform.reports[before:] if not r["active_version"] and not r["trying_version"]]
+    assert len(fetched) == 1
+    box.run_until(6 * MINUTE)
+    assert platform.reports[-1]["active_version"] == VERSION
+    assert box.app.scheduler.net.role == "PRIMARY" and box.runtime.network_mode == "LTE"
+    assert box.app.last_error is None

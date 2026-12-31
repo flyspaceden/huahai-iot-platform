@@ -6674,7 +6674,7 @@ bash "$S/scripts/check_admin_startup.sh" huahai_iot                     # 和第
 ( pgdb huahai_iot < "$S/sql/baseline/next/rollback/156_audit_event_page_down.sql" || exit 1 ) && echo 已回退
 ```
 
-## 38. 盒子联网方式：4G 和 WiFi 都能在后台填（迁移 157、158，未发布）
+## 38. 盒子联网方式：4G 和 WiFi 都能在后台填（迁移 157、158，2026-12-31 已上线）
 
 后台盒子页可以给 ED2 盒子选主用和备用的网、填 WiFi；盒子每 10 分钟用签名请求向收图服务报一次联网状态，顺便取新设置。WiFi 密码在浏览器里用公钥加密，库里只有密文，**私钥只在收图服务手里**。收图服务解开后，用这台盒子的收图钥匙重新遮住再回给盒子，并对设置内容签名：TLS 到边缘就结束，边缘到中继是 http，那一段看不到明文密码，内容被改过盒子也不收。WiFi 名称不遮。
 设计 `docs/plans/BOX_NETWORK_SWITCH_DESIGN_20261226.md`，计划 `docs/plans/BOX_NETWORK_SWITCH_PLAN_20261231.md`。属 **L2**：合并、执行迁移、改 nginx、发布，每一步都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
@@ -6892,3 +6892,19 @@ nginx 多出的 1 段和 2 条可以留着（没有代码接，回 404）；要�
    ```
 
    还有在路上的设置时 157 的脚本会拒绝（158 这时已经退掉，不影响），写明是哪台盒子，什么都没删，回到第 1 步处理。联网记录会一起删掉，要留就靠备份。
+
+## 39. 改了联网方式，盒子约 1 分钟内来取（迁移 159、盒子 2.5.1-ed2，未发布）
+
+盒子每 30 秒报到一次。下发服务收到报到后，问一句“有没有刚存、还没取走的联网设置”，有就在盒子原来就订阅的 `desired` 主题回一句固定的 `HH-NETWORK-REFRESH-v1`，盒子随即用原来那条签名连接来取。**这句里没有设置、没有密码，也不签名**：假的只会让盒子早问一次，盒子两次请求至少隔 20 秒。只发给报到时带 `network_refresh_v1` 的盒子；旧程序照旧每 10 分钟来取。存了 10 分钟还没取走就不再催。
+
+属 **L2**（有迁移）。不改 nginx、不改环境文件，不动已有数据。
+
+1. 备份、临时库演练、执行 `sql/baseline/next/159_gateway_network_waiting.sql`，做法照 38.1。依赖 157。
+2. 核对：`pgdb huahai_iot -Atc "SELECT has_function_privilege('huahai_config_dispatch','service_rpc.gateway_network_waiting(text)','EXECUTE'), has_function_privilege('huahai_farm_runtime','service_rpc.gateway_network_waiting(text)','EXECUTE')"` 应是 `t|f`。
+3. 发后端（会重启下发服务 `huahai-config-dispatch`），再发网页（只改一句文字）。
+4. 打包并登记 2.5.1-ed2，在盒子页点“升级到 2.5.1-ed2”。
+5. 核对：在盒子页改一次联网方式，1 分钟左右 `farm.gateway_network_settings.fetched_at` 有值。
+
+次序反了也不会坏：没有迁移时下发服务记一条 `Network settings notice skipped`，别的照常。
+
+回退：退回上一版后端；要清干净再跑 `sql/baseline/next/rollback/159_gateway_network_waiting_down.sql`。没有数据要处理，盒子回到每 10 分钟自己来取。

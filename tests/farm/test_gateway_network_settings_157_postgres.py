@@ -503,3 +503,36 @@ def test_support_ready_needs_capability_and_a_report(scene):
         (farm.gateway,),
     )
     assert view(s)["support"] == "UNSUPPORTED"
+
+
+def test_159_dispatch_only_learns_that_settings_are_waiting(scene):
+    s = scene
+
+    def waiting(node=None):
+        with s.c.transaction():
+            s.c.execute("SET LOCAL ROLE huahai_config_dispatch")
+            found = s.c.execute("SELECT service_rpc.gateway_network_waiting(%s) r", (node or s.farm.code,))
+            value = found.fetchone()["r"]
+            s.c.execute("RESET ROLE")
+        return value
+
+    up, down = NEXT / "159_gateway_network_waiting.sql", NEXT / "rollback/159_gateway_network_waiting_down.sql"
+    run_file(s.c, up)
+    run_file(s.c, up)
+    assert waiting() is False
+    save(s, sealed=OLD)
+    assert waiting() is True and waiting("test-node-none") is False
+    exchange(s)  # 取走了就不再催
+    assert waiting() is False
+    save(s, sealed=NEW)
+    s.c.execute("UPDATE farm.gateway_network_settings SET updated_at=updated_at-interval '11 minutes'"
+                " WHERE gateway_id=%s", (s.farm.gateway,))  # fmt: skip
+    assert waiting() is False
+    save(s, sealed=None, via="USB")
+    assert waiting() is False
+    for role in (RUNTIME, INTAKE):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), s.c.transaction():
+            s.c.execute("SET LOCAL ROLE " + role)
+            s.c.execute("SELECT service_rpc.gateway_network_waiting('x')")
+    run_file(s.c, down)
+    run_file(s.c, down)

@@ -107,7 +107,7 @@ export const inUseByOld = ({ support, desired }: BoxNetwork, reportedHex: string
 export function networkLine({ desired, reported }: BoxNetwork, online: boolean, written?: Written | null): NetworkText {
   const only = (main: string, tone: NetworkText['tone']): NetworkText => ({ main, sub: null, tone })
   if (desired?.status === 'PENDING' && isWritten({ desired }, written)) return only(written!.late ? '已写进盒子，还没联系上' : '已写进盒子，等它重启后报上来', written!.late ? 'bad' : 'wait')
-  if (desired?.status === 'PENDING') return only(desired.via === 'USB' ? '等现场用 USB 写入' : !online ? '盒子离线，上线后才会取' : reported?.blocked ? '盒子正在忙别的，忙完就来取' : '等盒子来取（最多 10 分钟）', 'wait')
+  if (desired?.status === 'PENDING') return only(desired.via === 'USB' ? '等现场用 USB 写入' : !online ? '盒子离线，上线后才会取' : reported?.blocked ? '盒子正在忙别的，忙完就来取' : '等盒子来取（一般 1 分钟，最多 10 分钟）', 'wait')
   if (desired?.status === 'FETCHED') return only('盒子正在试', 'wait')
   if (desired?.status === 'FAILED') return only('没换成' + (online && reported?.link ? '，仍在用 ' + linkName[reported.link] : '') + because(desired.reason_code), 'bad')
   if (desired?.status === 'EXPIRED') return only('密码已删除，请重新填写', 'bad')

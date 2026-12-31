@@ -186,6 +186,11 @@ def create_download_app(repository=None, release_repository=None):
     return app
 
 
+# 通知盒子马上来取联网设置。里面什么都不带：设置只走盒子自己发起、有签名的那条连接，
+# 所以这句不用签名，假的也只会让盒子早问一次。和 firmware/ed1_v2/net_switch.py 的 REFRESH 一字不差。
+NETWORK_REFRESH = b'{"schema":"HH-NETWORK-REFRESH-v1"}'
+
+
 class ControlHandler:
     def __init__(
         self,
@@ -265,6 +270,18 @@ class ControlHandler:
             self._count_report("BUDGET_DROPPED")
         return not permitted
 
+    def _refresh_network(self, hello):
+        """有等着取的联网设置，就叫盒子现在来取。没叫成也不要紧，盒子每 10 分钟自己会来。"""
+        if hello.capabilities.get("network_refresh_v1") is not True:
+            return  # 旧程序不认识这句
+        try:
+            if self.service.repository.network_settings_waiting(hello.node):
+                self.service.publisher.publish(
+                    control_topic(hello.node, "desired"), NETWORK_REFRESH, qos=1, retain=False
+                )
+        except Exception:
+            logging.getLogger(__name__).warning("Network settings notice skipped")
+
     def process(self, message):
         is_report = message.topic.endswith("/reported")
         try:
@@ -298,6 +315,7 @@ class ControlHandler:
                         self.service.handle_hello(message.topic, body, state=state)
                 else:
                     self.service.handle_hello(message.topic, body)
+                self._refresh_network(parsed_hello)
             elif message.topic.endswith("/ack"):
                 if "package_sha256" in body and self.release_service is not None:
                     self.release_service.handle_ack(message.topic, body)
