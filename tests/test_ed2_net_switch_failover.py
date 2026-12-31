@@ -98,7 +98,7 @@ class Rig:
     faults：step 会吞掉所有错，所以假网发现不对先记在这里，run 里再查。"""
 
     def __init__(self, tmp_path, monkeypatch, current, good, previous=None, start=0, config=HOME,
-                 app_ok=None, slots=None, state=None):
+                 app_ok=None, slots=None, state=None, broken=False):
         monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
         self.clock, self.good, self.reach, self.log = BoxClock(start), list(good), True, []
         self.card_misses = self.held = self.synced = 0
@@ -116,7 +116,8 @@ class Rig:
         if state is None:
             state = dict(net_switch.load_state(str(tmp_path / "none")), current=current, previous=previous,
                          app_ok=app_ok)
-        self.switch = net_switch.Switch(self.runtime, self.links, self.clock, state, config, self.app)
+        self.switch = net_switch.Switch(self.runtime, self.links, self.clock, state, config, self.app,
+                                        broken)
 
     def run(self, amount):
         end = self.clock.total + amount
@@ -172,11 +173,21 @@ def store(path, **changes):
     net_switch.save_state(dict(net_switch.load_state(path), **changes), path)
 
 
+class NoNetSwitch:
+    """让 import net_switch 一直失败：主循环会清掉模块缓存、隔 5 分钟再试。"""
+
+    @staticmethod
+    def find_spec(name, _path=None, _target=None):
+        if name == "net_switch":
+            raise ImportError(name)
+
+
 def make_box(root, monkeypatch, old=False):
     """开机后第一圈就会自己接上换网（box.app.scheduler.net）；old：没有换网模块的旧程序。"""
     box = Box(root, monkeypatch, "ED2")
     if old:
-        monkeypatch.setitem(sys.modules, "net_switch", None)  # 导入会失败
+        monkeypatch.delitem(sys.modules, "net_switch")
+        monkeypatch.setattr(sys, "meta_path", [NoNetSwitch, *sys.meta_path])
     return box
 
 
@@ -459,6 +470,44 @@ def test_platform_outage_rotates_as_usual_and_recovers(rig):
     box.reach = True
     box.run(MINUTE)
     assert box.app.client is not None
+
+
+def test_unreadable_settings_file_tries_lte_after_30_minutes(rig):
+    box = rig(None, [], broken=True).run(29 * MINUTE)
+    assert box.where == ("LEGACY", "WIFI") and box.switch.passive()
+    box.run(40 * MINUTE)  # 4G 也不通：回装机 WiFi，过 30 分钟再来
+    assert box.starts()[:4] == [("WIFI", "test"), ("LTE", "")] * 2
+    box.good.append(SIM)
+    box.run(35 * MINUTE)
+    assert box.where == ("FALLBACK", "LTE") and box.app.client is not None
+    box.run(2 * HOUR)  # 每小时照样试一次装机 WiFi，不通就回来
+    assert box.where == ("FALLBACK", "LTE") and box.app.client is not None
+    box.good[:] = [HOME]
+    box.run(10 * MINUTE)
+    assert box.where == ("LEGACY", "WIFI") and box.switch.passive() and box.app.client is not None
+    since = box.clock.total
+    box.run(3 * HOUR)
+    assert box.starts(since) == []
+
+
+def test_missing_settings_file_never_tries_lte(rig):
+    box = rig(None, []).run(3 * HOUR)
+    assert {kind for kind, _name in box.starts()} == {"WIFI"}
+
+
+def test_whole_box_with_unreadable_file_reaches_platform_by_lte(tmp_path, monkeypatch, path):
+    box = make_box(tmp_path, monkeypatch)
+    with open(path, "w") as handle:
+        handle.write("{")
+    box.boot()
+    box.runtime.wlan.unused = True
+    box.app._disconnect()  # 假平台不管走哪种网，WiFi 断了要自己断开
+    box.run_until(36 * MINUTE)
+    switch = box.app.scheduler.net
+    assert (switch.role, box.runtime.network_mode) == ("FALLBACK", "LTE")
+    assert box.app.client is not None and box.resets == []
+    with open(path) as handle:
+        assert handle.read() == "{"  # 换成空的，重启后就不知道要试 4G 了
 
 
 def test_waits_at_most_15_minutes_for_camera(rig):

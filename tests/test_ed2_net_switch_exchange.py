@@ -378,6 +378,84 @@ def test_power_cut_in_the_middle_of_trial_is_reported(rig, platform):
     assert platform.reports[-1]["rejected"] == {"version": VERSION, "reason": "POWER_LOST"}
 
 
+def test_unreadable_settings_file_is_replaced_by_platform_settings(rig, platform):
+    box = rig(None, [SIM], broken=True)
+    platform.desired = wire(backup=False, wifi=None)
+    box.run(40 * MINUTE)
+    assert box.where == ("PRIMARY", "LTE") and saved()["current"]["version"] == VERSION
+
+
+def fail_saves(monkeypatch, times):
+    """换上新版的那次存盘头几次写不进去；别的照常。"""
+    real, tries = net_switch.save_state, []
+
+    def save(state, *args):
+        if state["trying"] is None and (state["current"] or {}).get("version") == VERSION:
+            tries.append(1)
+            if len(tries) <= times:
+                raise OSError(28)
+        real(state, *args)
+
+    monkeypatch.setattr(net_switch, "save_state", save)
+    return tries
+
+
+def test_new_settings_do_not_count_until_saved(rig, platform, monkeypatch):
+    tries = fail_saves(monkeypatch, 1)
+    box = rig(plan("WIFI", False, None), [ORCHARD, SIM]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    while not tries:
+        box.run(SECOND)
+    assert box.switch.report()["active_version"] == 3 and box.switch.report()["trying_version"] == VERSION
+    box.run(3 * SECOND)
+    assert len(tries) == 1
+    box.run(MINUTE)
+    assert len(tries) == 2 and saved()["current"]["version"] == VERSION
+    assert box.where == ("PRIMARY", "LTE") and platform.reports[-1]["active_version"] == VERSION
+
+
+def test_settings_that_cannot_be_saved_go_back_to_old(rig, platform, monkeypatch):
+    tries = fail_saves(monkeypatch, 99)
+    box = rig(plan("WIFI", False, None), [ORCHARD, SIM]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    box.run(20 * MINUTE)
+    assert len(tries) == 2 and box.where == ("PRIMARY", "WIFI") and box.app.client is not None
+    assert {report["active_version"] for report in platform.reports} == {3}
+    assert platform.reports[-1]["rejected"] == {"version": VERSION, "reason": "SETTINGS_INVALID"}
+    assert saved()["current"]["version"] == 3 and saved()["trying"] is None
+
+
+def test_interval_counts_from_end_of_request(rig, platform, monkeypatch):
+    box = rig(plan("WIFI", False, None), [ORCHARD]).run(MINUTE)
+    begins, ends = [], []
+
+    class Slow:
+        def network(self, _report):
+            begins.append(box.clock.total)
+            box.clock.sleep_ms(40 * SECOND)
+            ends.append(box.clock.total)
+            raise OSError(110)
+
+    box.switch._uplink = Slow()
+    box.runtime.mqtt_factory = lambda: None  # 消息通道连不上：每分钟探一次
+    box.app.client = None
+    box.run(4 * MINUTE)
+    assert len(begins) >= 2
+    assert min(b - a for a, b in zip(ends, begins[1:], strict=False)) >= MINUTE
+
+
+def test_slots_file_is_not_read_while_waiting_for_camera(rig, platform):
+    box = rig(plan("WIFI", False, None), [ORCHARD, SIM]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    box.app.camera_busy = True
+    while box.switch.state["trying"] is None:
+        box.run(SECOND)
+    reads, real = [], box.app.app_slots.state
+    box.app.app_slots.state = lambda: reads.append(1) or real()
+    box.run(5 * MINUTE)
+    assert len(reads) <= 2  # 只有报状态时读
+
+
 def test_newer_version_arriving_during_trial_is_tried_next(rig, platform):
     box = rig(plan("WIFI", False, None), [ORCHARD, SIM, NEW]).run(MINUTE)
     platform.desired = wire(backup=False, wifi=None)

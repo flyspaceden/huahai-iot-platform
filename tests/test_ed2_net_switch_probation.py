@@ -24,7 +24,7 @@ class Slots:
         self.box, self.healthy = box, healthy
         self.old = OLD_APP if old else None
         self.booted = box.clock.total
-        self.calls = []
+        self.calls, self.works = [], True
 
     def state(self):
         if self.healthy and self.box.clock.total - self.booted >= 30 * SECOND:
@@ -33,8 +33,10 @@ class Slots:
         return {"status": "TRIAL_BOOT", "active_package_sha256": self.old, "active_slot": self.old and "A",
                 "pending_package_sha256": NEW_APP, "previous_slot": None}
 
-    def rollback(self):
-        self.calls.append(("rollback", self.box.clock.total))
+    def roll_back(self):
+        """换成调度器的 roll_back：True = 已经退好并叫了重启。"""
+        self.calls.append(("roll_back", self.box.clock.total))
+        return self.works
 
 
 @pytest.fixture
@@ -42,7 +44,7 @@ def upgraded(tmp_path, monkeypatch):
     def build(current, good, app_ok=OLD_APP, previous=None, **slots):
         box = Rig(tmp_path, monkeypatch, current, good, previous, app_ok=app_ok,
                   slots=lambda box: Slots(box, **slots))
-        box.app.reboot_callback = lambda: box.app.app_slots.calls.append(("reboot", box.clock.total))
+        box.app.scheduler.roll_back = box.app.app_slots.roll_back
         return box
     return build
 
@@ -56,9 +58,9 @@ def test_new_app_without_contact_rolls_back_after_20_minutes(upgraded):
     box.run(20 * MINUTE - 5 * SECOND)
     assert names(box) == []
     box.run(30 * SECOND)
-    assert names(box) == ["rollback", "reboot"]
+    assert names(box) == ["roll_back"]
     box.run(HOUR)
-    assert names(box) == ["rollback", "reboot"]  # 只退一次
+    assert names(box) == ["roll_back"]  # 只退一次
 
 
 def test_every_network_is_tried_before_rolling_back(upgraded):
@@ -67,7 +69,7 @@ def test_every_network_is_tried_before_rolling_back(upgraded):
     box.run(24 * MINUTE)
     assert names(box) == []
     box.run(16 * MINUTE)
-    assert names(box) == ["rollback", "reboot"]
+    assert names(box) == ["roll_back"]
     assert {name for _kind, name in box.starts()} >= {"", "示例果园", "旧果园", "test"}
     assert 29 * MINUTE < box.app.app_slots.calls[0][1] < 35 * MINUTE
 
@@ -83,7 +85,7 @@ def test_never_waits_beyond_40_minutes(upgraded):
     box.run(39 * MINUTE)
     assert names(box) == []
     box.run(2 * MINUTE)
-    assert names(box) == ["rollback", "reboot"]
+    assert names(box) == ["roll_back"]
 
 
 def test_contact_ends_probation_and_persists(upgraded):
@@ -109,19 +111,26 @@ def test_waits_until_new_app_is_healthy(upgraded):
     assert names(box) == []
     box.app.app_slots.healthy = True
     box.run(MINUTE)
-    assert names(box) == ["rollback", "reboot"]
+    assert names(box) == ["roll_back"]
 
 
-def test_failed_rollback_is_not_repeated(upgraded):
+def test_failed_rollback_is_retried_three_times(upgraded):
     box = upgraded(None, [])
+    box.app.app_slots.works = False
+    box.run(3 * HOUR)
+    times = [at for _name, at in box.app.app_slots.calls]
+    assert len(times) == 3 and times[0] < 21 * MINUTE
+    assert all(b - a >= 10 * MINUTE for a, b in zip(times, times[1:], strict=False))
 
-    def damaged():
-        box.app.app_slots.calls.append(("rollback", 0))
-        raise ValueError("PREVIOUS_SLOT_MISSING")
 
-    box.app.app_slots.rollback = damaged
-    box.run(HOUR)
-    assert names(box) == ["rollback"]
+def test_contact_between_rollback_tries_keeps_new_app(upgraded):
+    box = upgraded(plan("LTE", False, wifi=None), [], previous=None)
+    box.app.app_slots.works = False
+    while not names(box):
+        box.run(SECOND)
+    box.good.append(SIM)
+    box.run(2 * HOUR)
+    assert names(box) == ["roll_back"] and box.switch.state["app_ok"] == NEW_APP
 
 
 def test_power_cycle_during_probation_restarts_timer(upgraded):
@@ -129,7 +138,7 @@ def test_power_cycle_during_probation_restarts_timer(upgraded):
     box = upgraded(None, []).run(15 * MINUTE)
     assert names(box) == []
     box.run(6 * MINUTE)
-    assert names(box) == ["rollback", "reboot"]
+    assert names(box) == ["roll_back"]
 
 
 def test_lte_only_site_goes_straight_to_lte_after_usb_install(upgraded):
