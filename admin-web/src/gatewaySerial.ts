@@ -371,18 +371,18 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     if (!['OK', 'NOT_FOUND', 'REJECTED', 'TIMEOUT'].includes(result)) throw new Error('盒子没能试连 WiFi，请重新连接盒子后再试。')
     return result as WifiResult
   }
-  /** 只改盒子配置里的 WiFi 两行，改完重启盒子；身份和探头配置不动。stay：还要接着写别的，先不重启。 */
-  async rewriteWifi(w: Wifi, stay = false): Promise<void> {
+  /** 只改盒子配置里的 WiFi 两行，改完重启盒子；身份和探头配置不动。tried：刚试通过，不再试连，也先不重启，还要接着写别的。 */
+  async rewriteWifi(w: Wifi, tried = false): Promise<void> {
     const problem = wifiProblem(w)
     if (problem) throw new WifiRejected(problem)
     const mode = await this.ask(NETWORK_MODE + say("(m if m in ('LTE','WIFI') else 'NONE')"))
     if (mode === 'LTE') throw new Error('这台盒子用 4G 上网，没有 WiFi 可改。')
     if (mode !== 'WIFI') throw new Error('这台盒子还没有装过程序，请用“加盒子”安装。')
-    const result = await this.tryWifi(w)
+    const result = tried ? 'OK' : await this.tryWifi(w)
     if (result !== 'OK') throw new WifiRejected(wifiFailure[result])
     const lines = Object.entries(wifiLines(w)).map(([name, line]) => `${q(name)}:${q(line)}`).join(',')
     await this.ask(`${REWRITE_WIFI}_rewrite({${lines}},${q(w.ssid)},${q(w.password)})\n${say("'DONE'")}`, 'WiFi 没有确认改好，请重新连接盒子后再试。', 20000)
-    if (!stay) await this.close()
+    if (!tried) await this.close()
   }
   /** 把相机设置写进盒子的 /camera_settings.json，写好后重启盒子；密码只经串口，不读回浏览器。 */
   async writeCameraSettings(s: CameraSettings): Promise<void> {

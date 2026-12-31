@@ -30,6 +30,8 @@ export const KNOWN_ROOT = {
   '/config_store.py': ['485a5ae0fe3eb2f94ce65136a65e5a4d043dd755ea617dbf010276d7a1a79052'],
 }
 
+export const GOING_BACK = '盒子正在换回旧程序，10 分钟后再来'
+
 /** 只读：正在用的版本、装好等重启的版本、有没有联网设置文件。读记录的办法同 probe，不挑盒子根目录是哪一版。 */
 export const PROGRAM_NOW = `import os, json, binascii, hashlib
 def _now():

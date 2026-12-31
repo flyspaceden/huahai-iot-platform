@@ -205,6 +205,24 @@ describe('用 USB 改', () => {
     expect((await box.snapshot()).events.at(-1)?.to).toBe('reset')
   }, 20000)
 
+  it('只用 WiFi：填了密码连装机 WiFi 一起改；密码留空就不动它', async () => {
+    const box = await plugged(), config = async () => unhex((await box.snapshot()).files['device_config.py'])
+    await box.set({ wifi: { ssid: '示例果园', password: SECRET } })
+    const only = { ...offline(), settings: networkDetail({ seal_key, desired: null, reported: { ...boxNetwork().reported!, link: 'WIFI' } }).settings }
+    const view = open(only)
+    fill('WiFi 密码', SECRET)
+    fireEvent.click(usb())
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1), { timeout: 15000 })
+    expect(await config()).toContain(SECRET)
+    view.unmount()
+    const before = await config()
+    open(only)
+    fireEvent.click(usb())
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(2), { timeout: 15000 })
+    expect(await config()).toBe(before)
+    expect(body(1)).toMatchObject({ primary: 'WIFI', backup: false, keep_wifi_password: true })
+  }, 30000)
+
   it('test_wrong_box_plugged_is_refused', async () => {
     const box = await plugged(ids.otherBox)
     open(offline())

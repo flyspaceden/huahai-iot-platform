@@ -2,7 +2,8 @@
 import { useId, useState } from 'react'
 import { linkName, networkProblem, otherLink, passwordLost, REFILL, RENAMED, savedSsid, usesLink, type BoxNetwork, type Link, type NetworkForm } from '../../boxNetwork'
 import { wifiName } from '../../boxWifi'
-import { BAD_RELEASE, canSwitchNetwork } from '../../boxProgram'
+import { BAD_RELEASE, canSwitchNetwork, GOING_BACK } from '../../boxProgram'
+import { newer } from '../../versions'
 import { Button, Checkbox, FormRow, Segmented, TextField } from '../../design'
 import { sealPassword } from '../../networkSeal'
 import { SerialPortHint, SerialPortTroubleshoot } from '../../SerialPortHelp'
@@ -79,10 +80,12 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
     void port.start(async (box, report) => {
       const trying = form.primary === 'LTE' ? '正在试连 4G，可能要几分钟…' : '正在试连 WiFi…'
       // 平台记的可能是旧的：以盒子里实际的程序为准
-      const now = old ? await box.programNow() : null
-      const oldWifi = onlyWifi && !canSwitchNetwork(now!.pending ?? now!.active), swap = replacing && !canSwitchNetwork(now!.active)
+      const now = await box.programNow()
+      // 等着试的比在用的还旧，就是在退回；这时写了，旧程序不看，新程序也不一定再跑
+      if (now.pending && newer(now.active ?? '', now.pending)) throw new Error(GOING_BACK)
+      const oldWifi = onlyWifi && !canSwitchNetwork(now.pending ?? now.active), swap = replacing && !canSwitchNetwork(now.active)
       // 以前写过或登记过联网设置（多半是 4G 写到一半）：要一起改掉，不然换了新程序会去用那份
-      if (oldWifi && !now!.network && network.desired?.status !== 'PENDING') {
+      if (oldWifi && !now.network && network.desired?.status !== 'PENDING') {
         report(trying)
         await box.rewriteWifi(secret)
         return () => onDone('WiFi 已改好，盒子正在重启')
@@ -92,8 +95,7 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
       if (found && !found.release.files.some(file => file.path === 'net_switch.py')) throw new Error(BAD_RELEASE)
       report(trying)
       // 试通了才登记：没试通的不顶掉后台上一版，也不留一条“等现场用 USB 写入”
-      if (oldWifi) await box.rewriteWifi(secret, true)
-      else await box.tryNetwork(settings)
+      await box.tryNetwork(settings)
       const release = found?.release
       if (release) {
         if (found!.state === 'NEED') await box.copyProgram(release, report)
@@ -104,6 +106,9 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
       if (!wanted) return undefined
       // 重发时回的是现在的状态：中间别人又存过，就不能拿他的版本号写这份内容
       if (wanted.via !== 'USB' || wanted.primary !== form.primary || wanted.backup !== form.backup || wifi && !savedSsid(form.wifiSsid, wanted.wifi_ssid_hex)) throw new Error('别人刚改过联网方式，请关掉这个窗口重新打开。')
+      // 只用 WiFi 时装机 WiFi 也一起改：旧程序只认它，新程序退回旧程序后也连得上。
+      // 要在写设置之前改：设置里记着装机 WiFi 的指纹，对不上时新程序会改用装机 WiFi
+      if (!lte && form.wifiPassword) await box.rewriteWifi(secret, true)
       // 先写设置再装程序：旧程序不看这个文件，断在中间照旧启动；反过来，新程序会先用装机的 WiFi 去连，只有 4G 的地方连不上
       await box.writeNetworkSettings({ ...settings, version: wanted.version })
       if (release) await box.installProgram(release)

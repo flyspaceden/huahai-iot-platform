@@ -1,4 +1,5 @@
 // 插 USB 换程序，和程序太旧的盒子改用 4G：盒子这头真的执行，后台接口用假的。
+import { execFileSync } from 'node:child_process'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { FarmClient } from '../../api/farm'
 import { PermissionContext } from '../../PermissionContext'
@@ -49,7 +50,7 @@ it('旧程序、现场只有 4G：插一次 USB 换好程序、写好联网设�
   click('用 USB 改')
   await waitFor(() => expect(onDone).toHaveBeenCalledWith(SAID, { pending: false, written: 9, upgrade: true }), wait)
   expect(order).toEqual(['取文件', '登记升级', '登记联网'])
-  expect(api.mutate.mock.calls[0].slice(1, 3)).toEqual(['POST', { gateway_id: ids.twoBusBox, release_version: '2.5.0-ed2', expected_version: 5 }])
+  expect(api.mutate.mock.calls[0].slice(1, 3)).toEqual(['POST', { gateway_id: ids.twoBusBox, release_version: '2.5.0-ed2', expected_version: 5, replace_pending: true }])
   expect(request.mock.calls[0][2]).toMatchObject({ primary: 'LTE', backup: false, wifi_ssid: null, via: 'USB' })
   expect(JSON.parse(unhex((await box.snapshot()).files['network_settings.json'])).current).toEqual({ version: 9, primary: 'LTE', backup: false, lte: { apn: '' }, wifi: null })
   expect(boots(box.root)).toBe('2.5.0-ed2 TRIAL_READY')
@@ -144,13 +145,28 @@ it('登记时：后台已在升到同一版就接着装；在升别的版本、�
   expect(boots(box.root)).toBe('2.3.0-ed2 HEALTHY')
   api.mutate.mockImplementation(async () => { throw failure('APP_RELEASE_DEPLOYMENT_CONFLICT', 409) })
   click('连接盒子并换程序')
-  expect(await screen.findByText('盒子正在升级，请稍后再看。', undefined, wait)).toBeVisible()
+  expect(await screen.findByText('盒子 6 小时内还联系过平台，正在远程升级。等它升完，或离线满 6 小时再换', undefined, wait)).toBeVisible()
   expect(boots(box.root)).toBe('2.3.0-ed2 HEALTHY')
   api.mutate.mockImplementation(async () => { app = { ...app, status: 'PENDING_RELEASE', desired_version: NEW.version }; throw failure('APP_RELEASE_DEPLOYMENT_CONFLICT', 409) })
   click('连接盒子并换程序')
   await waitFor(() => expect(onDone).toHaveBeenCalled(), wait)
   expect(boots(box.root)).toBe('2.5.0-ed2 TRIAL_READY')
 }, 60000)
+
+it('后台停在升别的版本：照样登记，交给后端顶掉；版本变了重读再发，并发冲突用同一个编号重发，编号冲突换新编号', async () => {
+  app = { ...app, status: 'PENDING_RELEASE', desired_version: '2.4.0-ed2' }
+  api.mutate.mockImplementationOnce(async () => { app = { ...app, deployment_version: 6 }; throw failure('VERSION_CONFLICT', 409) })
+    .mockRejectedValueOnce(failure('SERIALIZATION_CONFLICT', 409)).mockRejectedValueOnce(failure('IDEMPOTENCY_CONFLICT', 409))
+  show(BoxProgramDialog)
+  await screen.findByText('2.3.0-ed2 → 2.5.0-ed2')
+  click('连接盒子并换程序')
+  await waitFor(() => expect(onDone).toHaveBeenCalled(), wait)
+  const sent = api.mutate.mock.calls.map(call => call[2]), keys = api.mutate.mock.calls.map(call => call[3].idempotencyKey)
+  expect(sent.map(body => [body.expected_version, body.replace_pending])).toEqual([[5, true], [6, true], [6, true], [6, true]])
+  expect(keys[1]).toBe(keys[2])
+  expect(new Set(keys).size).toBe(3)
+  expect(boots(box.root)).toBe('2.5.0-ed2 TRIAL_READY')
+}, 30000)
 
 it('后台还不知道、盒子里其实已经是更新的程序：不换回去', async () => {
   const NEWER = release('2.6.0-ed2', { 'application.py': 'pass\n' })
@@ -216,9 +232,43 @@ const onlyWifi = async () => {
   expect(await saved()).toMatchObject({ version: 9, primary: 'WIFI', backup: false, wifi: { ssid: '示例果园2', password: SECRET } })
   return unhex((await box.snapshot()).files['device_config.py']).includes(SECRET)
 }
-it('只用 WiFi，盒子里其实已经是新程序：写联网设置，不走老办法', async () => {
+/** 照固件自己的办法看：会不会当成“装机 WiFi 改过”盖掉新设置；开机连的装机 WiFi 是不是就是要用的，不用断开重连。 */
+const seenByFirmware = () => execFileSync('python3', ['-c', `
+import sys, types
+sys.dont_write_bytecode = True
+sys.path.insert(0, '../firmware/ed1_v2')
+import net_switch as n
+config = types.SimpleNamespace(); exec(open(sys.argv[1] + '/device_config.py').read(), config.__dict__)
+state = n.load_state(sys.argv[1] + '/network_settings.json')
+own = n._entries(state['current'], (n.PRIMARY, n.BACKUP))
+print(state['config_mark'] == n.config_wifi_mark(config), own[0][1:] == (n.WIFI, n.legacy_settings(config)['wifi']))
+`, box.root], { input: '' }).toString().trim()
+
+it('只用 WiFi，盒子里其实已经是新程序：装机 WiFi 和联网设置一起改，只重启一次', async () => {
   await inBox('2.5.0-ed2')
-  expect(await onlyWifi()).toBe(false)
+  // 退回旧程序时，旧程序也要连得上
+  expect(await onlyWifi()).toBe(true)
+  expect(await resets()).toBe(1)
+  expect(order).toEqual(['登记联网'])
+  expect(seenByFirmware()).toBe('True True')
+}, 30000)
+
+it('盒子正在换回旧程序：先停下，什么都不写', async () => {
+  await inBox('2.5.0-ed2')
+  firmware(box.root, 'm.rollback()')
+  const before = (await box.snapshot()).files
+  show(BoxNetworkDialog)
+  fireEvent.change(screen.getByLabelText(/^WiFi 名称/), { target: { value: '示例果园2' } })
+  fireEvent.change(screen.getByLabelText('WiFi 密码'), { target: { value: SECRET } })
+  for (const link of ['WiFi', '4G']) {
+    fireEvent.click(screen.getByRole('radio', { name: link }))
+    if (link === '4G') await screen.findByText(/会先换成/)
+    click('用 USB 改')
+    expect(await screen.findByText('盒子正在换回旧程序，10 分钟后再来', undefined, wait)).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('button', { name: '用 USB 改' })).toBeEnabled(), wait)
+  }
+  expect(order).toEqual([])
+  expect((await box.snapshot()).files).toEqual(before)
 }, 30000)
 
 it('只用 WiFi，上次 4G 写到一半：旧程序的 WiFi 和联网设置一起改，换了新程序也不会去用 4G', async () => {
