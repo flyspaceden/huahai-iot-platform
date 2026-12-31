@@ -1,7 +1,11 @@
 // 新盒子受控安装器：固定 REPL 命令，不提供任意脚本输入。
 import { isLegacyEd1, type BoxModel } from './boxModels'
 import { applyWifi, wifiFailure, wifiLines, wifiProblem, WifiRejected, type Wifi, type WifiResult } from './boxWifi'
+import { networkProblem, NetworkRejected, ssidHex, usesLink, type Link } from './boxNetwork'
+import { lteFailure, NETWORK_FILE, TRY_LTE, type LteResult } from './networkUsb'
 import { CAMERA_SCHEMA, cameraFile, cameraProblem, CameraRejected, type CameraSettings } from './boxCamera'
+/** wifi.password 留空：沿用盒子里存着的，在盒子上取。用不到 WiFi 时 wifi 是 null。 */
+export type NetworkSettings = { version: number; primary: Link; backup: boolean; lteApn: string; wifi: Wifi | null }
 export type DeviceProbe = { hardware: string; vendor_firmware: string; uname_machine: string; uid: string; free_bytes: number; existing_identity: boolean; main_sha256: string | null; marker: string | null; marker_corrupt: boolean; identity_session: string | null; main_size: number; slot_recovery_required: boolean; slots_initialized: boolean }
 export type InstallFile = { path: string; body_b64: string; size: number; sha256: string }
 export type Installation = { session_id: string; previous_session_id?: string | null; hardware_uid: string; files: InstallFile[]; device_config_b64: string; install_nonce: string; manifest: { target_hardware?: string; allowed_factory_main_sha256?: string[]; package_sha256: string; total_size?: number } }
@@ -12,6 +16,7 @@ const CHUNK_BYTES = 128, CHUNK_PAUSE_MS = 10
 // 连接时总共等多久、隔多久再发一次；应答后串口要安静这么久才算回完（最多等 REPL_SETTLE_MS）
 const REPL_WAIT_MS = 15000, REPL_RESEND_MS = 1000, REPL_QUIET_MS = 300, REPL_SETTLE_MS = 2000
 const REPL_PROMPT = 'raw REPL; CTRL-B to exit'
+const NO_SAVED_PASSWORD = '盒子里没有这个 WiFi 的密码，请填上再试'
 const LOST = '和盒子断开了，请重新连接盒子。'
 const NO_REPLY = '盒子没有应答，请把盒子的电源和 USB 线都拔掉，等 10 秒再接上，然后重新连接。'
 const q = (s: string) => JSON.stringify(s)
@@ -349,9 +354,9 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
       }
     } finally { if (!this.closed) await this.execute('_wf.close()') }
   }
-  /** 让盒子用这组名称和密码试连一次（最多 20 秒），结束后断开。 */
+  /** 让盒子用这组名称和密码试连一次（最多 20 秒），结束后断开。密码留空就用盒子里存着的。 */
   async tryWifi(w: Wifi): Promise<WifiResult> {
-    const result = await this.ask(TRY_WIFI + say(`_try(${q(w.ssid)},${q(w.password)})`), '盒子没能试连 WiFi，请重新连接盒子后再试。', 60000)
+    const result = await this.ask(w.password ? TRY_WIFI + say(`_try(${q(w.ssid)},${q(w.password)})`) : NETWORK_FILE + TRY_WIFI + say(`_try(${q(w.ssid)},_saved(${q(w.ssid)}))`), '盒子没能试连 WiFi，请重新连接盒子后再试。', 60000)
     if (!['OK', 'NOT_FOUND', 'REJECTED', 'TIMEOUT'].includes(result)) throw new Error('盒子没能试连 WiFi，请重新连接盒子后再试。')
     return result as WifiResult
   }
@@ -380,7 +385,39 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     const failed = '相机设置没有确认写好，请重新连接盒子后再试。'
     try { await this.write(CAMERA_TMP, bytes) } catch { throw new Error(failed) }
     await this.ask(`${COMMIT_CAMERA}_camera(${q(await sha256(bytes))},${keys})\n${say("'DONE'")}`, failed, 20000)
-    // 盒子收到就重启，等不到回话：只发出去，不等结果
+    await this.restart()
+  }
+  /** 让盒子用 4G 试连一次平台，试完关掉 4G。 */
+  async tryLte(apn: string): Promise<LteResult> {
+    const failed = '盒子没能试连 4G，请重新连接盒子后再试。'
+    const result = await this.ask(`${NETWORK_FILE}${TRY_LTE}${say(`_lte(${q(apn)},_config()['MQTT_HOST'])`)}`, failed, 300000)
+    if (!['OK', 'NO_SIM', 'NO_SIGNAL', 'FAILED', 'TIMEOUT'].includes(result)) throw new Error(failed)
+    return result as LteResult
+  }
+  /** 只试主用的那种网，不写文件；没试通抛 NetworkRejected。备用的由盒子重启后自己试。 */
+  async tryNetwork({ primary, backup, lteApn, wifi }: Omit<NetworkSettings, 'version'>): Promise<void> {
+    const problem = networkProblem({ primary, backup, lteApn, wifiSsid: wifi?.ssid ?? '', wifiPassword: wifi?.password ?? '' }, wifi && ssidHex(wifi.ssid))
+    if (problem) throw new NetworkRejected(problem)
+    if (!/HaaS506-ED2/.test(await this.identify())) throw new Error('插着的不是 ED2 盒子，改不了联网方式。')
+    if (await this.ask(NETWORK_MODE + say("(m if m in ('LTE','WIFI') else 'NONE')")) === 'NONE') throw new Error('这台盒子还没有装过程序，请用“加盒子”安装。')
+    if (wifi && !wifi.password && await this.ask(NETWORK_FILE + say(`('YES' if _saved(${q(wifi.ssid)}) else 'NO')`)) !== 'YES') throw new NetworkRejected(NO_SAVED_PASSWORD)
+    if (primary === 'LTE') {
+      const result = await this.tryLte(lteApn)
+      if (result !== 'OK') throw new NetworkRejected(lteFailure[result])
+    } else {
+      const result = await this.tryWifi(wifi!)
+      if (result !== 'OK') throw new NetworkRejected(wifiFailure[result])
+    }
+  }
+  /** 只写 /network_settings.json，不试连也不重启：先调 tryNetwork，写完再调 restart（换程序时由换程序那一步重启）。 */
+  async writeNetworkSettings({ version, primary, backup, lteApn, wifi }: NetworkSettings): Promise<void> {
+    const text = JSON.stringify({ version, primary, backup, lte: usesLink({ primary, backup }, 'LTE') ? { apn: lteApn } : null, wifi: usesLink({ primary, backup }, 'WIFI') ? wifi : null })
+    const result = await this.ask(`${NETWORK_FILE}${say(`_network(${q(text)},${q(await sha256(new TextEncoder().encode(text)))})`)}`, '联网方式没有确认写好，请重新连接盒子后再试。', 20000)
+    if (result === 'NO_PASSWORD') throw new NetworkRejected(NO_SAVED_PASSWORD)
+    if (result !== 'DONE') throw new Error('联网方式没有确认写好，请重新连接盒子后再试。')
+  }
+  /** 重启盒子并断开。盒子收到就重启，等不到回话：只发出去，不等结果。 */
+  async restart(): Promise<void> {
     await this.send('import machine\nmachine.reset()\x04')
     await this.close()
   }

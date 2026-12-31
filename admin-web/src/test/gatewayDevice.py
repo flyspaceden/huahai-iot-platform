@@ -14,7 +14,9 @@ class PowerCut(BaseException):
     """真断电：盒子上的 except / 清理代码都来不及执行。"""
 # wifi：盒子周围唯一的 WiFi；network：脚本有没有碰过 network 模块
 state={'fault':'','free_bytes':7800000 if MODEL=='ED2' else 1000000,'machine':MACHINES[MODEL],'mac':'0211223344a5',
-       'wifi':{'ssid':'','password':''},'wrong_status':202,'log':False,'glue':False,'cut':False,'events':[],'network':[]}
+       'wifi':{'ssid':'','password':''},'wrong_status':202,'log':False,'glue':False,'cut':False,'events':[],'network':[],
+       # 4G：有没有卡、信号、拨号成不成、平台通不通；on 是模块开着没有（开机脚每按一次就反过来）
+       'lte':{'sim':True,'signal':22,'dial':True,'platform':True,'on':False}}
 LOG='W (812) wifi:state: auth -> init (b0)'
 def mapped(path):
     parts=str(path).lstrip('/').split('/')
@@ -51,7 +53,18 @@ fake.remove=lambda p:real_os.remove(mapped(p))
 fake.sync=lambda:None
 fake.uname=lambda:types.SimpleNamespace(machine=state['machine'])
 sys.modules['os']=fake
-machine=types.ModuleType('machine');machine.unique_id=lambda:bytes.fromhex('aabbccddeeff');sys.modules['machine']=machine
+class Pin:
+    OUT=1;level={}
+    def __init__(self,number,mode=None,value=None):
+        self.number=number
+        if value is not None:self.value(value)
+    def value(self,value):
+        old=Pin.level.get(self.number,(0,0));Pin.level[self.number]=(value,clock.now)
+        state['network'].append(f'pin{self.number}={value}')
+        if self.number==48 and old[0]==1 and value==0:
+            state['network'].append(f'key {clock.now-old[1]}ms')
+            if clock.now-old[1]==1000 and Pin.level.get(3,(0,0))[0]==1:state['lte']['on']=not state['lte']['on']
+machine=types.ModuleType('machine');machine.Pin=Pin;machine.reset=lambda:state['events'].append({'to':'reset','main_exists':True});machine.unique_id=lambda:bytes.fromhex('aabbccddeeff');sys.modules['machine']=machine
 class WLAN:
     on=False;linked=False;code=1000
     def __init__(self,interface):state['network'].append('WLAN')
@@ -76,7 +89,28 @@ class WLAN:
     def isconnected(self):return WLAN.linked
     def disconnect(self):
         state['network'].append('disconnect');WLAN.linked=False
-network=types.ModuleType('network');network.STA_IF=0;network.WLAN=WLAN
+class LTE:
+    opened=False;linked=False
+    def active(self,value):
+        state['network'].append(f'lte active {value}');LTE.opened=value and state['lte']['on'];LTE.linked=False
+    def apn(self,value):state['network'].append('apn '+value)
+    def iccid(self):return '89860000000000000000' if LTE.opened and state['lte']['sim'] else None
+    def csq(self):return state['lte']['signal'] if LTE.opened else 99
+    def connect_unb(self):
+        state['network'].append('dial');LTE.linked=LTE.opened and state['lte']['dial'] and 0<self.csq()<99
+    def isconnected(self):return LTE.linked
+    def status(self):return 6 if LTE.linked else 0
+class Socket:
+    def __init__(self,*args):pass
+    def settimeout(self,value):pass
+    def connect(self,address):
+        state['network'].append(f'connect {address[0]}:{address[1]}')
+        # WiFi 还开着就说明不了 4G 通
+        if WLAN.on or not LTE.linked or not state['lte']['platform']:raise OSError('unreachable')
+    def close(self):pass
+sockets=types.ModuleType('socket');sockets.socket=Socket;sockets.getaddrinfo=lambda host,port,*rest:[(2,1,0,'',(host,port))]
+sys.modules['socket']=sockets
+network=types.ModuleType('network');network.LTE=LTE;network.STA_IF=0;network.WLAN=WLAN
 network.STAT_CONNECTING=1001;network.STAT_GOT_IP=1010;network.STAT_WRONG_PASSWORD=202;network.STAT_NO_AP_FOUND=201
 sys.modules['network']=network
 # 盒子的 time：等待不真的等，只拨快时钟

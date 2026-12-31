@@ -35,6 +35,9 @@ export const usesLink = (form: Pick<NetworkForm, 'primary' | 'backup'>, link: Li
 export const linkInUse = (settings: { hardware: { network_mode: Link } | null; network?: BoxNetwork | null }): Link | undefined =>
   (settings.network?.support === 'READY' ? settings.network.reported?.link : null) ?? settings.hardware?.network_mode
 
+/** 插 USB 时没试通、填得不对：改好输入可以再来，不用重新填。 */
+export class NetworkRejected extends Error {}
+
 const PASSWORD_REASONS = ['WIFI_AUTH_FAILED', 'WIFI_PASSWORD_MISSING', 'PASSWORD_UNREADABLE']
 /** 填的正是上次密码不对、或密码已删的那个 WiFi：名称没变也不能留空，不然会接着用那份错的。别的名称不受影响。 */
 export function passwordLost({ desired, reported }: BoxNetwork, ssid: string): boolean {
