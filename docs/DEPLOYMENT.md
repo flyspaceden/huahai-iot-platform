@@ -6677,13 +6677,20 @@ bash "$S/scripts/check_admin_startup.sh" huahai_iot                     # 和第
 ## 38. 盒子联网方式：4G 和 WiFi 都能在后台填（迁移 157，未发布）
 
 后台盒子页可以给 ED2 盒子选主用和备用的网、填 WiFi；盒子每 10 分钟用签名请求向收图服务报一次联网状态，顺便取新设置。WiFi 密码在浏览器里用公钥加密，库里只有密文，**私钥只在收图服务手里**。
-设计 `docs/plans/BOX_NETWORK_SWITCH_DESIGN_20261226.md`，计划 `docs/plans/BOX_NETWORK_SWITCH_PLAN_20261231.md`。属 **L2**：合并、执行迁移、装依赖、改 nginx、发布，每一步都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+设计 `docs/plans/BOX_NETWORK_SWITCH_DESIGN_20261226.md`，计划 `docs/plans/BOX_NETWORK_SWITCH_PLAN_20261231.md`。属 **L2**：合并、执行迁移、改 nginx、发布，每一步都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
 
-**顺序：取文件 → 备份 → 临时库演练 → 人工执行迁移 → 装 `cryptography` → 生成钥匙、改环境文件 → 两层 nginx → 后端（带收图服务）→ 网页 → 核对。**
+**顺序：取文件 → 备份 → 临时库演练 → 人工执行迁移 → 核对 `cryptography` → 生成钥匙、改环境文件 → 两层 nginx → 后端（带收图服务）→ 网页 → 核对。**
 
 - **157 必须先于新代码**：没有它，收图服务的新地址一律回 503，每小时的清理也会记一条警告；收图不受影响。先执行 157 对线上旧代码没有影响。
 - **只发平台、不换盒子程序时，盒子页不会出现可以远程改的联网方式**：盒子要装 2.5.0-ed2、并报过一次联网状态才算支持。盒子程序另外发布，要用户单独同意。
-- **发布脚本不会执行迁移、不装依赖、不改 nginx**：做完、核对过，才能带对应的参数。
+- **发布脚本不会执行迁移、不改 nginx、不改环境文件**。`check`、`backend`、`web` 都要带下面四个参数，每个都是人工确认，没做到就不能带：
+
+| 参数 | 什么时候能带 |
+|---|---|
+| `--migrations-applied` | 38.1 已在生产执行并核对 |
+| `--nginx-done` | 38.4 两层都加好、reload 过 |
+| `--deploy-reviewed` | 38.2 核对过，38.3 的钥匙和两份环境文件已改好 |
+| `--l2-approved` | PR 里有用户同意上线的记录 |
 
 ```bash
 F="--migrations-applied --nginx-done --deploy-reviewed --l2-approved"
@@ -6701,8 +6708,7 @@ python3 scripts/release/deploy.py web --name box-network-web $F      # 同样先
 
 ```bash
 git archive --format=tar <发布提交> sql/baseline/next/157_gateway_network_settings.sql \
-  sql/baseline/next/rollback/157_gateway_network_settings_down.sql deploy/requirements-runtime.lock \
-  deploy/runtime-wheelhouse-manifest.tsv scripts/network_settings_keypair.py > box-network-<日期>.tar
+  sql/baseline/next/rollback/157_gateway_network_settings_down.sql scripts/network_settings_keypair.py > box-network-<日期>.tar
 ```
 
 **第 2 步：核对、备份、记契约。**
@@ -6734,32 +6740,22 @@ pgdb huahai_iot -Atc "SELECT has_function_privilege('huahai_camera_intake', 'far
 
 没有打印“生产执行完成”就停。锁等不到会整体回滚，什么都没改，换个没人操作的时候再执行一次。
 
-### 38.2 装 `cryptography`（在代码之前）
+### 38.2 核对运行环境有 `cryptography`（只读，在代码之前）
 
-农事接口（读公钥）和收图服务（解密）都用它。**只补缺的，不要照 `requirements-runtime.lock` 整份重装**：线上环境可能和锁文件不完全一样，整份重装会顺手换掉别的包。
+农事接口（读公钥）和收图服务（解密）都用它。它由文档识别那组依赖带进来（`documents` 组的 `pdfplumber`），2026-12-31 只读查过，线上共用环境已有 50.0.2。这次不改 `pyproject.toml`、`uv.lock`：这两个文件一变，发布脚本就拒绝发后端。
 
 ```bash
-systemctl cat huahai-iot-admin huahai-camera-intake | grep '^ExecStart='        # 两个服务用的是不是同一个环境；不是就两个都要装
+systemctl cat huahai-iot-admin huahai-camera-intake | grep '^ExecStart='        # 看两个服务用哪个环境；不是同一个就两个都核对
 VPY=/opt/huahai-iot-platform/.venv/bin/python                                   # 换成上面实际的环境
-"$VPY" -V; ldd --version | head -1                                              # Python 要 3.12，glibc 要 2.34 以上；不符就停
-"$VPY" -m pip list --format=freeze | tee "$B/pip-before.txt" | grep -iE '^(cffi|cryptography|pycparser|argon2)'
+for u in huahai-iot-admin huahai-camera-intake; do runuser -u "$u" -- "$VPY" -B -c '
+import cryptography
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+assert int(cryptography.__version__.split(".")[0]) >= 44, cryptography.__version__
+print("能用", cryptography.__version__)' || echo "$u：停"; done
 ```
 
-- 已经有 `cryptography` 50.0.2：这一步不用做。有别的版本：停，先查是谁装的。
-- `cffi` 低于 2：和 `cryptography` 一起升到 2.1.1（`cryptography` 要求 2 以上）。已经是 2 以上：下面去掉 `cffi` 那个轮子，只装 `cryptography`。
-
-轮子的地址和摘要在 `deploy/runtime-wheelhouse-manifest.tsv`。能上外网的机器下载后传到主机；摘要对不上就停：
-
-```bash
-W="$S/wheels"; install -d -m 0700 "$W"        # 把下载好的两个轮子放进来
-( cd "$W" && grep -E '^(cffi|cryptography)-' "$S/deploy/runtime-wheelhouse-manifest.tsv" | awk -F'\t' '{print $2"  "$1}' | sha256sum -c - )
-"$VPY" -m pip install --no-index --no-deps "$W"/cffi-2.1.1-*.whl "$W"/cryptography-50.0.2-*.whl     # cffi 已够新时去掉前一个
-"$VPY" -m pip check
-"$VPY" -m pip list --format=freeze | diff "$B/pip-before.txt" -                 # 只应有 cffi、cryptography 两处不同
-"$VPY" -c 'from cryptography.hazmat.primitives.asymmetric import rsa; from argon2 import PasswordHasher as P; P().verify(P().hash("x"), "x"); print("能用")'
-```
-
-最后一条同时核对登录用的 `argon2`：它也依赖 `cffi`。不通过就照 38.7 第 5 条装回旧版，不要重启任何服务。
+两行都打印“能用”、版本不低于 44 才继续。导入不了或版本低就**停下来回报，不要当场装或升级**：这个环境是所有服务共用的，要另外定办法。
 
 ### 38.3 钥匙和环境文件
 
@@ -6799,7 +6795,7 @@ runuser -u huahai-iot-admin -- test -r /etc/huahai-camera-intake/network-setting
 
 ### 38.5 发布和核对
 
-发后端：脚本会重启农事接口，收图服务是可选单元，由脚本切到新代码并重启（见 25.6）。**先看收图服务的日志再发网页**：
+照本章开头的命令，先 `check`，再 `backend` 不带 `--yes` 看一遍，然后加 `--yes`。发后端时脚本会重启农事接口，收图服务是可选单元，由脚本切到新代码并重启（见 25.6）。**先看收图服务的日志，再用 `web` 发网页**：
 
 ```bash
 systemctl is-active huahai-camera-intake huahai-iot-admin                       # 都是 active
@@ -6810,7 +6806,7 @@ journalctl -u huahai-camera-intake --since '-10 min' --no-pager | grep -E 'SEAL_
 |---|---|---|
 | `SEAL_KEY_NOT_CONFIGURED` | 环境文件没有那一行 | 照 38.3 加上，重启收图服务 |
 | `SEAL_KEY_INVALID` | 私钥读不了、属主或权限不对、内容不对 | 照 38.3 核对，重启收图服务 |
-| `SEAL_LIBRARY_MISSING` | 没装 `cryptography` | 照 38.2 装，重启收图服务 |
+| `SEAL_LIBRARY_MISSING` | 运行环境里导入不了 `cryptography` | 照 38.2 核对，停下来回报，不要当场装 |
 | `PASSWORD_UNREADABLE` | 平台没问题，是那一版密码解不开 | 盒子页会让用户重填；所有盒子都这样时，查公钥和私钥是不是一对 |
 
 前三种出现时收图照常，带密码的设置给不了盒子，但**盒子页会显示盒子已取走**；修好并重启后盒子下次来取就会拿到，密文满 7 天则过期，要用户重填。
@@ -6833,7 +6829,23 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "$G/retries"                   
 
 ### 38.7 回退
 
-代码退回后，新地址没有代码接，盒子报不了结果，在路上的设置就一直停在那里，回退脚本也会一直拒绝。**所以要退数据库，先处理在路上的设置，再退代码。**
+先定走哪条路。**新功能有问题时，一般只退代码就够了。**
+
+- **只退代码：直接退**，不用管在路上的设置。157 留着对旧代码没有影响，盒子继续用已经存好的设置。在路上的那几版会停在原处，重新发布后接着走；带密码的满 7 天后过期，要用户重填。退代码后每小时的清理也停了：满 7 天还没重新发布时，手工清一次密文，`pgdb huahai_iot -Atc "SELECT farm.gateway_network_purge()"`（只清满 7 天的，打印清了几台）。
+- **还要退数据库：先处理在路上的设置，再退代码，最后退 157。** 次序不能反：代码退回后盒子报不了结果，在路上的设置不会自己结束，回退脚本会一直拒绝。
+
+已经有盒子装了 2.5.0-ed2 时，两条路都会让它们报不上联网状态，退之前先告诉用户。
+
+**退代码**（隔天才退时加 `--date <发布那天 YYYYMMDD>`）：
+
+```bash
+python3 scripts/release/deploy.py rollback web --name box-network-web          # 先 dry-run，再加 --yes
+python3 scripts/release/deploy.py rollback backend --name box-network          # 同上；收图服务一起退
+```
+
+nginx 多出的 1 段和 2 条可以留着（没有代码接，回 404）；要撤就先边缘、后中继，`nginx -t` 通过再 reload。私钥、公钥和环境文件的两行留着不影响旧代码。
+
+**还要退数据库**：
 
 1. 看有没有在路上的：
 
@@ -6851,9 +6863,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "$G/retries"                   
        WHERE gateway_id='<上面的 gateway_id>' AND version=<上面的 version> AND status IN ('PENDING','FETCHED')"
      ```
 
-2. `scripts/release/deploy.py rollback` 退网页和后端（收图服务一起退）。**只是新功能有问题时，做到这里就够了**：157 留着对旧代码没有影响，盒子继续用已经存好的设置。已经有盒子装了 2.5.0-ed2 时，它们会一直报不上联网状态，退之前先告诉用户。
-3. nginx 多出的 1 段和 2 条可以留着（没有代码接，回 404）；要撤就先边缘、后中继，`nginx -t` 通过再 reload。私钥、公钥和环境文件的两行留着不影响旧代码。
-4. 确实要撤 157：代码必须已经退回。再做一次第 1 步确认没有在路上的，照 38.1 第 2 步备份、记契约（文件名换成 `before-157-down`），然后：
+2. 照上面退代码。
+3. 代码退回后，再查一次第 1 步，确认没有在路上的；照 38.1 第 2 步备份、记契约（文件名换成 `before-157-down`），然后：
 
    ```bash
    ( pgdb huahai_iot < "$S/sql/baseline/next/rollback/157_gateway_network_settings_down.sql" || exit 1 ) && echo 回退执行完成
@@ -6861,4 +6872,3 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "$G/retries"                   
    ```
 
    还有在路上的设置时脚本会拒绝，写明是哪台盒子，什么都没删，回到第 1 步处理。联网记录会一起删掉，要留就靠备份。
-5. `cryptography` 和新的 `cffi` 不用退，旧代码照常能用。只有 38.2 最后一条不通过时才退：`"$VPY" -m pip uninstall cryptography`，再按 `$B/pip-before.txt` 里的版本把 `cffi` 装回去，重新核对 `argon2`。

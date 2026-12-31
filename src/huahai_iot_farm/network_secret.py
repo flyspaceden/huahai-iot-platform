@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+# cryptography 不在 pyproject 的主依赖里：由 documents 组（dev 组也有）的 pdfplumber → pdfminer.six 带来。
+# 改依赖文件会让发布脚本拒绝发后端，所以不单列；动那两组依赖时要留住它。
 import base64
 import hashlib
 import hmac
