@@ -15,6 +15,7 @@ from huahai_iot.sensor_configuration import CapabilityProfile, GatewayConfigurat
 application = load("application")
 network_runtime = load("network_runtime")
 ConfigStore = load("config_store").ConfigStore
+net_switch = importlib.import_module("net_switch")
 
 PERIOD = 1 << 30
 HALF = PERIOD >> 1
@@ -332,6 +333,9 @@ class Box:
         # /camera_settings.json 也不会让整盒测试去建相机
         multi_bus = importlib.import_module("multi_bus")
         monkeypatch.setattr(multi_bus, "CAMERA_SETTINGS", str(root / "camera_settings.json"))
+        # 联网设置文件也一样；别的测试会清模块缓存，这里固定成同一份 net_switch
+        monkeypatch.setitem(sys.modules, "net_switch", net_switch)
+        monkeypatch.setattr(net_switch, "STATE_PATH", str(root / "network_settings.json"))
         # 盒子会向正式平台报联网状态：整盒测试里一律连不上，要用的测试自己换
         monkeypatch.setattr(importlib.import_module("camera_uplink"), "connector", offline)
 
@@ -340,7 +344,8 @@ class Box:
         ConfigStore(str(self.root / "state/config")).commit(payload, 1, seq)
 
     def boot(self):
-        wlan, modem = Wlan(self.server, unused=self.mode == "LTE"), Wlan(self.server)
+        wlan = Wlan(self.server, unused=self.mode == "LTE")
+        self.modem = modem = Lte(self.server) if self.model == "ED2" else Wlan(self.server)
         config = types.SimpleNamespace(
             NODE_ID=NODE, APP_ROOT=str(self.root), CONTROL_KEY_HEX=KEY.hex(), CONTROL_EPOCH=1,
             UPLOAD_ENABLED=True, HARDWARE=self.hardware, VENDOR_FIRMWARE="0.1.1",

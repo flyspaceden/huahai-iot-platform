@@ -12,7 +12,6 @@ from test_ed2_net_switch_failover import (
     SECOND,
     SIM,
     Rig,
-    attach,
     camera_uplink,
     make_box,
     net_switch,
@@ -178,19 +177,18 @@ def test_signed_ack_counts_as_contact_when_message_channel_is_down(rig, platform
 
 @pytest.mark.parametrize("status", [200, 403, 404, 503, None])
 def test_legacy_box_reports_and_nothing_else_changes(tmp_path, monkeypatch, status):
-    monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
     platform, seen = Platform(), []
     platform.status = status
     platform.reachable = lambda: status is not None
     for name in ("old", "new"):
         (tmp_path / name).mkdir()
-        box = make_box(tmp_path / name, monkeypatch).boot()
+        box = make_box(tmp_path / name, monkeypatch, old=name == "old")
         monkeypatch.setattr(camera_uplink, "connector", platform.connector)
-        if name == "new":
-            attach(box)
+        box.boot()
+        assert (box.app.scheduler.net is None) == (name == "old")
         box.run_until(65 * MINUTE)
         seen.append((box.runtime.wlan.calls, box.server.ntp_calls, len(box.server.hellos), box.resets))
-    assert seen[0] == seen[1] and box.switch.role == "LEGACY"
+    assert seen[0] == seen[1] and box.app.scheduler.net.role == "LEGACY"
     if status is not None:
         assert 6 <= len(platform.reports) <= 8
         assert platform.reports[-1]["role"] == "LEGACY" and platform.reports[-1]["active_version"] == 0
@@ -219,15 +217,14 @@ def test_commit_only_after_signed_ack_on_new_link(rig, platform):
 
 
 def test_whole_box_applies_settings_and_keeps_reading(tmp_path, monkeypatch):
-    monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
     platform = Platform()
     box = make_box(tmp_path, monkeypatch)
     monkeypatch.setattr(camera_uplink, "connector", platform.connector)
     box.configure(snapshot("ED2"))
-    attach(box.boot()).run_until(5 * MINUTE)
+    box.boot().run_until(5 * MINUTE)
     platform.desired = wire(wifi=HOME, password=False)
     box.run_until(20 * MINUTE)
-    assert box.switch.role == "PRIMARY" and box.runtime.network_mode == "LTE" and box.modem.up
+    assert box.app.scheduler.net.role == "PRIMARY" and box.runtime.network_mode == "LTE" and box.modem.up
     last = platform.reports[-1]
     assert (last["active_version"], last["link"], last["backup_ok"]) == (VERSION, "LTE", True)
     assert saved()["current"]["wifi"] == HOME and box.app.client is not None and box.resets == []
@@ -398,7 +395,8 @@ def test_report_never_contains_password(rig, platform):
     platform.desired = wire("WIFI", True, NEW, VERSION + 1, password=False)
     box.good.append(NEW)
     box.run(HOUR)
-    assert len(platform.raw) >= 8
+    assert len(platform.raw) >= 10
+    assert {r["rejected"]["version"] for r in platform.reports if r["rejected"]} == {VERSION, VERSION + 1}
     for raw in platform.raw:
         for wifi in (HOME, ORCHARD, OLD, NEW):
             assert wifi["password"].encode() not in raw

@@ -76,6 +76,18 @@ def test_whole_temporary_file_is_used_only_when_settings_file_is_gone(path):
     assert os.listdir(os.path.dirname(path)) == ["network_settings.json"]
 
 
+def test_whole_temporary_file_is_used_when_settings_file_is_broken(path):
+    state = dict(EMPTY, current=CURRENT)
+    net_switch.save_state(state, path + ".tmp")
+    write(path, '{"schema": "HH-NET')
+    assert net_switch.load_state(path) == state
+    assert os.listdir(os.path.dirname(path)) == ["network_settings.json"]
+    assert net_switch.load_state(path) == state
+    write(path, "{")
+    write(path + ".tmp", "{")
+    assert net_switch.load_state(path) == EMPTY and not os.path.exists(path + ".tmp")
+
+
 def test_trying_left_over_becomes_power_lost(path):
     lost = {"version": 4, "reason": "POWER_LOST"}
     net_switch.save_state(dict(EMPTY, current=CURRENT, trying=dict(CURRENT, version=4), rejected=lost), path)

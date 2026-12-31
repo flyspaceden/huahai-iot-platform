@@ -5,10 +5,9 @@ import sys
 import types
 
 import pytest
-from box_fakes import HOUR, MINUTE, PERIOD, Box, BoxClock, Lte, offline, pin_class, snapshot
-from test_ed2_application import KEY, load
+from box_fakes import HOUR, MINUTE, PERIOD, Box, BoxClock, Route, net_switch, offline, snapshot
+from test_ed2_application import KEY
 
-net_switch = load("net_switch")
 camera_uplink = importlib.import_module("camera_uplink")  # box_fakes 已把固件目录放进路径
 SECOND = 1000
 HOME = {"ssid": "test", "password": "test-password"}  # 装机 WiFi，和 box_fakes 的一样
@@ -30,13 +29,16 @@ class FakeLink:
         self.missed = False
 
     def start(self, conf):
-        assert all(link.opened is None for link in self.rig.links.values())  # 同一时间只开一种
+        if any(link.opened is not None for link in self.rig.links.values()):
+            self.rig.faults.append("同时开了两种网")
         self.opened, self.began = conf, self.rig.clock.total
         self.rig.log.append((self.rig.clock.total, self.kind, conf.get("ssid", "")))
         self.missed = self.kind == "LTE" and self.rig.card_misses > 0
         self.rig.card_misses -= self.missed
 
     def stop(self):
+        if self.rig.app.client is not None:
+            self.rig.faults.append("关网时 app 还连着平台")
         self.opened = None
 
     def poll(self):
@@ -79,6 +81,7 @@ class Runtime:
     def __init__(self, rig):
         self.rig = rig
         self.network_mode, self.lte, self.lte_phase = "WIFI", None, "OFF"
+        self.network = types.SimpleNamespace(route=Route())
         self.credential_store = types.SimpleNamespace(selected_pending=False, use_previous=False)
 
     @property
@@ -90,13 +93,16 @@ class Runtime:
 
 
 class Rig:
-    """good：能连上的网；reach 设成 False：连得上网，但到不了平台。"""
+    """good：能连上的网；reach 设成 False：连得上网，但到不了平台；no_ntp：对不了时的网。
+
+    faults：step 会吞掉所有错，所以假网发现不对先记在这里，run 里再查。"""
 
     def __init__(self, tmp_path, monkeypatch, current, good, previous=None, start=0, config=HOME,
                  app_ok=None, slots=None, state=None):
         monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
         self.clock, self.good, self.reach, self.log = BoxClock(start), list(good), True, []
-        self.card_misses = self.held = 0
+        self.card_misses = self.held = self.synced = 0
+        self.no_ntp, self.faults = [], []
         config = types.SimpleNamespace(WIFI_SSID=config["ssid"], WIFI_PASSWORD=config["password"],
                                        CONTROL_KEY_HEX=KEY.hex())
         self.links = {kind: FakeLink(self, kind) for kind in ("WIFI", "LTE")}
@@ -120,7 +126,14 @@ class Rig:
                 self.links["WIFI"].start(HOME)  # 没有设置文件时由 runtime.prepare 连
             self.switch.step(now)
             link, app = self.switch.link, self.app
-            if not self.reach or link.poll() != "UP":
+            assert self.faults == []
+            up = link.info() is not None
+            if up and link.opened not in self.no_ntp:
+                self.synced = self.clock.total
+            app.clock_trusted = self.clock.total - self.synced < 24 * HOUR
+            if not app.clock_trusted:
+                pass  # 和真的 app 一样：不收不发，也发现不了断线
+            elif not self.reach or not up:
                 app.client = None
             elif app.client is None and self.clock.ticks_diff(now, app.retry_due_ms) >= 0:
                 try:
@@ -159,49 +172,36 @@ def store(path, **changes):
     net_switch.save_state(dict(net_switch.load_state(path), **changes), path)
 
 
-def make_box(root, monkeypatch):
-    """不走主循环里现成的接法：测试要用这里的 net_switch 和假 4G。"""
+def make_box(root, monkeypatch, old=False):
+    """开机后第一圈就会自己接上换网（box.app.scheduler.net）；old：没有换网模块的旧程序。"""
     box = Box(root, monkeypatch, "ED2")
-    monkeypatch.setattr(sys.modules["multi_bus"].SerialGroup, "_net_step", lambda *_: None, raising=False)
+    if old:
+        monkeypatch.setitem(sys.modules, "net_switch", None)  # 导入会失败
     return box
 
 
-def attach(box):
-    """照任务 7：读完探头后走一步换网。"""
-    box.modem = Lte(box.server)
-    box.runtime.network.LTE = lambda: box.modem
-    box.switch = net_switch.attach(box.runtime, box.app, types.SimpleNamespace(Pin=pin_class([])))
-    read = box.app.scheduler.step
-
-    def step(now_ms=None):
-        events = read(now_ms)
-        box.switch.step(now_ms)
-        return events
-
-    box.app.scheduler.step = step
-    return box
-
-
-def test_legacy_box_behaves_as_before(tmp_path, monkeypatch, path):
+def test_legacy_box_behaves_as_before(tmp_path, monkeypatch):
     seen = []
     for name in ("old", "new"):
         (tmp_path / name).mkdir()
-        box = make_box(tmp_path / name, monkeypatch)
+        box = make_box(tmp_path / name, monkeypatch, old=name == "old")
         box.configure(snapshot("ED2"))
         box.boot()
-        if name == "new":
-            attach(box)
         box.run_until(10 * MINUTE)
         box.server.online = False
         box.run_until(50 * MINUTE)  # 超过 30 分钟也不走别的路
         box.server.online = True
         box.run_until(130 * MINUTE)
         seen.append((box.runtime.wlan.calls, [at for at, _id in box.server.arrivals], box.server.ntp_calls,
-                     len(box.server.hellos), box.app.capabilities, box.resets))
+                     len(box.server.hellos), box.resets))
+        capabilities, switch = dict(box.app.capabilities), box.app.scheduler.net
+        assert (switch is None) == (name == "old") == (capabilities.pop("network_switch_v1", None) is None)
+        capabilities.pop("network_error", None)  # 旧盒子是靠导入失败装出来的，会多报这一项
+        seen[-1] += (capabilities,)
     assert seen[0] == seen[1]
-    assert box.switch.role == "LEGACY" and box.switch.link.iface is box.runtime.wlan
-    assert box.switch.reachable(box.clock.ticks_ms())
-    assert box.modem.calls == [] and not (tmp_path / "network_settings.json").exists()
+    assert switch.role == "LEGACY" and switch.link.iface is box.runtime.wlan
+    assert switch.reachable(box.clock.ticks_ms())
+    assert box.modem.calls == [] and list(tmp_path.rglob("network_settings.json*")) == []
 
 
 def test_whole_box_moves_to_lte_and_keeps_every_reading(tmp_path, monkeypatch, path):
@@ -210,11 +210,12 @@ def test_whole_box_moves_to_lte_and_keeps_every_reading(tmp_path, monkeypatch, p
     box.configure(snapshot("ED2"))
     box.boot()
     before = len(box.runtime.wlan.calls)
-    attach(box).run_until(10 * MINUTE)
+    box.run_until(10 * MINUTE)
     assert box.runtime.wlan.calls[before:] == []  # 开机时已经连着，直接接手
     box.runtime.wlan.unused = True
     box.run_until(20 * MINUTE)
-    assert (box.switch.role, box.runtime.network_mode, box.runtime.lte_phase) == ("BACKUP", "LTE", "READY")
+    assert box.app.scheduler.net.role == "BACKUP"
+    assert (box.runtime.network_mode, box.runtime.lte_phase) == ("LTE", "READY")
     assert box.runtime.lte is box.modem and "wifi_ssid_hex" not in box.server.hellos[-1]["capabilities"]
     assert box.app.client is not None and box.resets == []
     moments = sorted({item["observed_at_ms"] for item in box.server.stored.values()})
@@ -247,15 +248,16 @@ def test_connected_link_without_platform_counts_as_down(rig):
 
 def test_clock_sync_is_not_platform_contact(tmp_path, monkeypatch, path):
     store(path, current=plan("WIFI", wifi=HOME))
-    box = attach(make_box(tmp_path, monkeypatch).boot())
-    box.app.client = None
+    box = make_box(tmp_path, monkeypatch).boot()
+    switch = box.app.scheduler.net
+    switch._contact = box.app.client = None
     before = len(box.server.ntp_calls)
     box.runtime.sync_due_ms = box.clock.ticks_ms()
     box.runtime.prepare()
     assert len(box.server.ntp_calls) == before + 1
-    assert not box.switch.reachable(box.clock.ticks_ms())
+    assert not switch.reachable(box.clock.ticks_ms())
     box.runtime.transport_success()
-    assert box.switch.reachable(box.clock.ticks_ms())
+    assert switch.reachable(box.clock.ticks_ms())
 
 
 def on_backup(rig, **kwargs):
@@ -372,6 +374,93 @@ def test_does_not_retry_primary_while_busy(rig):
     assert box.where == ("PRIMARY", "LTE") and not box.switch.busy()
 
 
+def test_failed_try_after_six_hours_goes_back_to_hourly(rig):
+    box = flapped(rig)
+    box.good.remove(SIM)
+    since = box.clock.total
+    box.run(6 * HOUR + 5 * MINUTE)
+    assert box.starts(since) == [("LTE", ""), ("WIFI", "示例果园")]
+    box.good.append(SIM)
+    box.run(HOUR)
+    assert box.where == ("PRIMARY", "LTE")
+
+
+def test_after_last_resort_goes_back_to_rotating_for_30_minutes(rig):
+    box = rig(plan(), [ORCHARD, SIM, OLD, HOME], plan("WIFI", False, None, OLD, 2)).run(10 * MINUTE)
+    box.reach = False
+    while box.starts()[-1:] != [("WIFI", "test")]:  # 退路的最后一个
+        box.run(SECOND)
+    since = box.clock.total
+    box.run(33 * MINUTE)
+    assert box.starts(since)[:6] == [("LTE", ""), ("WIFI", "示例果园")] * 3
+    assert ("WIFI", "旧果园") not in box.starts(since)
+    box.run(20 * MINUTE)
+    assert ("WIFI", "旧果园") in box.starts(since)
+
+
+def test_late_contact_of_old_network_does_not_count_for_primary(rig):
+    box = on_backup(rig)
+    while box.switch._probe is None:
+        box.run(SECOND)
+    box.switch.note_contact()  # 刚决定试主用，旧网上的请求这时才成功
+    box.run(5 * MINUTE)
+    assert box.where == ("BACKUP", "WIFI") and box.switch.state["switch_count"] == 1
+    assert box.switch.state["last_switch"]["reason"] == "PRIMARY_DOWN"
+
+
+def test_poll_that_always_fails_still_switches_in_time(rig, monkeypatch):
+    box = rig(plan("WIFI"), [ORCHARD, SIM]).run(10 * MINUTE)
+
+    def broken():
+        raise OSError(5)
+
+    monkeypatch.setattr(box.links["WIFI"], "poll", broken)
+    monkeypatch.setattr(box.links["WIFI"], "info", lambda: None)
+    assert box.run(SECOND).switch.error == "OSError"
+    box.run(6 * MINUTE)
+    assert box.where == ("BACKUP", "LTE") and box.app.client is not None
+
+
+def test_primary_that_cannot_sync_clock_switches_after_a_day(rig):
+    box = rig(plan(), [ORCHARD, SIM])
+    box.no_ntp = [SIM]
+    box.run(24 * HOUR - MINUTE)
+    assert box.where == ("PRIMARY", "LTE") and box.starts() == [("LTE", "")]
+    box.run(8 * MINUTE)
+    assert box.where == ("BACKUP", "WIFI") and box.app.client is not None and box.app.clock_trusted
+    box.run(6 * HOUR)
+    # 时钟又能管一天，回主用照常；一天最多来回一次
+    assert box.where == ("PRIMARY", "LTE") and box.app.client is not None
+    assert box.switch.state["switch_count"] == 2
+
+
+def test_no_network_can_sync_clock_does_not_keep_switching(rig):
+    box = rig(plan(), [ORCHARD, SIM])
+    box.no_ntp = [SIM, ORCHARD, HOME]
+    box.run(25 * HOUR)
+    since = box.clock.total
+    box.run(5 * HOUR)
+    assert not box.switch.reachable()
+    assert 5 <= len(box.starts(since)) <= 20  # 每小时把几种网走一遍，不是每 5 分钟换一次
+    box.no_ntp = []
+    box.run(MINUTE)
+    assert box.app.client is not None and box.switch.reachable()
+    box.run(2 * HOUR)
+    assert box.where == ("PRIMARY", "LTE")
+
+
+def test_platform_outage_rotates_as_usual_and_recovers(rig):
+    box = rig(plan(), [ORCHARD, SIM]).run(MINUTE)
+    box.reach = False
+    box.run(2 * HOUR)
+    since = box.clock.total
+    box.run(HOUR)
+    assert 9 <= len(box.starts(since)) <= 14 and not box.switch._slow
+    box.reach = True
+    box.run(MINUTE)
+    assert box.app.client is not None
+
+
 def test_waits_at_most_15_minutes_for_camera(rig):
     box = on_backup(rig)
     box.good.append(SIM)
@@ -416,15 +505,15 @@ def test_nothing_jumps_after_eight_days_on_one_network(rig):
 
 
 def test_device_config_change_overrides_current(tmp_path, monkeypatch, path):
-    box = make_box(tmp_path, monkeypatch).boot()
     store(path, current=plan(), config_mark="0" * 64)
-    attach(box)
-    assert box.switch.override == "DEVICE_CONFIG" and box.switch.role == "PRIMARY"
+    box = make_box(tmp_path, monkeypatch).boot()
+    switch = box.app.scheduler.net
+    assert switch.override == "DEVICE_CONFIG" and switch.role == "PRIMARY"
     saved = net_switch.load_state(path)
     assert saved["current"] == net_switch.legacy_settings(box.runtime.config)
     assert saved["previous"] == plan()
     assert saved["config_mark"] == net_switch.config_wifi_mark(box.runtime.config)
-    assert attach(box).switch.override is None  # 下次开机不再算改过
+    assert box.boot().app.scheduler.net.override is None  # 下次开机不再算改过
 
 
 def test_link_change_updates_runtime_and_reconnects_app(rig):
@@ -437,11 +526,13 @@ def test_link_change_updates_runtime_and_reconnects_app(rig):
     now = box.clock.ticks_ms()
     assert (runtime.network_mode, runtime.lte_phase) == ("LTE", "READY")
     assert runtime.lte is box.links["LTE"].iface and runtime.link is box.links["LTE"]
+    assert runtime.network.route.default is box.links["LTE"].iface  # 上网出口跟着换
     assert app.retry_due_ms == app.prepare_due_ms == now and app.retry_delay_ms == 1000
     assert "wifi_ssid_hex" not in app.capabilities
     box.good.remove(SIM)
     box.run(6 * MINUTE)
     assert (runtime.network_mode, runtime.lte_phase) == ("WIFI", "OFF")
+    assert runtime.network.route.default is box.links["WIFI"].iface
     assert app.capabilities["wifi_ssid_hex"] == "示例果园".encode().hex()
 
 

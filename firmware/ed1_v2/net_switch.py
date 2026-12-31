@@ -177,17 +177,17 @@ def load_state(path=STATE_PATH, os_module=None):
     """不抛错；读不出来就回空状态。"""
     os_module = os_module or os
     temporary = path + ".tmp"
-    if _quiet(os_module.stat, path):
-        _quiet(os_module.remove, temporary)  # 没换上的不能用，里面还有密码
-        state = _quiet(_read_state, path)
-    else:
-        # 改名时断电，旧文件可能已经没了，内容都在临时文件里
-        state = _quiet(_read_state, temporary)
-        if state is None:
-            _quiet(os_module.remove, temporary)
-        else:
-            _quiet(os_module.rename, temporary, path)  # 没改成就下次开机再改
+    state = _quiet(_read_state, path)
     if state is None:
+        # 改名时断电，正式文件可能没了或坏了，内容都在临时文件里
+        state = _quiet(_read_state, temporary)
+        if state is not None:
+            _quiet(os_module.remove, path)
+            _quiet(os_module.rename, temporary, path)  # 没改成就下次开机再改
+    else:
+        _quiet(os_module.remove, temporary)  # 没换上的不能用，里面还有密码
+    if state is None:
+        _quiet(os_module.remove, temporary)
         return _empty_state()
     # 这两样只用来报，写法不对就不要了，不能连累整份设置
     item = state["rejected"]
@@ -272,6 +272,8 @@ class Switch:
         if self._app == state["app_ok"]:
             self._app, self._old_app = None, False
         self._tried = []
+        # _clock_out：消息通道还在、只是时钟过期了；_slow：这种情形下各种网都试过，放慢再试
+        self._clock_out = self._slow = False
         self._signal = ()  # 这次要报的信号；空的 = 还没读
         self._mark()
         self.link = runtime.link = links[WIFI]  # 开机时旧流程连的是装机 WiFi
@@ -308,13 +310,20 @@ class Switch:
 
     def note_contact(self, now_ms=None):
         now = self._advance(now_ms)
+        if self._phase != _RUN:
+            return  # 正在换网，这是旧网的，不能算到新网头上
         self._contact = self._lost = self._ok = now
+        self._clock_out = self._slow = False
         if self._got is None:
             self._got = now
 
+    def _online(self):
+        """消息通道在用。时钟过期后 app 不收也不发，连接对象还在也不算。"""
+        return self.app.client is not None and self.app.clock_trusted
+
     def reachable(self, now_ms=None):
         now = self._advance(now_ms)
-        return self.app.client is not None or (
+        return self._online() or (
             self._contact is not None and now - self._contact < CONTACT_MS)
 
     def _filming(self):
@@ -414,7 +423,11 @@ class Switch:
             self._check_app(now)
         if self._phase == _RUN:
             if self.role != LEGACY:
-                self._watch(now)
+                try:
+                    self._watch(now)
+                except Exception as error:
+                    self.error = type(error).__name__  # 看不出通不通就当不通，到时照样换网
+                    self._up = False
             if self._phase == _RUN:
                 if self._trial is not None:
                     self._hold_app()
@@ -472,8 +485,10 @@ class Switch:
                 self._free_app()
             self._up = self._was_up = True
             self._failed = None
-            if self.app.client is not None:
+            if self._online():
                 self.note_contact()
+            elif self.app.client is not None:
+                self._clock_out = True
             return
         self._up = False
         self._hold_app()
@@ -526,10 +541,12 @@ class Switch:
                 else:  # 都试过了：回到平常的轮换，过 30 分钟再来一遍
                     self._queue = None
                     self._lost = now
+                    self._slow = self._clock_out  # 哪种网都对不了时，多换也没用
                     self._go(own[0], "BOTH_DOWN")
             return
         # 下面几种都是连不上平台，不等相机：断网时它可能一直忙
-        queue = self._last_resort(own) if now - self._lost >= LAST_RESORT_MS else None
+        patience = PRIMARY_RETRY_MS if self._slow else LAST_RESORT_MS
+        queue = self._last_resort(own) if now - self._lost >= patience else None
         if self._old_app and now >= APP_PROBATION_MS:
             queue = self._untried(now) or queue  # 退回旧程序之前先把没试过的试一遍
         if queue:
@@ -537,6 +554,8 @@ class Switch:
             self._queue = queue
             self._go(self._queue.pop(0), "LAST_RESORT")
             return
+        if self._slow:
+            return  # 只等下一次把各种网走一遍；对时好了、连上平台就恢复平常
         down = now - self._ok
         due = self._left + self._retry_ms
         if self.role == PRIMARY:
