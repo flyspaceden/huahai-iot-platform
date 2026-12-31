@@ -31,11 +31,19 @@ export const linkName: Record<Link, string> = { LTE: '4G', WIFI: 'WiFi' }
 export const otherLink = (link: Link): Link => link === 'LTE' ? 'WIFI' : 'LTE'
 export const usesLink = (form: Pick<NetworkForm, 'primary' | 'backup'>, link: Link) => form.primary === link || form.backup
 
-/** 现在用哪种网：盒子报过就按它报的，没报过按型号。 */
-export const linkInUse = (settings: { hardware: { network_mode: Link } | null; network?: BoxNetwork | null }): Link | undefined => settings.network?.reported?.link ?? settings.hardware?.network_mode
-/** 上一版的密码不对或已经没了：名称没变也不能留空，不然后台会接着用那份错的。 */
-export const passwordLost = ({ desired }: BoxNetwork) => desired?.status === 'EXPIRED'
-  || desired?.status === 'FAILED' && ['WIFI_AUTH_FAILED', 'WIFI_PASSWORD_MISSING', 'PASSWORD_UNREADABLE'].includes(desired.reason_code ?? '')
+/** 现在用哪种网：盒子报过就按它报的；没报过、或程序不支持的按型号。 */
+export const linkInUse = (settings: { hardware: { network_mode: Link } | null; network?: BoxNetwork | null }): Link | undefined =>
+  (settings.network?.support === 'READY' ? settings.network.reported?.link : null) ?? settings.hardware?.network_mode
+
+const PASSWORD_REASONS = ['WIFI_AUTH_FAILED', 'WIFI_PASSWORD_MISSING', 'PASSWORD_UNREADABLE']
+/** 填的正是上次密码不对、或密码已删的那个 WiFi：名称没变也不能留空，不然会接着用那份错的。别的名称不受影响。 */
+export function passwordLost({ desired, reported }: BoxNetwork, ssid: string): boolean {
+  const lost: Array<string | null> = []
+  if (desired?.status === 'EXPIRED' || desired?.status === 'FAILED' && PASSWORD_REASONS.includes(desired.reason_code ?? '')) lost.push(desired.wifi_ssid_hex)
+  // 主用通了、备用 WiFi 因为密码没通：算换好了，但盒子里存的这份密码是错的
+  if (reported?.backup_ok === false && PASSWORD_REASONS.includes(reported.backup_reason ?? '')) lost.push(reported.wifi_ssid_hex)
+  return lost.some(hex => savedSsid(ssid, hex))
+}
 
 export const NETWORK_REASON: Record<string, string> = {
   WIFI_NOT_FOUND: '没搜到这个 WiFi（要 2.4G，且不能隐藏名称）',
@@ -58,15 +66,18 @@ export const ssidHex = (ssid: string) => Array.from(new TextEncoder().encode(ssi
 /** 填的名称就是盒子里存着密码的那个：密码可以留空。 */
 export const savedSsid = (ssid: string, savedSsidHex: string | null) => !!ssid && ssidHex(ssid) === savedSsidHex?.toLowerCase()
 
-export function networkProblem(form: NetworkForm, savedSsidHex: string | null): string | null {
+export const REFILL = '上次这个 WiFi 没连上，请重新填密码', RENAMED = '换了 WiFi 名称，要重新填密码'
+/** lost：见 passwordLost。 */
+export function networkProblem(form: NetworkForm, savedSsidHex: string | null, lost = false): string | null {
   if (usesLink(form, 'LTE') && !/^[A-Za-z0-9._-]{0,100}$/.test(form.lteApn)) return '接入点只能填字母、数字和 . _ -，最多 100 个'
   if (!usesLink(form, 'WIFI')) return null
   const { wifiSsid: ssid, wifiPassword: password } = form
   if (password) return wifiProblem({ ssid, password })
   // 密码留空：先单看名称，密码用一个合规的顶替
   const problem = wifiProblem({ ssid, password: '00000000' })
-  if (problem || savedSsid(ssid, savedSsidHex)) return problem
-  return savedSsidHex ? '换了 WiFi 名称，要重新填密码' : '请填 WiFi 密码'
+  if (problem) return problem
+  if (lost) return REFILL
+  return savedSsid(ssid, savedSsidHex) ? null : savedSsidHex ? RENAMED : '请填 WiFi 密码'
 }
 
 function signalText(link: Link, signal: number | null): string {
@@ -92,12 +103,12 @@ export function networkLine({ desired, reported }: BoxNetwork, online: boolean):
   if (!reported?.link) return only('还不知道在用哪种网', 'wait')
 
   const { link, role, last_switch: last } = reported
-  if (online && role === 'FALLBACK') return only('在用退路：' + linkName[link], 'bad')
+  if (online && role === 'FALLBACK') return only(`${desired?.backup ? '主用和备用都' : '主用'}连不上，正在用原来的 ${linkName[link]}`, 'bad')
   if (online && role === 'BACKUP') return only(`主用 ${linkName[otherLink(link)]} 断了，正在用备用 ${linkName[link]}${last?.at && last.to === link ? `，${clock(last.at)} 换的` : ''}`, 'wait')
 
   const spare = desired?.backup && role === 'PRIMARY' ? otherLink(desired.primary) : null
   const sub = spare && (reported.backup_ok === false ? `备用 ${linkName[spare]} 没连上${because(reported.backup_reason)}` : '备用 ' + named(spare, desired!.wifi_ssid_hex ?? reported.wifi_ssid_hex))
   // 离线时只知道断开前的情况，不说“正在用”，旧信号也不写
-  if (!online) return { main: `离线前用${role === 'BACKUP' ? '备用' : role === 'FALLBACK' ? '退路' : ''} ${named(link, reported.wifi_ssid_hex)}`, sub, tone: 'wait' }
+  if (!online) return { main: `离线前用${role === 'BACKUP' ? '备用' : role === 'FALLBACK' ? '原来的' : ''} ${named(link, reported.wifi_ssid_hex)}`, sub, tone: 'wait' }
   return { main: named(link, reported.wifi_ssid_hex) + signalText(link, reported.signal), sub, tone: 'ok' }
 }

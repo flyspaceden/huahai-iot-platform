@@ -74,7 +74,7 @@ it.each([['FAILED', 'WIFI_AUTH_FAILED'], ['FAILED', 'WIFI_PASSWORD_MISSING'], ['
   open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, status, reason_code } }))
   expect(screen.getByLabelText('WiFi 密码')).not.toHaveAttribute('placeholder')
   save()
-  expect(await screen.findByRole('alert')).toHaveTextContent('请填 WiFi 密码')
+  expect(await screen.findByRole('alert')).toHaveTextContent('上次这个 WiFi 没连上，请重新填密码')
   expect(request).not.toHaveBeenCalled()
   fill('WiFi 密码', SECRET)
   save()
@@ -82,12 +82,27 @@ it.each([['FAILED', 'WIFI_AUTH_FAILED'], ['FAILED', 'WIFI_PASSWORD_MISSING'], ['
   expect(body()).toMatchObject({ keep_wifi_password: false, wifi_password_sealed: expect.any(String) })
 })
 
+it.each([['WIFI_AUTH_FAILED', false], ['WIFI_PASSWORD_MISSING', false], ['PASSWORD_UNREADABLE', false], ['WIFI_NOT_FOUND', true]] as const)('主用通了、备用没通（%s）：密码可以留空是 %s', (backup_reason, blank) => {
+  open(networkDetail({ seal_key, reported: { ...boxNetwork().reported!, backup_ok: false, backup_reason } }))
+  expect(screen.getByLabelText('WiFi 密码').hasAttribute('placeholder')).toBe(blank)
+})
+
+it('没连上的是新名称：改回盒子里存着的那个，密码可以留空', async () => {
+  open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, wifi_ssid_hex: 'e69e9ce59bad', status: 'FAILED', reason_code: 'WIFI_AUTH_FAILED' } }))
+  expect(screen.getByLabelText(/^WiFi 名称/)).toHaveValue('果园')
+  expect(screen.getByLabelText('WiFi 密码')).not.toHaveAttribute('placeholder')
+  fill(/^WiFi 名称/, '示例果园')
+  save()
+  await waitFor(() => expect(onDone).toHaveBeenCalled())
+  expect(body()).toMatchObject({ wifi_ssid: '示例果园', keep_wifi_password: true })
+})
+
 it('没换成但和密码无关：密码照样可以留空', () => {
   open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, status: 'FAILED', reason_code: 'LTE_NO_SIM' } }))
   expect(screen.getByLabelText('WiFi 密码')).toHaveAttribute('placeholder', '已保存，不改就留空')
 })
 
-it.each([['WIFI_PASSWORD_REQUIRED', 409, '换了 WiFi 名称，要重新填密码'], ['DEPENDENCY_NOT_READY', 503, '现在不能远程改 WiFi 密码，请用 USB 改']])('保存被拒绝 %s：说大白话，还能接着改', async (reasonCode, status, text) => {
+it.each([['WIFI_PASSWORD_REQUIRED', 409, '上次这个 WiFi 没连上，请重新填密码'], ['NETWORK_SWITCH_UNSUPPORTED', 409, '服务端说明'], ['DEPENDENCY_NOT_READY', 503, '现在不能远程改 WiFi 密码，请用 USB 改']])('保存被拒绝 %s：说大白话，还能接着改', async (reasonCode, status, text) => {
   request.mockRejectedValueOnce(Object.assign(new Error('服务端说明'), { reasonCode, status }))
   open()
   save()

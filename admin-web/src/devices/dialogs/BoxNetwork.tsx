@@ -1,6 +1,6 @@
 // 联网方式：远程改。密码只在输入框的状态里，加密后才提交；明文不进请求、存储、日志和报错。
 import { useId, useState } from 'react'
-import { linkName, networkProblem, otherLink, passwordLost, savedSsid, usesLink, type BoxNetwork, type Link, type NetworkForm } from '../../boxNetwork'
+import { linkName, networkProblem, otherLink, passwordLost, REFILL, RENAMED, savedSsid, usesLink, type BoxNetwork, type Link, type NetworkForm } from '../../boxNetwork'
 import { wifiName } from '../../boxWifi'
 import { Button, Checkbox, FormRow, Segmented, TextField } from '../../design'
 import { sealPassword } from '../../networkSeal'
@@ -11,11 +11,10 @@ import { DialogForm } from './shared'
 import '../../deviceBoard/wifi-fields.css'
 
 const USB_ONLY = '现在不能远程改 WiFi 密码，请用 USB 改'
-const REFUSED: Record<string, string> = { WIFI_PASSWORD_REQUIRED: '换了 WiFi 名称，要重新填密码', DEPENDENCY_NOT_READY: USB_ONLY }
 /** 这两种是明确没存上；后一种回 503，不改状态码会被当成“不确定存上没有”而锁住表单。 */
-const refused = <T,>(request: Promise<T>): Promise<T> => request.catch((error: unknown) => {
-  const reasonCode = reasonOf(error)
-  throw REFUSED[reasonCode] ? Object.assign(new Error(REFUSED[reasonCode]), { reasonCode, status: 409 }) : error
+const refused = <T,>(request: Promise<T>, sameName: boolean): Promise<T> => request.catch((error: unknown) => {
+  const reasonCode = reasonOf(error), text = reasonCode === 'WIFI_PASSWORD_REQUIRED' ? (sameName ? REFILL : RENAMED) : reasonCode === 'DEPENDENCY_NOT_READY' ? USB_ONLY : ''
+  throw text ? Object.assign(new Error(text), { reasonCode, status: 409 }) : error
 })
 
 function initial({ desired, reported }: BoxNetwork): NetworkForm {
@@ -25,25 +24,25 @@ function initial({ desired, reported }: BoxNetwork): NetworkForm {
 }
 
 export function BoxNetworkDialog({ client, org, detail, onClose, onDone }: BoxDialogProps) {
-  const network = detail.settings.network!, savedHex = passwordLost(network) ? null : network.reported?.wifi_ssid_hex ?? null
+  const network = detail.settings.network!, savedHex = network.reported?.wifi_ssid_hex ?? null
   const [form, setForm] = useState(() => initial(network)), [invalid, setInvalid] = useState(''), [shown, setShown] = useState(false)
   const { run, busy, uncertain, error } = useCommand<BoxNetwork>()
   const secretId = useId(), hintId = useId()
   const change = (patch: Partial<NetworkForm>) => { setForm(old => ({ ...old, ...patch })); setInvalid('') }
   // 密码框不用 type="password"：浏览器会把保存的后台登录密码填进来，只用样式遮住
   const plain = { autoComplete: 'off', autoCapitalize: 'off', autoCorrect: 'off', spellCheck: false } as const
-  const lte = usesLink(form, 'LTE'), wifi = usesLink(form, 'WIFI'), kept = savedSsid(form.wifiSsid, savedHex)
+  const lte = usesLink(form, 'LTE'), wifi = usesLink(form, 'WIFI'), lost = passwordLost(network, form.wifiSsid), kept = !lost && savedSsid(form.wifiSsid, savedHex)
 
   const submit = async () => {
     const renew = wifi && !(kept && !form.wifiPassword)
-    const problem = networkProblem(form, savedHex)
+    const problem = networkProblem(form, savedHex, lost)
     if (renew && !network.seal_key && form.wifiSsid) return setInvalid(USB_ONLY)
     if (problem) return setInvalid(problem)
     let sealed: string | null = null
     try { if (renew) sealed = await sealPassword(network.seal_key!, detail.box.gateway_id, form.wifiPassword) } catch (reason) { return setInvalid((reason as Error).message) }
     const body = { primary: form.primary, backup: form.backup, lte_apn: lte ? form.lteApn : '', wifi_ssid: wifi ? form.wifiSsid : null, wifi_password_sealed: sealed, keep_wifi_password: wifi && !renew, via: 'REMOTE' as const }
     // 每次加密结果不同：结果不明再点时，useCommand 发的还是上次这份
-    if (await run(key => refused(devicesApi.saveNetwork(client, org, detail.box.gateway_id, body, key)))) onDone('联网方式已保存')
+    if (await run(key => refused(devicesApi.saveNetwork(client, org, detail.box.gateway_id, body, key), savedSsid(form.wifiSsid, network.desired?.wifi_ssid_hex ?? savedHex)))) onDone('联网方式已保存')
   }
 
   return <DialogForm title="联网方式" submitLabel="保存" busy={busy} uncertain={uncertain} error={invalid || error} onSubmit={() => { void submit() }} onClose={onClose}>

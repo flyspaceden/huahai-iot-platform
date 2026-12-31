@@ -5,8 +5,8 @@ import { networkLine, type BoxNetwork } from '../../boxNetwork'
 import { wifiName } from '../../boxWifi'
 import { useUnsavedGuard } from '../../companySelection'
 import { Button } from '../../design'
-import { useCommand } from '../../useCommand'
-import { devicesApi, type BoxDetail, type DeviceAction, type InstallBundle } from '../devices.api'
+import { reasonOf, useCommand } from '../../useCommand'
+import { devicesApi, type BoxDetail, type BoxState, type DeviceAction, type InstallBundle } from '../devices.api'
 import { Line, when } from './Line'
 
 export type BoxDialog = 'move' | 'replace' | 'retire' | 'rename' | 'wifi' | 'network' | 'camera' | 'upgrade' | 'busParams' | 'report'
@@ -62,15 +62,29 @@ export function useUpgrade(detail: BoxDetail, allowed: boolean): string {
   return allowed && latest && newer(latest, app?.active_version ?? null) ? latest : ''
 }
 
-/** 存了新的联网方式，盒子还没给结果。 */
-export const networkWaiting = (detail: BoxDetail) => detail.settings.network?.support === 'READY' && ['PENDING', 'FETCHED'].includes(detail.settings.network.desired?.status ?? '')
+/** 平台不让连、或没在用的盒子：不会来取设置，报告也是旧的。 */
+const IDLE: BoxState[] = ['ACCESS_STOPPED', 'NOT_INSTALLED', 'SCRAPPED']
+const unsettled = (network: BoxNetwork) => network.desired?.status === 'PENDING' || network.desired?.status === 'FETCHED'
+/** 存了新的联网方式，盒子很快会给结果；离线、停了接入、等人插 USB 的等不到。 */
+export const networkWaiting = ({ box, settings: { network } }: BoxDetail) => network?.support === 'READY' && unsettled(network) && network.desired?.via !== 'USB' && box.state !== 'OFFLINE' && !IDLE.includes(box.state)
 
-type Saving = { client: FarmClient; org: string; onSaved: (message: string) => void }
+const RETRY_REFUSED: Record<string, string> = { NETWORK_RETRY_UNAVAILABLE: '现在不能再试，请重新填写后保存', NETWORK_SWITCH_UNSUPPORTED: '这台盒子的程序还不支持，请先升级或用 USB 改' }
+type Saving = { client: FarmClient; org: string; onSaved: (message: string, result?: { pending: boolean }) => void }
 function NetworkValue({ client, org, detail, network, canRetry, onSaved }: Saving & { detail: BoxDetail; network: BoxNetwork; canRetry: boolean }) {
-  const { run, busy, uncertain, error } = useCommand<BoxNetwork>(key => devicesApi.retryNetwork(client, org, detail.box.gateway_id, key))
+  const { run, busy, uncertain, error } = useCommand<BoxNetwork | string>(key => devicesApi.retryNetwork(client, org, detail.box.gateway_id, key).catch((reason: unknown) => {
+    // 被拒说明页面上的状态旧了：当成有结果，好让盒子页重读
+    const text = RETRY_REFUSED[reasonOf(reason)]
+    if (text) return text
+    throw reason
+  }))
   useUnsavedGuard(busy || uncertain)
-  const { main, sub, tone } = networkLine(network, detail.box.state !== 'OFFLINE')
-  const retry = async () => { if (await run()) onSaved('已让盒子再试一次') }
+  const idle = IDLE.includes(detail.box.state)
+  const { main, sub, tone } = networkLine(idle && unsettled(network) ? { ...network, desired: null } : network, !idle && detail.box.state !== 'OFFLINE')
+  const retry = async () => {
+    const result = await run()
+    if (typeof result === 'string') onSaved(result, { pending: true })
+    else if (result) onSaved('已让盒子再试一次')
+  }
   return <>
     <span className="box-network" data-tone={tone}>{main}</span>
     {sub && <span className="box-network devices-muted">{sub}</span>}

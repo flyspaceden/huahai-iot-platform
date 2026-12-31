@@ -446,6 +446,38 @@ it.each([['LTE', '天线和 SIM 卡', 'WiFi 换了名字'], ['WIFI', 'WiFi 换�
   expect(drawer).not.toHaveTextContent(unsaid)
 })
 
+it.each([['NETWORK_RETRY_UNAVAILABLE', '现在不能再试，请重新填写后保存'], ['NETWORK_SWITCH_UNSUPPORTED', '这台盒子的程序还不支持，请先升级或用 USB 改']])('再试一次被拒绝（%s）：说清楚并重读，不说“还不确定”', async (code, text) => {
+  const one = boxNetwork()
+  detail = networkDetail({ desired: { ...one.desired!, status: 'FAILED', reason_code: 'LTE_NO_SIM', can_retry: true } })
+  await open()
+  const respond = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body) => { if (path.endsWith('/network-settings/retries')) throw failure(code, 409); return respond(path, method, body) })
+  detail = networkDetail()
+  fireEvent.click(button('再试一次')!)
+  expect(await screen.findByText(text)).toHaveAttribute('data-tone', 'warn')
+  expect(await screen.findByText('4G，信号好')).toBeVisible()
+  expect(screen.queryByText(/还不确定/)).toBeNull()
+})
+
+it.each(['ACCESS_STOPPED', 'NOT_INSTALLED', 'SCRAPPED'] as const)('联网方式：%s 的盒子不拿旧报告说“信号好”“等盒子来取”', async state => {
+  for (const status of ['APPLIED', 'PENDING'] as const) {
+    detail = { ...networkDetail({ desired: { ...boxNetwork().desired!, status } }), box: boxInfo(state) }
+    const view = await open()
+    expect(screen.getByText('离线前用 4G')).toBeVisible()
+    view.unmount()
+  }
+})
+
+it.each([['离线', 'OFFLINE', 'REMOTE'], ['等 USB', 'NORMAL', 'USB'], ['接入已停', 'ACCESS_STOPPED', 'REMOTE']] as const)('联网方式：%s时不自己刷', async (_name, state, via) => {
+  detail = { ...networkDetail({ desired: { ...boxNetwork().desired!, status: 'PENDING', via } }), box: boxInfo(state) }
+  vi.useFakeTimers()
+  try {
+    render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(await readsIn(60_000)).toBe(0)
+  } finally { vi.useRealTimers() }
+})
+
 it('联网方式：等盒子来取时自己刷新，换好就停', async () => {
   const one = boxNetwork()
   detail = networkDetail({ desired: { ...one.desired!, status: 'PENDING' } })

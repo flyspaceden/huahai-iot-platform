@@ -184,7 +184,7 @@ function Once({ run }: { run: () => void }) {
 
 function Side({ client, org, detail, can, placed, staff, allowUpgrade, reread, onDialog, onSaved }: {
   client: FarmClient; org: string; detail: BoxDetail; can: (action: DeviceAction) => boolean; placed: boolean; staff: boolean; allowUpgrade: boolean
-  reread: () => Promise<BoxDetail>; onDialog: (dialog: BoxDialog) => void; onSaved: (message: string) => void
+  reread: () => Promise<BoxDetail>; onDialog: (dialog: BoxDialog) => void; onSaved: (message: string, result?: { pending: boolean }) => void
 }) {
   const upgrade = useUpgrade(detail, allowUpgrade)
   const common = { detail, can, onDialog }

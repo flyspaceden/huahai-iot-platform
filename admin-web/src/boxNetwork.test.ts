@@ -45,7 +45,8 @@ describe('联网方式这一行', () => {
     expect(main(network({}, { link: 'WIFI', role: 'BACKUP', last_switch }))).toBe('主用 4G 断了，正在用备用 WiFi，12:31 换的')
     expect(main(network({}, { link: 'WIFI', role: 'BACKUP', last_switch: { ...last_switch, at: last_switch.at - 86400 } }))).toBe('主用 4G 断了，正在用备用 WiFi，12-30 12:31 换的')
     expect(main(network({}, { link: 'WIFI', role: 'BACKUP', last_switch: { ...last_switch, at: null } }))).toBe('主用 4G 断了，正在用备用 WiFi')
-    expect(main(network({}, { link: 'WIFI', role: 'FALLBACK' }))).toBe('在用退路：WiFi')
+    expect(main(network({}, { link: 'WIFI', role: 'FALLBACK' }))).toBe('主用和备用都连不上，正在用原来的 WiFi')
+    expect(main(network({ backup: false }, { role: 'FALLBACK' }))).toBe('主用连不上，正在用原来的 4G')
     expect(networkLine(network({}, { backup_ok: false, backup_reason: 'WIFI_AUTH_FAILED' }), true)).toMatchObject({ main: '4G，信号好', sub: '备用 WiFi 没连上：密码不对' })
   })
   it('离线时不说“正在用”，也不写旧信号', () => {
@@ -63,6 +64,7 @@ it('现在用哪种网：有报告看报告，没有看型号', () => {
   const hardware = { network_mode: 'WIFI' as const }
   expect(linkInUse({ hardware, network: network() })).toBe('LTE')
   expect(linkInUse({ hardware, network: { ...network(), reported: null } })).toBe('WIFI')
+  expect(linkInUse({ hardware, network: { ...network(), support: 'UNSUPPORTED' } })).toBe('WIFI')
   expect(linkInUse({ hardware })).toBe('WIFI')
   expect(linkInUse({ hardware: null })).toBeUndefined()
 })
