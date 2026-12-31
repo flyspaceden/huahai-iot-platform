@@ -1,4 +1,4 @@
-"""ED2 相机照片上传：取相机清单、领上传单、传照片（经 WiFi，固定域名、校验证书）。
+"""ED2 相机照片上传：取相机清单、领上传单、传照片（经在用的网，固定域名、校验证书）。
 
 签名和请求头照第 1 期计划约定 B、C，和 ``huahai_iot_farm.camera_signing`` 逐字节相同。
 请求只用校验过的 ASCII 拼；通行证只放请求头，不进任何错误码和日志。
@@ -467,7 +467,7 @@ class _Stream:
 
 def connector(runtime, socket_module=None, ssl_module=None):
     """盒子上的 ``connect``：连正式域名、按 runtime.ca_file 校验证书和域名。
-    调用前由调用方把默认出口定到 WiFi（``network.route.set_default(wlan)``）。"""
+    调用前由调用方把默认出口定到在用的网（``network.route.set_default(link.iface)``）。"""
 
     def connect():
         sockets = socket_module
