@@ -242,7 +242,8 @@ def test_bad_report_refused(scene):
     switch = {"at": None, "reason": "PRIMARY_DOWN", "from": "LTE", "to": "WIFI"}
     for bad in (
         {"schema": "x"}, {"extra": 1}, {"active_version": "1"}, {"active_version": -1},
-        {"active_version": 1.5}, {"active_version": None}, {"switch_count": 10**12}, {"role": "BOSS"}, {"link": 1}, {"signal": "强"},
+        {"active_version": 1.5}, {"active_version": None}, {"switch_count": 10**12}, {"role": "BOSS"},
+        {"link": 1}, {"signal": "强"},
         {"wifi_ssid_hex": "XY"}, {"backup_ok": "yes"}, {"backup_reason": "whatever"}, {"blocked": "x"},
         {"override": "x"}, {"rejected": {"version": 1}},
         {"rejected": {"version": 1, "reason": "PASSWORD_UNREADABLE"}},
@@ -365,8 +366,8 @@ def test_support_ready_needs_capability_and_a_report(scene):
         )
         s.c.execute(
             "INSERT INTO iot.sensor_control_state(gateway_id,node_id,control_epoch,current_boot_nonce,"
-            "boot_id,last_hello_at) VALUES(%s,%s,1,%s,%s,now()-interval '1 day') ON CONFLICT (gateway_id) DO UPDATE"
-            " SET current_boot_nonce=EXCLUDED.current_boot_nonce,boot_id=EXCLUDED.boot_id",
+            "boot_id,last_hello_at) VALUES(%s,%s,1,%s,%s,now()-interval '1 day') ON CONFLICT (gateway_id)"
+            " DO UPDATE SET current_boot_nonce=EXCLUDED.current_boot_nonce,boot_id=EXCLUDED.boot_id",
             (farm.gateway, farm.code, name, name),
         )
 
