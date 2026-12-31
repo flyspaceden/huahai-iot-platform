@@ -19,15 +19,15 @@
 - 盒子页“设置”里多一行“联网方式”，点“改”能选主用、备用，填 4G 接入点、WiFi 名称和密码。
 - 保存后这一行显示进度：等盒子来取 → 盒子正在试 → 已换好；没换成会写原因，盒子自己退回原来的网。
 - 主用断 5 分钟自动换备用，这一行和“记录”里都看得到。
-- 插 USB 改 WiFi 的窗口换成同一张表单，能当场写 4G 设置。
+- 插 USB 改 WiFi 的窗口换成同一张表单，能当场写 4G 设置；盒子程序太旧时，网页顺带把新程序装上，不用 Thonny。
 
 **这次不做**
 
-- “加盒子”向导不改：新盒子仍先用 WiFi 装好，再到盒子页改成 4G。现场没有 WiFi 时，用手机热点装。
+- “加盒子”向导不改：新盒子仍先用 WiFi 装好，再到盒子页改成 4G。现场没有 WiFi 时，新盒子先用手机热点装。
 - 不改 ED1 盒子，不做流量统计，不发提醒消息。
 - 不做“先拍照存卡、再关网口上传”的分段做法：2026-12-31 实测 4G 和相机网口能同时用。
 
-**改哪些数据库**：只新增，不改旧表旧数据。迁移 `157`：3 张新表、7 个新函数。回退脚本删掉它们；发布前照常整库备份。
+**改哪些数据库**：只新增，不改旧表旧数据。迁移 `157`：3 张新表、7 个新函数；迁移 `158`：1 个新函数（取程序文件）。回退脚本删掉它们；发布前照常整库备份。
 
 **改不改 nginx 和服务配置**：改。两层 nginx 各加 1 条给盒子的地址，农事接口放行表加 2 行；收图服务和农事接口各加 1 个环境变量（钥匙文件位置）；服务器上装 1 个新依赖 `cryptography`，生成 1 对钥匙。
 
@@ -593,11 +593,28 @@ writeNetworkSettings(settings: { version: number; primary: 'LTE' | 'WIFI'; backu
 - [ ] **Step 2–4：确认失败 → 实现 → 确认通过**
 - [ ] **Step 5：提交** `feat(admin-web): 插 USB 改联网方式`
 
+### Task 16：插 USB 给装过的 ED2 盒子换程序
+
+用户 2026-12-31 开工时提出：不想用 Thonny，也不想开热点。Task 15 之后做。
+
+**Files:**
+- Create: `sql/baseline/next/158_sensor_app_release_files.sql` 和回退脚本；`admin-web/src/devices/dialogs/BoxProgram.tsx`
+- Modify: `src/huahai_iot_admin/app_release_repository.py`、`app_release_api.py`、`permission_routes.py`、`admin-web/src/gatewaySerial.ts`、`admin-web/src/devices/dialogs/BoxNetwork.tsx`、`admin-web/src/test/gatewayDevice.py`
+- Test: 对应的接口、数据库、`gatewaySerial`、弹窗测试
+
+- 数据库只加函数 `admin_rpc.sensor_app_release_files(p_version text) RETURNS jsonb`，返回清单原样字节和全部文件。接口用原地址加 `?files=true`，nginx 不改。内容字段不叫 `body_b64`（会被 `_redact` 删掉）。
+- 权限：同时要 `gateway:create` 和 `gateway:update`，因为写之前要先登记一次升级，后台显示的版本才对得上。
+- `replaceApp(release: { version: string; manifest_raw: string; package_sha256: string; files: ReleaseFile[] }, report: (text: string) => void): Promise<void>`：核对指纹 → 写 `/ed1/usb-app/<指纹>/`，逐个校验、可续传 → 在盒子上用它自己的 `AppSlots.install` 装进备用槽，`fetch` 从临时目录读，时限 180 秒 → 确认 `TRIAL_READY` → `machine.reset()`。构造参数从 `/device_config.py` 取，照 `main.py`。
+- 写之前：核对是这台盒子；`/app_slots.py` 指纹不认识就停；已有别的待试版本就停；只清备用槽留下的临时目录，不碰在用的槽。
+- 弹窗：盒子程序不支持联网切换时，“联网方式”的 USB 流程先换程序、再写联网设置，一次重启；有新版可装时也能单独换。
+- 断电：写临时文件或装到一半，旧程序照跑，重连接着做；装好后新程序起不来，盒子自己退回。
+- 测试：换完状态是 `TRIAL_READY` 且身份、凭据、相机设置文件不变；写到一半断电能续；装到一半断电旧程序仍在；插错盒子拒绝；只有一项权限的人拿不到文件（403）。
+
 ---
 
 ## 第四部分：收尾、发布、现场
 
-### Task 16：文档和整体检查
+### Task 17：文档和整体检查
 
 - [ ] 设计稿标题改成“用户 2026-12-31 批准”，第 9 节写上两个答复；本计划登记到 `docs/README.md`。
 - [ ] 整分支检查，分组并行：`uv run pytest tests/test_ed2_*.py tests/test_box_*.py tests/test_ed1_v2_*.py -q`；`uv run pytest tests/farm -q`（要本地测试库，不能跳过）；`uv run pytest tests/admin/test_farm_deployment_assets.py -q`；`uv run ruff check .`；`cd admin-web && npm run typecheck && npm test && npm run build`。
@@ -608,7 +625,7 @@ writeNetworkSettings(settings: { version: number; primary: 'LTE' | 'WIFI'; backu
 ### 平台发布（照 `docs/operations/release-tiers.md` 和 `deploy-script.md`）
 
 1. 整库备份，记下位置。
-2. 执行迁移 157。
+2. 执行迁移 157、158。
 3. 给后端运行环境装 `cryptography`，验证能导入。
 4. 生成钥匙：私钥放收图服务的配置目录（0600，属主是服务用户），公钥放农事接口的配置目录；两个环境变量文件各加一行。
 5. 两层 nginx 加新地址和放行行，分别 `nginx -t` 后重载。
@@ -620,7 +637,8 @@ writeNetworkSettings(settings: { version: number; primary: 'LTE' | 'WIFI'; backu
 ### 盒子程序 2.5.0-ed2（单独问用户后才做）
 
 1. 打包并登记 2.5.0-ed2（`scripts/register_sensor_app_release.py`），调球机的开关继续关着。
-2. 现场那台盒子现在离线、现场没有 WiFi。推荐做法：用手机开一个和盒子里存的名称、密码都相同的 2.4G 热点 → 盒子上线 → 在盒子页点升级到 2.5.0-ed2 → 升好后在“联网方式”里把主用改成 4G → 等这一行显示“4G” → 关掉热点。
-3. 记不得原来的 WiFi 密码时，只能到现场用 USB 重装，那时再定具体步骤。
+2. 现场那台盒子离线、没有 WiFi。首选：电脑插 USB，打开后台盒子页，在“联网方式”里选 4G；网页先换程序、再写设置，盒子重启后走 4G 上线。
+3. 备选：手机开一个和盒子里存的名称、密码都相同的 2.4G 热点，上线后远程升级，再改成 4G。
+4. 装之前先在一台真 ED2 上试一次，含中途断电。
 
 **现场验收**（设计稿第 7 节）：改成 4G 后读数和照片正常；故意填错 WiFi 密码能自己退回并显示原因；关掉热点约 5 分钟换到 4G，再打开能换回；试到一半断电能回到原来的网；用 4G 连着平台放一天。4G 和 WiFi 互换因为现场没有 WiFi，用热点来验。
