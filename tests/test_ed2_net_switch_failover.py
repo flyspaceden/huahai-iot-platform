@@ -1,8 +1,10 @@
 """ED2 自动换网：什么时候换、换到哪、什么时候换回来；没有设置文件的盒子和以前一样。"""
 
 import importlib
+import re
 import sys
 import types
+from pathlib import Path
 
 import pytest
 from box_fakes import HOUR, MINUTE, PERIOD, Box, BoxClock, Route, net_switch, offline, snapshot
@@ -232,6 +234,33 @@ def test_whole_box_moves_to_lte_and_keeps_every_reading(tmp_path, monkeypatch, p
     assert box.app.client is not None and box.resets == []
     moments = sorted({item["observed_at_ms"] for item in box.server.stored.values()})
     assert max(b - a for a, b in zip(moments, moments[1:], strict=False)) < 45000
+
+
+def test_box_first_installed_with_lte_never_needs_wifi(tmp_path, monkeypatch, path):
+    """装机网页选了 4G：WiFi 两行写的是占位，联网设置记着占位的指纹。占位照网页源码里的取。"""
+    source = (Path(__file__).parents[1] / "admin-web/src/boxWifi.ts").read_text()
+    unused = re.search(r"WIFI_UNUSED: Wifi = \{ ssid: '(.+?)', password: '(.+?)' \}", source).groups()
+    chosen = plan(backup=False, wifi=None, version=1)
+    mark = net_switch.config_wifi_mark(types.SimpleNamespace(WIFI_SSID=unused[0], WIFI_PASSWORD=unused[1]))
+    store(path, current=chosen, config_mark=mark)
+    box = make_box(tmp_path, monkeypatch)
+    box.wifi, box.no_wifi = unused, True
+    box.configure(snapshot("ED2"))
+    box.boot()
+    box.run_until(3 * MINUTE)
+    switch = box.app.scheduler.net
+    assert (switch.role, box.runtime.network_mode) == ("PRIMARY", "LTE") and box.app.client is not None
+    assert switch.override is None and switch.state["current"] == chosen
+    assert "wifi_ssid_hex" not in box.server.hellos[-1]["capabilities"]
+    assert net_switch._ssid_hex(switch._saved_wifi()) is None  # 平台看不到占位名称
+    box.server.online = False  # 4G 断一阵：占位连不上，绕一圈还是回到 4G
+    box.run_until(60 * MINUTE)
+    box.server.online = True
+    box.run_until(3 * HOUR)
+    assert box.runtime.network_mode == "LTE" and box.app.client is not None
+    box.wifi, box.no_wifi = ("test", "test-password"), False  # 以后只改了装机 WiFi：盒子要认
+    box.boot()
+    assert box.app.scheduler.net.override == "DEVICE_CONFIG" and box.runtime.network_mode == "WIFI"
 
 
 def test_primary_down_five_minutes_switches_to_backup(rig):

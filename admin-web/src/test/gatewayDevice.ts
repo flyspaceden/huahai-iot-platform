@@ -70,8 +70,10 @@ export async function fakeBox(model: 'ED1' | 'ED2' = 'ED1') {
   }
 }
 
-export async function fakeInstallation(box: { uid: string; config?: string }): Promise<Installation> {
+/** lte：带换网模块的安装包，能用 4G 装。 */
+export async function fakeInstallation(box: { uid: string; config?: string; lte?: boolean }): Promise<Installation> {
   const bodies: Record<string, string> = { 'main.py': 'new main\n', 'app_slots.py': 'slots', 'config_store.py': 'store', 'isrgrootx1.pem': 'public ca', 'ed1/manifest.json': '{}' }
+  if (box.lte) bodies['ed1/apps/candidate/net_switch.py'] = 'switch'
   const config = box.config ?? "ONBOARDING_SESSION_ID = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'\n"
   return {
     session_id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', hardware_uid: box.uid, install_nonce: 'nonce',

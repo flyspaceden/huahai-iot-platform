@@ -15,7 +15,9 @@ function Flow(props: GatewayOnboardingProps) {
     {flow.error && <p role="alert">{flow.error}</p>}
     {(flow.readError || flow.recovery.error) && <p role="alert">{flow.readError || flow.recovery.error}</p>}
     <label>名称<input value={name} onChange={event => setName(event.target.value)} /></label>
-    {flow.model?.network_mode === 'WIFI' && <WifiFields value={flow.wifi} error={flow.wifiError} disabled={flow.busy} onChange={flow.changeWifi} />}
+    <button onClick={() => flow.changeLink('LTE')}>用 4G</button>
+    {flow.link === 'LTE' && flow.wifiError && <p role="alert">{flow.wifiError}</p>}
+    {flow.model?.network_mode === 'WIFI' && flow.link === 'WIFI' && <WifiFields value={flow.wifi} error={flow.wifiError} disabled={flow.busy} onChange={flow.changeWifi} />}
     <button onClick={() => flow.selectSession(flow.sessions[0])}>选择</button>
     <button disabled={!flow.canDetect} onClick={() => flow.detect()}>连接</button>
     <button onClick={() => flow.start(name)}>安装</button>

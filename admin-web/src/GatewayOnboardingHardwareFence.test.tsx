@@ -68,7 +68,7 @@ async function page(kind:'ED1'|'ED2',state:object={}){
   const box=await fakeBox(kind);boxes.push(box.dispose);await box.set({wifi,...state})
   const template=readFileSync('../firmware/ed1_v2/config.v2.example.py','utf8')
   const config=renderedConfig(template,kind==='ED2'?'WIFI':'LTE')
-  const installation=await fakeInstallation({uid:kind==='ED2'?'0211223344a5':'aabbccddeeff',config})
+  const installation=await fakeInstallation({uid:kind==='ED2'?'0211223344a5':'aabbccddeeff',config,lte:kind==='ED2'})
   let current:typeof session|null=null
   api.read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install')?bundles:path.startsWith('/gateway-onboardings/session-a?')?current:current?[current]:[])
   api.mutate.mockImplementation(async(path:string)=>{
@@ -103,6 +103,18 @@ it('装 ED2：整个流程走完，WiFi 名称和密码只经串口，不进任�
   expect(screen.queryByLabelText(/^WiFi 密码/)).not.toBeInTheDocument()
   logs.forEach(log=>log.mockRestore())
 },30000)
+it('装 ED2 选 4G：没试通就一个文件都不写；试通后不填 WiFi 也能装完，盒子第一次启动就用 4G',async()=>{
+  const {box,body}=await page('ED2',{lte:{on:true,sim:false,signal:20,dial:true,platform:true}})
+  await ready();fireEvent.click(screen.getByRole('button',{name:'用 4G'}));install()
+  expect(await screen.findByText(/没读到 SIM 卡/,{}, {timeout:20000})).toBeInTheDocument()
+  expect(Object.keys((await box.snapshot()).files)).toEqual(['boot.py']);expect(body('delivery')).toBeUndefined()
+  await box.set({lte:{on:true,sim:true,signal:20,dial:true,platform:true}});install()
+  await waitFor(()=>expect(body('installation-report')).toMatchObject({success:true}),{timeout:30000})
+  const {files}=await box.snapshot(),state=JSON.parse(unhex(files['network_settings.json']))
+  expect(state.current).toEqual({version:1,primary:'LTE',backup:false,lte:{apn:''},wifi:null})
+  expect(state.config_mark).toMatch(/^[0-9a-f]{64}$/)
+  expect(await deviceConfig(box)).toContain('WIFI_SSID = "no-wifi-')
+},60000)
 it('名单外的型号：一个文件都不写，也不碰网络和平台',async()=>{
   const {box}=await page('ED2',{machine:'HaaS506-ED2 module V0.1.2 NONE with ESP32S31'})
   expect(await screen.findByRole('alert')).toHaveTextContent('这台盒子的型号或厂家固件还没有核对过，不能自动安装')

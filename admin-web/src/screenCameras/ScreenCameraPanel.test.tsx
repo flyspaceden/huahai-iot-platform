@@ -17,6 +17,8 @@ function fakeSource(views: Record<string, ScreenCameraView[]>, pages: Record<str
   return source as typeof source & ScreenCameraSource
 }
 
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-20T02:00:00Z') }) }) // 不是今年的日期会带年份，别跟着真日历变
+afterEach(() => { vi.useRealTimers() })
 it('shows latest photo per view with time', async () => {
   const source = fakeSource({ u1: [
     view('v1', '东边全景', { photo_id: 'p1', captured_at: '2026-12-11T07:02:00+08:00', asset_id: 'a1', thumb_asset_id: 'h1' }, { camera_no: 4, preset_no: 2 }),

@@ -173,6 +173,8 @@ class Wlan:
 
     def connect(self, *args):
         self.calls.append(("connect", *args))
+        if args and len(args[0].encode()) > 32:
+            raise ValueError("ssid too long")
 
     def connect_unb(self):
         pass
@@ -320,6 +322,7 @@ class Box:
         self.server = Server(self.clock, quota)
         self.machine = Machine()
         self.resets = []
+        self.wifi, self.no_wifi = ("test", "test-password"), False  # 装机 WiFi；no_wifi：现场没有 WiFi
         monkeypatch.setitem(sys.modules, "machine", self.machine)
         monkeypatch.setattr("os.uname", lambda: types.SimpleNamespace(machine="HaaS506-ED2 module"))
         monkeypatch.setattr("os.sync", lambda: None)
@@ -344,7 +347,7 @@ class Box:
         ConfigStore(str(self.root / "state/config")).commit(payload, 1, seq)
 
     def boot(self):
-        wlan = Wlan(self.server, unused=self.mode == "LTE")
+        wlan = Wlan(self.server, unused=self.mode == "LTE" or self.no_wifi)
         self.modem = modem = Lte(self.server) if self.model == "ED2" else Wlan(self.server)
         config = types.SimpleNamespace(
             NODE_ID=NODE, APP_ROOT=str(self.root), CONTROL_KEY_HEX=KEY.hex(), CONTROL_EPOCH=1,
@@ -352,7 +355,7 @@ class Box:
             CONFIG_SCHEMA="HH-CONFIG-v1", LAUNCHER_VERSION="1.0.0",
             CONFIG_STATE_DIR=str(self.root / "state/config"),
             TELEMETRY_QUEUE_PATH=str(self.root / "state/telemetry-v2.json"), validate=lambda: True,
-            NETWORK_MODE=self.mode, LTE_APN="", WIFI_SSID="test", WIFI_PASSWORD="test-password",
+            NETWORK_MODE=self.mode, LTE_APN="", WIFI_SSID=self.wifi[0], WIFI_PASSWORD=self.wifi[1],
             MQTT_HOST=network_runtime.MQTT_HOST, MQTT_PORT=8883, MQTT_CLIENT_ID="c", MQTT_USERNAME="u",
             MQTT_PASSWORD="p", RELEASE_ORIGIN=network_runtime.HTTPS_ORIGIN, CA_FILE="isrgrootx1.pem",
         )

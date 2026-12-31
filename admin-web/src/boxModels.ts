@@ -9,6 +9,9 @@ export type BoxModel = {
 
 export const UNREVIEWED_BOX = '这台盒子的型号或厂家固件还没有核对过，不能自动安装'
 
+/** 4G 和 WiFi 都能用：装的时候选一种。 */
+export const choosesLink = (model: BoxModel) => model.hardware === 'ED2-V1'
+
 /** 整串相等才算对上。 */
 export function matchModel(unameMachine: string, models: BoxModel[]): BoxModel | null {
   return (unameMachine && models.find(m => m.uname_machine === unameMachine)) || null
