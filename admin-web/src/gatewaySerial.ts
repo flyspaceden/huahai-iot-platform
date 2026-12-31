@@ -585,7 +585,8 @@ if hasattr(os,'sync'): os.sync()`)
     }
     // 联网设置排在程序前面：断在哪一步，程序第一次启动时读到的都是这次选的。
     // 选了 WiFi 就清掉以前留下的（比如上一次选的 4G 没装完），不然盒子会照旧的来
-    if (onlyLte) await this.commitNetwork({ version: 1, primary: 'LTE', backup: false, lteApn, wifi: null }, false)
+    const lteOnly = onlyLte && { version: 1, primary: 'LTE' as const, backup: false, lteApn, wifi: null }
+    if (lteOnly) await this.commitNetwork(lteOnly, false)
     else if (model.network_mode === 'WIFI') await this.execute(`import os
 for p in ('/network_settings.json','/network_settings.json.tmp'):
  try: os.remove(p)
@@ -593,6 +594,8 @@ for p in ('/network_settings.json','/network_settings.json.tmp'):
 if hasattr(os,'sync'): os.sync()`)
     // 原 main 保持在原位，所有其他文件完成后仅一次 rename 覆盖启动入口。
     for (const path of [...files.map(f => f.path).filter(p => p !== 'main.py'), 'device_config.py', 'main.py']) {
+      // 配置换好了才能记下它的 WiFi 指纹：以后有人只改了装机 WiFi，盒子才认得出来
+      if (lteOnly && path === 'main.py') await this.commitNetwork(lteOnly, true)
       if (installed.has(path) || (path === 'device_config.py' && configInstalled)) continue
       const dest = '/' + path
       await this.execute(`import os

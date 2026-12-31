@@ -112,7 +112,7 @@ it('装 ED2 选 4G：没试通就一个文件都不写；试通后不填 WiFi �
   await waitFor(()=>expect(body('installation-report')).toMatchObject({success:true}),{timeout:30000})
   const {files}=await box.snapshot(),state=JSON.parse(unhex(files['network_settings.json']))
   expect(state.current).toEqual({version:1,primary:'LTE',backup:false,lte:{apn:''},wifi:null})
-  expect(state.config_mark).toBeNull()
+  expect(state.config_mark).toMatch(/^[0-9a-f]{64}$/)
   expect(await deviceConfig(box)).toContain('WIFI_SSID = "no-wifi-')
 },60000)
 it('名单外的型号：一个文件都不写，也不碰网络和平台',async()=>{
