@@ -2,8 +2,8 @@
 
 两路轮流读，不同时读。两路上可以有相同地址的探头。
 一路串口打不开时，另一路照常读；坏的那路隔一会儿再开，它的探头报读取失败。
-给了 runtime 时，每次 step 读完探头顺带让相机模块干一小步；相机出任何错都只记在
-camera_error，不往外抛。
+给了 runtime 时，每次 step 读完探头顺带让联网切换、相机各干一小步；它们出任何错都只记在
+net_error、camera_error，不往外抛。
 """
 
 REOPEN_INTERVAL_MS = 30000
@@ -36,6 +36,10 @@ class SerialGroup:
         self._camera_tried = runtime is None  # 没给 runtime 就不找相机
         self.camera = None  # CameraWorker；没有设置文件、没装相机模块或建不起来时是 None
         self.camera_error = None
+        self.app = None  # Application；主程序建好后填进来
+        self._net_tried = False
+        self.net = None  # net_switch.Switch；接不上时是 None，联网照旧由 runtime 管
+        self.net_error = None
         self._names = [name for name, _uart in ports]
         self._uarts = [uart for _name, uart in ports]
         self._scheduler_class = scheduler_class
@@ -148,14 +152,33 @@ class SerialGroup:
             _error("SERIAL_GROUP_NOT_CONFIGURED")
         index = self._turn
         self._turn = (index + 1) % len(self._schedulers)
-        if index in self._dead and (
-            self._clock.ticks_diff(self._clock.ticks_ms(), self._dead[index]) < 0 or not self._reopen(index)
-        ):
-            events = []
-        else:
-            events = self._schedulers[index].step(now_ms)
+        try:
+            if index in self._dead and (
+                self._clock.ticks_diff(self._clock.ticks_ms(), self._dead[index]) < 0
+                or not self._reopen(index)
+            ):
+                events = []
+            else:
+                events = self._schedulers[index].step(now_ms)
+        finally:
+            self._net_step(now_ms)  # 读探头出错也照样管联网
         self._camera_step(now_ms)
         return events
+
+    def _net_step(self, now_ms):
+        """联网切换走一小步。第一次才接；接不上就不再试。任何错都不往外抛。"""
+        try:
+            if self.app is not None and not self._net_tried:
+                self._net_tried = True
+                import net_switch
+
+                self.net = net_switch.attach(self._runtime, self.app)
+                self.app.capabilities["network_switch_v1"] = True
+            if self.net is not None:
+                self.net.step(now_ms)
+        except Exception as error:
+            # 不用 str(error)：不能把 WiFi 密码带进状态
+            self.net_error = type(error).__name__
 
     def _camera_step(self, now_ms):
         """相机干一小步。第一次才建；建不起来就不再试。任何错都不往外抛。"""

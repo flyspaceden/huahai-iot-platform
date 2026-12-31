@@ -403,3 +403,74 @@ def test_multi_bus_forwards_camera_ptz(monkeypatch):
     bare, _ = camera_rig(monkeypatch, lambda _runtime: None)
     bare.step(0)
     assert bare.camera_ptz(request, report) == "UNKNOWN_CAMERA"
+
+
+# ---- 联网切换接进主循环 ----
+
+
+def net_rig(monkeypatch, attach):
+    order = []
+    camera = types.SimpleNamespace(step=lambda _now: order.append("camera"))
+    group, runtime = camera_rig(monkeypatch, lambda _runtime: camera)
+    module = types.ModuleType("net_switch")
+    module.attach = attach
+    monkeypatch.setitem(sys.modules, "net_switch", module)
+    return group, runtime, order
+
+
+def test_serial_group_attaches_net_switch_once_app_is_set(monkeypatch):
+    calls = []
+
+    def attach(runtime, app):
+        calls.append((runtime, app))
+        return types.SimpleNamespace(step=lambda now: order.append(("net", now)))
+
+    group, runtime, order = net_rig(monkeypatch, attach)
+    group.step(0)
+    assert calls == [] and order == ["camera"]  # 主程序还没建好
+
+    group.app = app = types.SimpleNamespace(capabilities={})
+    order.clear()
+    assert len(group.step(5000)) == 1
+    group.step(5100)
+    assert calls == [(runtime, app)] and app.capabilities == {"network_switch_v1": True}
+    assert order == [("net", 5000), "camera", ("net", 5100), "camera"]
+    assert group.net_error is None
+
+
+def test_net_switch_error_does_not_stop_sensors(monkeypatch):
+    calls = []
+
+    def broken_attach(_runtime, _app):
+        calls.append(1)
+        raise OSError(5)
+
+    group, _runtime, order = net_rig(monkeypatch, broken_attach)
+    group.app = types.SimpleNamespace(capabilities={})
+    for tick in (0, 0, 5000, 5000):
+        assert len(group.step(tick)) == 1
+    assert calls == [1] and group.net is None and group.net_error == "OSError"
+    assert group.app.capabilities == {} and order == ["camera"] * 4  # 没接上就不说支持
+
+    def broken_step(_now):
+        raise ValueError
+
+    group, _runtime, order = net_rig(monkeypatch, lambda *_: types.SimpleNamespace(step=broken_step))
+    group.app = types.SimpleNamespace(capabilities={})
+    for tick in (0, 0, 5000, 5000):
+        assert len(group.step(tick)) == 1
+    assert group.net_error == "ValueError" and order == ["camera"] * 4
+
+
+def test_net_switch_steps_even_when_port_read_fails(monkeypatch):
+    steps = []
+    group, _runtime, _order = net_rig(monkeypatch, lambda *_: types.SimpleNamespace(step=steps.append))
+    group.app = types.SimpleNamespace(capabilities={})
+
+    def broken(_now):
+        raise OSError(5)
+
+    monkeypatch.setattr(group._schedulers[0], "step", broken)
+    with pytest.raises(OSError):
+        group.step(0)
+    assert steps == [0]

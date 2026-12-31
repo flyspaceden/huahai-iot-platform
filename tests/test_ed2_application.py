@@ -1,6 +1,7 @@
 """ED2 接入：按型号选单路或多路，盒子编号来源。用真的板级代码和假 machine。"""
 
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -34,6 +35,7 @@ crc16 = load("template_codec").crc16
 KEY = b"0123456789abcdef0123456789abcdef"
 NODE = "node-01"
 MULTI = ("multi_bus", "board_ed2", "segment_outbox")
+NET = ("net_link", "net_switch")
 CHIP_ID = b"\x10\x20\x30\x00\x00\x00"
 MAC = b"\x10\x20\x30\x40\x50\x60"
 
@@ -119,7 +121,7 @@ def machine(monkeypatch):
     monkeypatch.setattr(time, "ticks_us", lambda: 0, raising=False)
     monkeypatch.setattr(time, "ticks_diff", lambda current, start: current - start, raising=False)
     monkeypatch.setattr(time, "sleep_us", lambda _amount: None, raising=False)
-    for name in MULTI:
+    for name in MULTI + NET:
         monkeypatch.delitem(sys.modules, name, raising=False)
     # 跑测试的电脑根目录有 /camera_settings.json 也当没装相机。不提前导入 multi_bus
     # （ED1 用例要查它没被导入），改成让 os.stat 查这个路径时报“没有这个文件”
@@ -286,7 +288,7 @@ def test_ed1_never_imports_multi_port_code(tmp_path, machine):
         root.mkdir()
         start(root, saved=False, iterations=1, hardware=hardware)
         assert machine.opened == [((2,), {})]
-        assert not set(MULTI) & set(sys.modules)
+        assert not set(MULTI + NET) & set(sys.modules)
 
 
 class Network(types.ModuleType):
@@ -386,12 +388,12 @@ def test_ed1_runtime_works_with_old_credential_store(tmp_path, machine, monkeypa
 
 
 def test_slot_switch_forgets_multi_port_modules(monkeypatch):
-    for name in MULTI:
+    for name in MULTI + NET:
         monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     saved = dict(sys.modules)
     try:
         main._clear_slot_module_cache()
-        assert not set(MULTI) & set(sys.modules)
+        assert not set(MULTI + NET) & set(sys.modules)
     finally:
         sys.modules.update(saved)
 
@@ -422,3 +424,74 @@ def test_ed2_board_camera_ptz_wiring(tmp_path, machine):
     app._publish_hello(clock.tick)
     assert [body for sent, body in client.published if sent.endswith(b"/hello")][-1]["capabilities"][
         "camera_ptz_v1"] is True
+
+
+def lte_box(root, monkeypatch, path, **settings):
+    """整台 ED2：开机连着装机 WiFi；设置里主用 WiFi、备用 4G。"""
+    from box_fakes import Box, Lte
+    from box_fakes import snapshot as box_snapshot
+
+    net_switch = importlib.import_module("net_switch")
+    monkeypatch.setattr(net_switch, "STATE_PATH", path)
+    home = {"ssid": "test", "password": "test-password"}  # 和 box_fakes 的装机 WiFi 一样
+    current = {"version": 3, "primary": "WIFI", "backup": True, "lte": {"apn": ""}, "wifi": home}
+    net_switch.save_state(dict(net_switch.load_state(path), current=current), path)
+    box = Box(root, monkeypatch, "ED2")
+    box.configure(box_snapshot("ED2"))
+    box.boot()
+    modem = Lte(box.server)
+    box.runtime.network.LTE = lambda: modem
+    return box
+
+
+def test_ed2_hello_carries_network_switch_v1_and_live_wifi_name(tmp_path, monkeypatch):
+    box = lte_box(tmp_path, monkeypatch, str(tmp_path / "network_settings.json"))
+    box.run_until(5 * 60000)
+    group = box.app.scheduler
+    assert group.app is box.app and group.net_error is None
+    hello = box.server.hellos[-1]["capabilities"]
+    assert hello["network_switch_v1"] is True and hello["wifi_ssid_hex"] == b"test".hex()
+
+    box.runtime.wlan.unused = True  # WiFi 断了，换到 4G
+    box.run_until(20 * 60000)
+    assert group.net.link.kind == "LTE" and box.app.client is not None
+    hello = box.server.hellos[-1]["capabilities"]
+    assert hello["network_switch_v1"] is True and "wifi_ssid_hex" not in hello
+
+
+def test_identity_unchanged_while_on_lte(tmp_path, monkeypatch, store_module):
+    """编号取自 WiFi 网卡：只在开机读一次，之后关掉 WiFi、用 4G，凭据和 hello 照常。"""
+    import box_fakes
+
+    reads = []
+
+    def mac(wlan, name):
+        assert name == "mac"
+        reads.append(wlan)
+        return MAC
+
+    monkeypatch.setattr(box_fakes.Wlan, "config", mac, raising=False)
+    build = box_fakes.network_runtime.Runtime
+
+    def with_identity(value, **options):
+        value.CREDENTIAL_MIGRATION_ENABLED = True
+        return build(value, **options)
+
+    monkeypatch.setattr(box_fakes.network_runtime, "Runtime", with_identity)
+    box = lte_box(tmp_path, monkeypatch, str(tmp_path / "network_settings.json"))
+    identity = box.runtime.credential_store
+    before = (identity.hardware_sha256, identity.profile())
+    assert identity.hardware_sha256 == identity_hash(MAC) and len(reads) == 1
+
+    box.run_until(5 * 60000)
+    box.runtime.wlan.unused = True
+    box.run_until(20 * 60000)
+    assert box.app.scheduler.net.link.kind == "LTE"
+    assert box.runtime.wlan.calls[-1] == ("active", False)  # WiFi 真的关着
+    assert (identity.hardware_sha256, identity.profile()) == before and len(reads) == 1
+    count = len(box.server.hellos)
+    box.run_until(22 * 60000)
+    assert len(box.server.hellos) > count and box.resets == []
+    hello = box.server.hellos[-1]
+    assert hello["node"] == NODE
+    assert hello["capabilities"]["credential_migration"] == "HH-CREDENTIAL-MIGRATION-v1"

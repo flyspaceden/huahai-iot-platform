@@ -2150,6 +2150,7 @@ def run(
         release_store=release_store,
         reboot_callback=reboot_callback,
     )
+    if multi_port: scheduler.app = app  # noqa: E701 - ED1 包只剩两百字节，写成一行
     holder["app"] = app
     count = 0
     last_markers = []

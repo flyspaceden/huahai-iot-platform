@@ -780,11 +780,12 @@ def _build_both(tmp_path):
         assert manifest["vendor_firmware_min"] == manifest["vendor_firmware_max"] == vendor_firmware
         return result, manifest["total_size"], {item["path"] for item in manifest["files"]}
 
-    multi = {"board_ed2.py", "multi_bus.py", "segment_outbox.py"} | CAMERA_FILES
+    multi = {"board_ed2.py", "multi_bus.py", "segment_outbox.py", "net_link.py",
+             "net_switch.py"} | CAMERA_FILES
     ed1, ed1_size, ed1_paths = build("ED1-V2", "2.1.6")
     ed2, ed2_size, ed2_paths = build("ED2-V1", "0.1.1", config_template="config.v2.example.py")
     assert ed1_size <= 131072 and ed1_paths == set(builder.PACKAGE_FILES)
-    assert ed2_size <= 262144 and ed2_paths == set(builder.PACKAGE_FILES) | multi
+    assert ed2_size <= 256144 and ed2_paths == set(builder.PACKAGE_FILES) | multi
     firmware = ROOT / "firmware/ed1_v2"
     old = (firmware / "config.example.py").read_bytes()
     assert hashlib.sha256(old).hexdigest().startswith("c84b28713b55")
@@ -821,6 +822,27 @@ def test_camera_files_only_in_ed2_package(tmp_path):
 def test_bundle_includes_camera_ptz(tmp_path):
     _ed1, ed2 = _build_both(tmp_path)
     assert "camera_ptz.py" in {item["path"] for item in ed2["manifest"]["files"]}
+
+
+def test_ed1_bundle_grows_by_one_line_only(tmp_path):
+    """联网切换对 ED1 只多 application.py 里那一行；去掉它再打一次，别的文件一个字节不差。"""
+    text = (ROOT / "firmware/ed1_v2/application.py").read_text()
+    lines = [line for line in text.splitlines(True) if "scheduler.app = app" in line]
+    assert len(lines) == 1
+    for name in ("ed1_v1", "ed1_v2"):
+        shutil.copytree(ROOT / "firmware" / name, tmp_path / "source/firmware" / name)
+    source = tmp_path / "source/firmware/ed1_v2/application.py"
+    source.write_text(text.replace(lines[0], ""))
+    files = []
+    for number, root in enumerate((ROOT, tmp_path / "source")):
+        result = builder.build_bundle(tmp_path / str(number), source_root=root, target_hardware="ED1-V2",
+                                      vendor_firmware_min="2.1.6", vendor_firmware_max="2.1.6")
+        files.append({item["path"]: item for item in result["manifest"]["files"]})
+        assert result["manifest"]["total_size"] <= 131072
+    new, old = files
+    assert new.keys() == old.keys()
+    assert [path for path in new if new[path] != old[path]] == ["application.py"]
+    assert 0 < new["application.py"]["size"] - old["application.py"]["size"] <= 40
 
 
 def test_unknown_model_is_not_packaged(tmp_path):
