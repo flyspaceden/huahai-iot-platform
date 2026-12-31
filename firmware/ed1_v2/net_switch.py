@@ -132,15 +132,41 @@ def _os(os_module):
     return os_module
 
 
-def load_state(path=STATE_PATH, os_module=None):
-    """不抛错；读不出来就回空状态。"""
-    _remove(_os(os_module), path + ".tmp")  # 没写完的不能用，里面还有密码
+def _exists(os_module, path):
+    try:
+        os_module.stat(path)
+        return True
+    except OSError:
+        return False
+
+
+def _read_state(path):
     try:
         with open(path, "rb") as handle:
             state = json.loads(handle.read().decode())
-        if not _good_state(state):
-            return _empty_state()
+        return state if _good_state(state) else None
     except Exception:
+        return None
+
+
+def load_state(path=STATE_PATH, os_module=None):
+    """不抛错；读不出来就回空状态。"""
+    os_module = _os(os_module)
+    temporary = path + ".tmp"
+    if _exists(os_module, path):
+        _remove(os_module, temporary)  # 没换上的不能用，里面还有密码
+        state = _read_state(path)
+    else:
+        # 改名时断电，旧文件可能已经没了，内容都在临时文件里
+        state = _read_state(temporary)
+        if state is None:
+            _remove(os_module, temporary)
+        else:
+            try:  # noqa: SIM105 - MicroPython 没有 contextlib
+                os_module.rename(temporary, path)
+            except OSError:
+                pass  # 下次开机再改名
+    if state is None:
         return _empty_state()
     if state["trying"] is not None:
         # 不在这里存盘：下次存盘前再断电，读出来还是同样的结果
@@ -150,7 +176,7 @@ def load_state(path=STATE_PATH, os_module=None):
 
 
 def save_state(state, path=STATE_PATH, os_module=None):
-    """写临时文件、同步、改名；失败抛 OSError，旧文件不动。"""
+    """写临时文件、同步、改名；失败抛 OSError。"""
     os_module = _os(os_module)
     sync = getattr(os_module, "sync", None)
     raw = json.dumps(state).encode()
@@ -165,5 +191,6 @@ def save_state(state, path=STATE_PATH, os_module=None):
         if sync:
             sync()
     except OSError:
-        _remove(os_module, temporary)
+        if _exists(os_module, path):  # 旧文件已经没了时，临时文件是唯一一份
+            _remove(os_module, temporary)
         raise

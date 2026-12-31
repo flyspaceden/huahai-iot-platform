@@ -51,9 +51,29 @@ def test_missing_or_broken_file_gives_empty_state(path):
         write(path, text)
         assert net_switch.load_state(path) == EMPTY
     os.remove(path)
-    write(path + ".tmp", whole)
+    write(path + ".tmp", whole[:len(whole) // 2])  # 只剩没写完的临时文件
     assert net_switch.load_state(path) == EMPTY
     assert not os.path.exists(path + ".tmp")  # 里面有密码，不留
+
+
+def test_whole_temporary_file_is_used_only_when_settings_file_is_gone(path):
+    state = dict(EMPTY, current=CURRENT)
+
+    def cut_in_the_middle(_source, target):  # 先删了旧文件，还没改名就断电
+        os.remove(target)
+        raise OSError("power")
+
+    net_switch.save_state(dict(EMPTY), path)
+    broken = types.SimpleNamespace(rename=cut_in_the_middle, remove=os.remove, stat=os.stat)
+    with pytest.raises(OSError):
+        net_switch.save_state(state, path, broken)
+    assert net_switch.load_state(path) == state
+    assert os.listdir(os.path.dirname(path)) == ["network_settings.json"]
+    with open(path) as handle:
+        newer = handle.read().replace('"version": 3', '"version": 9')
+    write(path + ".tmp", newer)
+    assert net_switch.load_state(path) == state
+    assert os.listdir(os.path.dirname(path)) == ["network_settings.json"]
 
 
 def test_trying_left_over_becomes_power_lost(path):
@@ -70,7 +90,7 @@ def test_save_is_atomic(path):
     def power_cut(_source, _target):
         raise OSError("power")
 
-    broken = types.SimpleNamespace(rename=power_cut, remove=os.remove, sync=lambda: None)
+    broken = types.SimpleNamespace(rename=power_cut, remove=os.remove, stat=os.stat, sync=lambda: None)
     with pytest.raises(OSError):
         net_switch.save_state(dict(old, switch_count=2), path, broken)
     assert net_switch.load_state(path) == old
