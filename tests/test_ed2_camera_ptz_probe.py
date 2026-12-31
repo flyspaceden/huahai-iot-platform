@@ -60,9 +60,15 @@ class Conn:
         pass
 
 
+def zoom_read(sent):
+    """12-31 真球机：变倍发 1–128，读回 0.512 的整数倍，5.12 到 128。"""
+    ticks = 250 if sent >= 128 else max(10, 9 + 240 * (sent - 1) // 127)
+    return round(ticks * 0.512, 3)
+
+
 class Dome:
-    """假球机：照 12-31 实测，变倍读回 = (发的数 + 3) × 1.024，最大 128；俯仰 -15 到 90。
-    每读一次位置朝目标走一半，差得很小就到位；ZoomValue 报真正倍数 × 10。"""
+    """假球机：照 12-31 实测，变倍读回见 zoom_read；俯仰 -15 到 90。
+    每读一次位置朝目标走一半，差得很小就到位。"""
 
     PRESETS = {1: (239, 0, 5.12), 2: (359, 0, 5.12), 3: (119, 0, 8.192)}
 
@@ -96,9 +102,10 @@ class Dome:
         if args["action"] == "getStatus":
             self.walk()
             pan, tilt, zoom = self.at
+            value = round(100 + 1156 * (zoom - 5.12) / 122.88)
             return ok(
                 f"status.MoveStatus=Idle\r\nstatus.Postion[0]={pan:f}\r\nstatus.Postion[1]={tilt:f}\r\n"
-                f"status.Postion[2]={zoom:f}\r\nstatus.ZoomValue={int(zoom * 2)}\r\n"
+                f"status.Postion[2]={zoom:f}\r\nstatus.ZoomValue={value}\r\n"
             )
         if args["code"] == "GotoPreset":
             self.moves.append(("预置位", int(args["arg2"])))
@@ -108,7 +115,7 @@ class Dome:
         if move[2] in self.refuse:
             return b"HTTP/1.1 400 Bad Request\r\nContent-Length: 6\r\n\r\nError\n"
         self.moves.append(move)
-        self.goal = [move[0], min(90, max(-15, move[1])), min(128, (move[2] + 3) * 1.024)]
+        self.goal = [move[0], min(90, max(-15, move[1])), zoom_read(move[2])]
         return ok("OK\r\n")
 
 
@@ -153,7 +160,7 @@ def test_probe_prints_settled_zoom_for_every_step(tmp_path, capsys):
     assert result is True
     assert "status.MoveStatus=Idle" in out  # 原文照打
     for sent in script.ZOOM_UP + script.ZOOM_DOWN:
-        want = script.fmt(min(128, (sent + 3) * 1.024))
+        want = script.fmt(zoom_read(sent))
         assert f"变倍发 {sent} → 水平 119 俯仰 0 变倍 {want} ZoomValue" in out
     assert "俯仰发 -10 → 水平 119 俯仰 -10 变倍 11.264" in out
     assert "还没停稳" not in out and "被拒" not in out
@@ -180,6 +187,23 @@ def test_probe_says_when_dome_never_settles(tmp_path, capsys):
     assert "还没停稳" in capsys.readouterr().out
     moves = len(script.ZOOM_UP + script.ZOOM_DOWN + script.TILTS) + 1
     assert len(waits) == moves * script.POLL_MAX  # 每档有上限，不会一直等
+
+
+def test_probe_returns_to_preset_when_box_runs_out_of_sockets(tmp_path, capsys):
+    dome = Dome()
+    make, calls = dome.socket, []
+
+    def socket(*args):
+        calls.append(1)
+        if len(calls) == 21:
+            raise OSError(23)
+        return make(*args)
+
+    dome.socket = socket
+    result, _ = run(tmp_path, dome)
+    assert result is False
+    assert "NO_SOCKET" in capsys.readouterr().out
+    assert dome.moves[-1] == ("预置位", 3)
 
 
 def test_probe_never_prints_password(tmp_path, capsys):
@@ -317,5 +341,5 @@ def test_probe_uses_typed_address_when_plan_is_missing(tmp_path, capsys, monkeyp
     monkeypatch.setattr(script, "DOME_ADDRESS", DOME)
     dome = Dome()
     assert script.probe(settings, missing, dahua, dome, lambda s: None) is True
-    assert dome.moves[-1] == (119, -5, 11)  # 没有清单就不知道预置位，转回开头附近
+    assert dome.moves[-1] == (119, -5, 8)  # 没有清单就不知道预置位，转回开头附近；读回 11.264 要发 8
     assert PASSWORD not in capsys.readouterr().out

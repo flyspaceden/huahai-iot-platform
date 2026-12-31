@@ -12,6 +12,7 @@
 | 全量 | `uv run --frozen --all-extras --with-requirements deploy/remote-sensing/requirements.lock python -m pytest -q -p no:cacheprovider -rfEs` | 7738 passed、2500 skipped、80 failed、17 errors（合并 main 后的工作区，提交前）。失败全部是已知或 main 上本来就失败的，见第 5 节 |
 | 只用 `--all-extras`（不带遥感依赖） | `uv run --frozen --all-extras python -m pytest -q` | 收集阶段 4 个文件报 `No module named 'numpy'`（遥感测试），整轮中断；CI 也是另外带 `deploy/remote-sensing/requirements.lock` 跑，所以按上一行为准 |
 | 程序包体积 | `tests/test_ed1_v2_bundle.py::test_camera_files_only_in_ed2_package -s` | 通过，打印 `SIZE_HEADROOM application.py 10590 ED2 58676 ED1 207` |
+| 改变倍换算后重跑相关测试（2026-12-31） | `pytest` 跑 `test_ed2_camera_ptz`、`_ptz_probe`、`_worker`、`_dahua`、`test_ed2_application`、`test_ed2_multi_bus`、`test_ed1_v2_bundle`、`test_camera_ptz_control` | 177 passed；本机没重跑全量，全量由合并申请的自动检查跑 |
 
 失败逐条和 `scripts/ci/known_failures.txt` 对照见第 5 节。`tests/farm` 要数据库，本机没起库时整批跳过：跳过不算通过。
 

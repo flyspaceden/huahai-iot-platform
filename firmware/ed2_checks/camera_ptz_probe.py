@@ -69,7 +69,10 @@ def abs_path(pan, tilt, zoom):
 
 
 def _exchange(socket_module, address, path, login):
-    sock = socket_module.socket()
+    try:
+        sock = socket_module.socket()
+    except OSError:
+        raise ProbeError("NO_SOCKET") from None
     try:
         sock.settimeout(CONNECT_TIMEOUT_S)
         try:
@@ -158,7 +161,7 @@ def parse_status(text):
 
 
 def parse_zoom_value(text):
-    """status.ZoomValue=…：有的球机另外报真正的倍数（×10）；没有就回 None。"""
+    """status.ZoomValue=…：只打出来对照，不是倍数（2.2 倍时报 158）；没有就回 None。"""
     for line in text.split("\n"):
         line = line.strip()
         if line.startswith("status.ZoomValue="):
@@ -292,10 +295,15 @@ def probe(settings_path, plan_path, dahua, socket_module, sleep):
         if presets:  # 平时拍完一轮就停在最后一个预置位
             work.move("转到预置位 %d" % presets[-1], dahua.preset_path(presets[-1]), 1)
         else:
-            back = abs_path(work.pan, iround(start[1]), iround(start[2]))
+            zoom = min(128, max(1, iround(start[2] * 1.0335 - 3.5)))  # 读回的刻度 → 该发的数（12-31 实测）
+            back = abs_path(work.pan, iround(start[1]), zoom)
             work.move("转回开头附近", back, 1)
     except ProbeError as error:
-        print("  [没通过] 转回去：" + code_of(error) + "；不要紧，下次拍照会先转到预置位")
+        print(
+            "  [没通过] 转回去："
+            + code_of(error)
+            + ("；不要紧，下次拍照会先转到预置位" if presets else "；请在球机网页里转回去")
+        )
         return False
     return done
 
