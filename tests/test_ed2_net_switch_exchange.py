@@ -23,6 +23,11 @@ from huahai_iot_farm.camera_intake_app import _NetworkReport
 
 NODE = "test-node-01"
 VERSION = 29_800_000  # 平台的版本号是 Unix 分钟数这么大
+# 固定向量：和 tests/farm/test_network_secret.py 里的一字不差，改一处要改两处
+ENC = ("518c93964f7c1d1d43b3f47558b3ff0ef1f50cba649e5c52220132cb3baad803"
+       "164e64af5b70f3e7094ab8c4d9f1b28f4ef267f8975dcf5b61d82eef4fcb69fa")
+TEXT = ('{"schema":"HH-NETWORK-SETTINGS-v1","version":4,"primary":"LTE","backup":true,"lte":{"apn":""},'
+        '"wifi":{"ssid_hex":"e7a4bae4be8b","password_enc":"' + ENC + '"}}')
 NEW = {"ssid": "示例果园二", "password": "new-pass-1"}
 REASONS = {"WIFI_NOT_FOUND", "WIFI_AUTH_FAILED", "WIFI_FAILED", "WIFI_PASSWORD_MISSING", "LTE_NO_SIM",
            "LTE_NO_SIGNAL", "LTE_CONNECT_FAILED", "PLATFORM_UNREACHABLE", "SETTINGS_INVALID", "POWER_LOST",
@@ -30,6 +35,7 @@ REASONS = {"WIFI_NOT_FOUND", "WIFI_AUTH_FAILED", "WIFI_FAILED", "WIFI_PASSWORD_M
 
 
 def wire(primary="LTE", backup=True, wifi=ORCHARD, version=VERSION, password=True):
+    """后台存的一版；password 是明文，Platform 回给盒子前才遮住。"""
     return {"schema": "HH-NETWORK-SETTINGS-v1", "version": version, "primary": primary, "backup": backup,
             "lte": {"apn": ""}, "wifi": wifi and {
                 "ssid_hex": wifi["ssid"].encode().hex(), "password": wifi["password"] if password else None}}
@@ -61,7 +67,7 @@ class Platform:
     def __init__(self):
         self.key = camera_signing.derive_upload_key(KEY)
         self.desired = None
-        self.reports, self.raw = [], []
+        self.reports, self.raw, self.answers = [], [], []
         self.status, self.garble = 200, lambda answer: answer
         self.reachable = lambda: True
 
@@ -90,15 +96,24 @@ class Platform:
         self.raw.append(body)
         if self.status != 200:
             return self.status, b'{"error":{"reason_code":"GATEWAY_NOT_IN_SERVICE"}}'
-        wanted, version, settings = self.desired, 0, None
+        wanted, version, text = self.desired, 0, None
         if wanted:
             version = wanted["version"]
             if (version > report["active_version"] and report["blocked"] is None
                     and version != (report["rejected"] or {}).get("version")):
-                settings = wanted
-        return 200, self.garble(json.dumps({
-            "ack": network_secret.ack(self.key, node, nonce, version), "desired_version": version,
-            "settings": settings}).encode())
+                text = self.text(wanted, node, nonce)
+        self.answers.append(json.dumps({
+            "ack": network_secret.ack(self.key, node, nonce, version, text), "desired_version": version,
+            "settings": text}).encode())
+        return 200, self.garble(self.answers[-1])
+
+    def text(self, settings, node, nonce):
+        wifi = settings["wifi"]
+        if wifi:
+            enc = wifi["password"] and network_secret.mask_password(
+                self.key, node, nonce, settings["version"], wifi["password"])
+            wifi = {"ssid_hex": wifi["ssid_hex"], "password_enc": enc}
+        return json.dumps(dict(settings, wifi=wifi))
 
 
 class Stream:
@@ -144,10 +159,116 @@ def saved():
 def test_ack_matches_platform_vectors():
     key = bytes.fromhex("0623297ebfefdff88069d3a055d63350cd9a489d4f9696d840586d6d9ea334db")
     nonce = "AbCdEfGhIjKlMnOpQrStUv"
-    assert net_switch.ack_of(key, NODE, nonce, 4) == (
-        "ff31f20a224e6203b6f99308fbb7570cb8abeec2fb4b0cc5e76f100f25fe4776")
-    assert net_switch.ack_of(key, NODE, nonce, 0) == (
-        "4daa7363b040ce4702b4bb79bf48cf6b89d65f7f0de96c483c46db33045677e5")
+    assert net_switch.ack_of(key, NODE, nonce, 4, TEXT) == (
+        "b3d4b00ba266fe48fc60323f8ee92f9c2bca52e694e5e622a9f5c5d967891680")
+    assert net_switch.ack_of(key, NODE, nonce, 0, None) == (
+        "62a957bbf0cf40669886776b608d1a06648b6c98a3ed3a2155dc93005bed6ea9")
+    opened = net_switch.open_settings(TEXT, key, NODE, nonce, 4)
+    assert opened["wifi"] == {"ssid_hex": "e7a4bae4be8b", "password": "example-pass"}
+
+
+def altered(change):
+    """有人在中间改了返回内容；没带设置的不动。"""
+    def garble(raw):
+        answer = json.loads(raw)
+        if answer["settings"]:
+            change(answer)
+        return json.dumps(answer).encode()
+
+    return garble
+
+
+def swap_name(answer):
+    old, new = ORCHARD["ssid"].encode().hex(), "坏人的网".encode().hex()
+    assert old in answer["settings"]
+    answer["settings"] = answer["settings"].replace(old, new)
+
+
+def swap_password(answer):
+    head, tail = answer["settings"].split('"password_enc": "')
+    answer["settings"] = head + '"password_enc": "' + ("0" if tail[0] != "0" else "1") + tail[1:]
+
+
+def cut_settings(answer):
+    answer["settings"] = answer["settings"][:-1]
+
+
+def drop_settings(answer):
+    answer["settings"] = None
+
+
+def raise_version(answer):
+    """这一版的回执拿去配另一个版本号。"""
+    answer["desired_version"] += 1
+    answer["settings"] = answer["settings"].replace(str(VERSION), str(VERSION + 1))
+
+
+def unpack_settings(answer):
+    """设置不是一段文本。"""
+    answer["settings"] = json.loads(answer["settings"])
+
+
+CHANGES = [swap_name, swap_password, cut_settings, drop_settings, raise_version, unpack_settings]
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_altered_settings_are_never_taken(rig, platform, change):
+    box = rig(plan(backup=False, wifi=None), [SIM, ORCHARD]).run(MINUTE)
+    platform.desired = wire("WIFI", True)
+    platform.garble = altered(change)
+    box.run(20 * MINUTE)
+    state = box.switch.state
+    assert state["trying"] is state["rejected"] is None and state["current"]["version"] == 3
+    assert box.starts() == [("LTE", "")]
+    platform.garble = lambda raw: raw  # 没当成“设置不对”，内容对了照样收
+    box.run(15 * MINUTE)
+    assert saved()["current"] == plan("WIFI", version=VERSION)
+
+
+def test_reply_to_another_request_is_not_taken(rig, platform):
+    """录下上一次的整段回答再放一遍：随机数不是这次的，不收、也不算连得上平台。"""
+    box = rig(plan(backup=False, wifi=None), [SIM, ORCHARD])
+    platform.desired = wire("WIFI", True)
+    box.switch._accept = lambda *_args: None
+    box.run(MINUTE)
+    old = platform.answers[-1]
+    assert json.loads(old)["settings"]
+    del box.switch._accept
+    platform.garble = lambda _raw: old
+    contact = []
+    box.switch.note_contact = lambda *_args: contact.append(1)
+    box.app.client = None
+    box.runtime.mqtt_factory = lambda: None
+    before = len(platform.reports)
+    box.run(4 * MINUTE)
+    assert len(platform.reports) > before and contact == []
+    assert box.switch.state["trying"] is box.switch.state["rejected"] is None
+
+
+def test_reply_holds_no_plain_password(rig, platform):
+    box = rig(plan(backup=False, wifi=None), [SIM, NEW]).run(MINUTE)
+    platform.desired = wire("WIFI", True, NEW)
+    box.run(15 * MINUTE)
+    assert saved()["current"]["wifi"] == NEW
+    for raw in platform.answers:
+        assert NEW["password"].encode() not in raw and NEW["password"].encode().hex().encode() not in raw
+
+
+@pytest.mark.parametrize("enc", ["", "zz", "ab" * 63, "ab" * 65, "ab" * 64, 5])
+def test_signed_but_unusable_password_is_rejected(rig, platform, enc):
+    """回执对、内容解不开：是平台那头写错了，照“设置不对”报。"""
+    box = rig(plan(backup=False, wifi=None), [SIM]).run(MINUTE)
+    platform.desired = wire("WIFI", True)
+    real = platform.text
+
+    def text(*args):
+        value = json.loads(real(*args))
+        value["wifi"]["password_enc"] = enc
+        return json.dumps(value)
+
+    platform.text = text
+    box.run(12 * MINUTE)
+    assert box.switch.state["rejected"] == {"version": VERSION, "reason": "SETTINGS_INVALID"}
 
 
 def test_reports_every_ten_minutes_with_exact_keys(rig, platform):
@@ -237,6 +358,7 @@ def test_whole_box_applies_settings_and_keeps_reading(tmp_path, monkeypatch):
     lambda raw: raw[:40],
     lambda raw: b"<html>login</html>",
     lambda raw: raw.replace(b'"ack": "', b'"ack": "0')[:-1] + b"}",
+    *map(altered, CHANGES[2:]),
 ])
 def test_bad_ack_truncated_or_non_json_reply_never_commits(rig, platform, garble):
     box = rig(plan("WIFI", False, None), [ORCHARD, SIM]).run(MINUTE)
@@ -296,7 +418,7 @@ def test_rejected_version_is_not_fetched_again(rig, platform):
     assert saved()["rejected"] == {"version": VERSION, "reason": "WIFI_PASSWORD_MISSING"}
     assert platform.reports[-1]["rejected"]["version"] == VERSION
     before = len(box.log)
-    box.switch._accept(platform.desired, VERSION, 0)  # 平台万一又发来
+    box.switch._accept(json.dumps(platform.desired), VERSION, 0)  # 平台万一又发来
     box.run(30 * MINUTE)
     assert len(box.log) == before and box.switch.state["trying"] is None
     platform.desired = wire(password=False, version=VERSION + 1)  # 名称没变，沿用存着的

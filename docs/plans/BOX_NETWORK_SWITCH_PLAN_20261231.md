@@ -94,13 +94,16 @@
 
 ```json
 {"ack":"<64 位 hex>", "desired_version":4,
- "settings":{"schema":"HH-NETWORK-SETTINGS-v1","version":4,"primary":"LTE","backup":true,
-             "lte":{"apn":""},"wifi":{"ssid_hex":"e7a4bae4be8b","password":"..."}}}
+ "settings":"{\"schema\":\"HH-NETWORK-SETTINGS-v1\",\"version\":4,\"primary\":\"LTE\",\"backup\":true,\"lte\":{\"apn\":\"\"},\"wifi\":{\"ssid_hex\":\"e7a4bae4be8b\",\"password_enc\":\"<128 位 hex>\"}}"}
 ```
 
-- `ack` = HMAC-SHA256(盒子的收图钥匙, `"HH-NETWORK-ACK-v1\n" + node + "\n" + 本次请求的 nonce + "\n" + str(desired_version)`)，小写 hex。没有设置时 `desired_version` 为 0。
+- `settings` 是一段 JSON **文本**（字符串），没有就是 `null`。盒子先核对 `ack`，对了才解析，两端不用管序列化是否一致。
+
+- `ack` = HMAC-SHA256(盒子的收图钥匙, `"HH-NETWORK-ACK-v2\n" + node + "\n" + 本次请求的 nonce + "\n" + str(desired_version) + "\n" + sha256(settings 文本的 UTF-8，null 按空串) 的小写 hex`)，小写 hex。没有设置时 `desired_version` 为 0。对不上就当没联系上平台，不算“设置不对”，也不转正。
 - `settings` 只在这些都成立时给，否则 `null`：`desired.version > active_version`、不等于 `rejected.version`、状态是 `PENDING` 或 `FETCHED`、来源不是 USB、`blocked` 为空。
-- `wifi` 在不用 WiFi 时为 `null`；`wifi.password` 为 `null` 表示沿用盒子里存的。
+- `wifi` 在不用 WiFi 时为 `null`；`wifi.password_enc` 为 `null` 表示沿用盒子里存的。
+- `wifi.password_enc`：密码的 UTF-8 用 `\0` 补到 64 字节，和两块 HMAC-SHA256(收图钥匙, `"HH-NETWORK-PASSWORD-v1\n" + node + "\n" + 本次请求的 nonce + "\n" + str(version) + "\n" + 块号`)（块号 0、1）连起来逐字节异或，小写 hex。边缘到中继那一段是 http，返回里不能有明文密码。
+- 两端用同一组固定向量：`tests/farm/test_network_secret.py`、`tests/test_ed2_net_switch_exchange.py`。
 - 错误回 `{"error":{"reason_code"}}`，沿用收图服务的写法；新错误码要加进 `camera_intake_app.py` 的 `_STATUS`。
 
 **后台 → 平台**（农事接口，`collection_api.py`）：
@@ -299,7 +302,7 @@ def attach(runtime, app, machine=None) -> Switch: ...
 
 **Interfaces：**
 - `camera_uplink.Uplink.network(self, report)`：`return self._signed("POST", "network-settings", json.dumps(report).encode())`。
-- `net_switch.ack_of(key, node, nonce, version) -> str`：按“接口约定”算回执。
+- `net_switch.ack_of(key, node, nonce, version, text) -> str`：按“接口约定”算回执。
 - `Switch` 自己建 `Uplink(runtime.node_id, upload_key(控制钥匙), now_ms, 自己的 nonce 函数, connector(runtime))`；nonce 函数记下最近一次的值，用来核对回执。`now_ms` 用 `application.utc_ms(runtime.clock)`，时钟没对上就跳过这次。连平台前先把默认出口指到 `self.link.iface`。
 - `Switch.report(now_ms)` 组出“接口约定”的请求体。
 
@@ -464,7 +467,8 @@ Task 9、10 可并行；Task 11、12 在它们之后，互相不冲突可并行�
 def open_sealed(private_pem: bytes, gateway_id: UUID, sealed: bytes) -> str   # 解不开抛 SealError
 def seal(public_pem: bytes, gateway_id: UUID, password: str) -> bytes         # 只给测试和本机验收用
 def public_spki_b64(public_pem: bytes) -> str
-def ack(key: bytes, node: str, nonce: str, version: int) -> str
+def ack(key: bytes, node: str, nonce: str, version: int, settings: str | None) -> str
+def mask_password(key: bytes, node: str, nonce: str, version: int, password: str) -> str
 ```
 
 `cryptography` 在函数里面才导入，别的服务不装它也能启动。钥匙脚本：`python scripts/network_settings_keypair.py --private <路径> --public <路径>`，生成 RSA-3072；私钥文件权限 0600；目标文件已存在就拒绝，不覆盖。锁文件用仓库现有的办法重新生成（先看 `uv.lock` 和 `deploy/requirements-runtime.lock` 上次是怎么改的）。
@@ -485,7 +489,7 @@ def ack(key: bytes, node: str, nonce: str, version: int) -> str
 - 日志只记盒子号和原因码，不记请求体和回复。
 
 - [ ] **Step 1：写失败的测试**
-  - `test_exchange_returns_settings_with_plain_password_and_valid_ack`。
+  - `test_exchange_returns_signed_settings_with_masked_password`。
   - `test_bad_signature_refused`、`test_unknown_box_403`、`test_oversized_body_413`、`test_unknown_field_refused`。
   - `test_unreadable_password_marks_failed_and_returns_no_settings`。
   - `test_password_never_logged`（抓日志断言）。

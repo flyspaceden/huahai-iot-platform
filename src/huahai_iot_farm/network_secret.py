@@ -1,4 +1,4 @@
-"""盒子联网设置：解开后台加密的 WiFi 密码、给盒子的回执签名。
+"""盒子联网设置：解开后台加密的 WiFi 密码、给盒子的回执签名、回给盒子前把密码遮住。
 
 异常只带错误码，不带明文、密文或钥匙内容。cryptography 只在用到时导入，别的服务不装它也能启动。
 """
@@ -13,7 +13,9 @@ import hmac
 from contextlib import suppress
 from uuid import UUID
 
-ACK_VERSION = "HH-NETWORK-ACK-v1"
+ACK_VERSION = "HH-NETWORK-ACK-v2"
+MASK_VERSION = "HH-NETWORK-PASSWORD-v1"
+MASKED_BYTES = 64
 SEAL_LABEL = "HH-NETWORK-SETTINGS-v1"
 KEY_BITS = 3072
 SEALED_BYTES = KEY_BITS // 8
@@ -102,9 +104,28 @@ def public_spki_b64(public_pem: bytes) -> str:
     return base64.b64encode(der).decode("ascii")
 
 
-def ack(key: bytes, node: str, nonce: str, version: int) -> str:
-    """key 是派生后的收图钥匙（camera_signing.derive_upload_key），不是设备钥匙。"""
-    fields = (ACK_VERSION, node, nonce, str(version))
+def _mac(key: bytes, *fields: str) -> bytes:
     if any("\n" in field for field in fields):
         raise ValueError("SIGNED_FIELD_INVALID")
-    return hmac.new(key, "\n".join(fields).encode("ascii"), hashlib.sha256).hexdigest()
+    return hmac.new(key, "\n".join(fields).encode("ascii"), hashlib.sha256).digest()
+
+
+def ack(key: bytes, node: str, nonce: str, version: int, settings: str | None) -> str:
+    """settings 是原样回给盒子的那段文本，没有就是 None：连内容一起签，中间改了盒子不认。
+
+    key 是派生后的收图钥匙（camera_signing.derive_upload_key），不是设备钥匙。
+    """
+    digest = hashlib.sha256((settings or "").encode("utf-8")).hexdigest()
+    return _mac(key, ACK_VERSION, node, nonce, str(version), digest).hex()
+
+
+def mask_password(key: bytes, node: str, nonce: str, version: int, password: str) -> str:
+    """边缘到中继那一段是明文 http，密码不能原样放进去。补到定长，看不出有多长。
+
+    随机数每次请求都不同、平台不收用过的，所以同一段遮盖不会用两次。
+    """
+    raw = password.encode("utf-8").ljust(MASKED_BYTES, b"\0")
+    if len(raw) != MASKED_BYTES:
+        raise ValueError("PASSWORD_TOO_LONG")
+    stream = b"".join(_mac(key, MASK_VERSION, node, nonce, str(version), str(block)) for block in range(2))
+    return bytes(left ^ right for left, right in zip(raw, stream, strict=True)).hex()

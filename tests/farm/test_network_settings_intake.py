@@ -103,11 +103,25 @@ def _send(client, payload, node=NODE, key=KEY):
     return client.post(path, content=body, headers=headers), nonce
 
 
+def _wifi(nonce, password=PASSWORD, node=NODE, version=4):
+    enc = password and network_secret.mask_password(KEY, node, nonce, version, password)
+    return {"ssid_hex": SSID, "password_enc": enc}
+
+
+def _opened(response, nonce, node=NODE):
+    """照盒子的做法：先核对回执，再解开设置那段文本。"""
+    answer = response.json()
+    text = answer["settings"]
+    assert answer["ack"] == network_secret.ack(KEY, node, nonce, answer["desired_version"], text)
+    assert PASSWORD not in response.text and PASSWORD.encode().hex() not in response.text
+    return text if text is None else json.loads(text)
+
+
 def _refusal(sent):
     return sent[0].status_code, sent[0].json()["error"]["reason_code"]
 
 
-def test_exchange_returns_settings_with_plain_password_and_valid_ack(start, pems):
+def test_exchange_returns_signed_settings_with_masked_password(start, pems):
     repository = FakeRepository()
     repository.settings = _settings(network_secret.seal(pems[1], GATEWAY, PASSWORD))
     client = start(repository)
@@ -115,24 +129,22 @@ def test_exchange_returns_settings_with_plain_password_and_valid_ack(start, pems
     sent = report(rejected={"version": 3, "reason": "WIFI_AUTH_FAILED"}, last_switch=switch)
     response, nonce = _send(client, sent)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
-    assert response.json() == {
-        "ack": network_secret.ack(KEY, NODE, nonce, 4),
-        "desired_version": 4,
-        "settings": {
-            "schema": "HH-NETWORK-SETTINGS-v1",
-            "version": 4,
-            "primary": "LTE",
-            "backup": True,
-            "lte": {"apn": ""},
-            "wifi": {"ssid_hex": SSID, "password": PASSWORD},
-        },
+    assert set(response.json()) == {"ack", "desired_version", "settings"}
+    assert response.json()["desired_version"] == 4
+    assert _opened(response, nonce) == {
+        "schema": "HH-NETWORK-SETTINGS-v1",
+        "version": 4,
+        "primary": "LTE",
+        "backup": True,
+        "lte": {"apn": ""},
+        "wifi": _wifi(nonce),
     }
     assert repository.reports == [(NODE, nonce, sent)] and repository.unreadable == []
     # 没有密文：盒子沿用自己存的密码；不用 WiFi：wifi 是 null
     repository.settings = _settings(None)
-    assert _send(client, sent)[0].json()["settings"]["wifi"] == {"ssid_hex": SSID, "password": None}
+    assert _opened(*_send(client, sent))["wifi"] == {"ssid_hex": SSID, "password_enc": None}
     repository.settings = {**_settings(None), "wifi": None}
-    assert _send(client, sent)[0].json()["settings"]["wifi"] is None
+    assert _opened(*_send(client, sent))["wifi"] is None
 
 
 def test_private_key_parsed_once_at_start(start, pems, monkeypatch):
@@ -144,7 +156,8 @@ def test_private_key_parsed_once_at_start(start, pems, monkeypatch):
     client = start(repository)
     assert parsed == [1]
     for _ in range(2):
-        assert _send(client, report())[0].json()["settings"]["wifi"]["password"] == PASSWORD
+        response, nonce = _send(client, report())
+        assert _opened(response, nonce)["wifi"] == _wifi(nonce)
     assert parsed == [1]
 
 
@@ -194,7 +207,7 @@ def test_unreadable_password_marks_failed_and_returns_no_settings(start, pems, c
         repository.settings = _settings(sealed)
         response, nonce = _send(client, report())
         assert response.json() == {
-            "ack": network_secret.ack(KEY, NODE, nonce, 4),
+            "ack": network_secret.ack(KEY, NODE, nonce, 4, None),
             "desired_version": 4,
             "settings": None,
         }
@@ -239,12 +252,12 @@ def test_platform_key_problem_does_not_blame_password(start, pems, tmp_path, mon
     assert f"network private key unusable: reason={code}" in caplog.text  # 启动时就写明
     response, nonce = _send(client, report())
     assert response.status_code == 200 and response.json()["settings"] is None
-    assert response.json()["ack"] == network_secret.ack(KEY, NODE, nonce, 4)
+    assert response.json()["ack"] == network_secret.ack(KEY, NODE, nonce, 4, None)
     assert repository.unreadable == []
     assert f"node={NODE} reason={code}" in caplog.text
     # 不带密码的照常给
     repository.settings = _settings(None)
-    assert _send(client, report())[0].json()["settings"]["version"] == 4
+    assert _opened(*_send(client, report()))["version"] == 4
 
 
 def test_password_never_logged(start, pems, caplog):
@@ -290,9 +303,7 @@ def test_real_database_functions(start, scene, pems):
     def send(**extra):
         response, nonce = _send(client, report(**extra), node=node)
         assert response.status_code == 200, response.text
-        answer = response.json()
-        assert answer["ack"] == network_secret.ack(KEY, node, nonce, answer["desired_version"])
-        return answer
+        return {**response.json(), "settings": _opened(response, nonce, node), "nonce": nonce}
 
     first = send()
     assert (first["desired_version"], first["settings"]) == (0, None)
@@ -300,7 +311,7 @@ def test_real_database_functions(start, scene, pems):
     given = send()
     version = row(s)["version"]
     assert given["desired_version"] == given["settings"]["version"] == version
-    assert given["settings"]["wifi"] == {"ssid_hex": SSID, "password": PASSWORD}
+    assert given["settings"]["wifi"] == _wifi(given["nonce"], node=node, version=version)
     assert row(s)["status"] == "FETCHED"
     done = send(active_version=version, link="LTE", role="PRIMARY", signal=23, wifi_ssid_hex=SSID)
     assert (done["desired_version"], done["settings"]) == (version, None)

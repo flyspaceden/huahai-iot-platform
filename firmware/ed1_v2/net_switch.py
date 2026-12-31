@@ -10,7 +10,7 @@ import json
 import os
 
 from app_slots import _missing
-from control_runtime import hmac_sha256
+from control_runtime import _constant_time_equal, hmac_sha256
 
 STATE_PATH = "/network_settings.json"
 STATE_SCHEMA = "HH-NETWORK-STATE-v1"
@@ -105,7 +105,7 @@ def _usable(value):
 
 
 def check_settings(value, saved_wifi):
-    """平台给的 settings 转成盒子内部格式；不合格抛 SwitchError。"""
+    """平台给的 settings（密码已解开）转成盒子内部格式；不合格抛 SwitchError。"""
     reason = "SETTINGS_INVALID"
     result = None
     try:
@@ -131,10 +131,33 @@ def check_settings(value, saved_wifi):
     return result
 
 
-def ack_of(key, node, nonce, version):
-    """平台回执应有的签名；key 是收图钥匙，不是设备钥匙。"""
-    message = "\n".join(("HH-NETWORK-ACK-v1", node, nonce, str(version)))
-    return binascii.hexlify(hmac_sha256(key, message.encode())).decode()
+def _hex(raw):
+    return binascii.hexlify(raw).decode()
+
+
+def _mac(key, *fields):
+    return hmac_sha256(key, "\n".join(fields).encode())
+
+
+def ack_of(key, node, nonce, version, text):
+    """平台回执应有的签名，连设置那段文本一起签；key 是收图钥匙，不是设备钥匙。"""
+    digest = _hex(hashlib.sha256((text or "").encode()).digest())
+    return _hex(_mac(key, "HH-NETWORK-ACK-v2", node, nonce, str(version), digest))
+
+
+def open_settings(text, key, node, nonce, version):
+    """设置文本 -> settings，密码解成明文。只在核对过回执以后用；写法不对就抛错。"""
+    settings = json.loads(text)
+    wifi = settings["wifi"]
+    if wifi is not None:
+        password = wifi.pop("password_enc")
+        if password is not None:
+            raw = binascii.unhexlify(password)
+            mask = b"".join([_mac(key, "HH-NETWORK-PASSWORD-v1", node, nonce, str(version), block)
+                             for block in ("0", "1")])
+            password = bytes([raw[at] ^ mask[at] for at in range(64)]).rstrip(b"\0").decode()
+        wifi["password"] = password
+    return settings
 
 
 def _ssid_hex(wifi):
@@ -686,9 +709,9 @@ class Switch:
                 self._connect()
             self._route()
             answer = self._uplink.network(self.report())
-            version = answer.get("desired_version")
-            signed = _whole(version, 0, MAX_VERSION) and answer.get("ack") == ack_of(
-                self._key, self.runtime.node_id, self._nonce, version)
+            version, text = answer.get("desired_version"), answer.get("settings")
+            signed = _whole(version, 0, MAX_VERSION) and _constant_time_equal(
+                answer.get("ack"), ack_of(self._key, self.runtime.node_id, self._nonce, version, text))
         except Exception as error:
             self.error = getattr(error, "code", None) or type(error).__name__
             signed = False
@@ -701,16 +724,17 @@ class Switch:
                 app.retry_due_ms = soon
         if signed:
             self.note_contact()
-            if answer.get("settings") is not None and self._trial is None and self.blocked() is None:
-                self._accept(answer["settings"], version, now)
+            if text and self._trial is None and self.blocked() is None:
+                self._accept(text, version, now)
 
-    def _accept(self, settings, version, now):
+    def _accept(self, text, version, now):
         state = self.state
         known = [item["version"] for item in (state["current"], state["trying"]) if item]
         rejected = state["rejected"]
         if version <= max(known + [0]) or (rejected and rejected["version"] == version):
             return
         try:
+            settings = _quiet(open_settings, text, self._key, self.runtime.node_id, self._nonce, version)
             trying = check_settings(settings, self._saved_wifi())
             if trying["version"] != version:
                 raise SwitchError("SETTINGS_INVALID")

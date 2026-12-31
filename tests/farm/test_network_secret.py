@@ -18,6 +18,11 @@ SPEC.loader.exec_module(keypair)
 GATEWAY = UUID("3F2B8C1A-0D4E-4F5A-9B6C-7D8E9F0A1B2C")
 OTHER = UUID("3f2b8c1a-0d4e-4f5a-9b6c-7d8e9f0a1b2d")
 PASSWORD = "示例 pass-1234"
+# 固定向量：和 tests/test_ed2_net_switch_exchange.py 里的一字不差，改一处要改两处
+ENC = ("518c93964f7c1d1d43b3f47558b3ff0ef1f50cba649e5c52220132cb3baad803"
+       "164e64af5b70f3e7094ab8c4d9f1b28f4ef267f8975dcf5b61d82eef4fcb69fa")
+TEXT = ('{"schema":"HH-NETWORK-SETTINGS-v1","version":4,"primary":"LTE","backup":true,"lte":{"apn":""},'
+        '"wifi":{"ssid_hex":"e7a4bae4be8b","password_enc":"' + ENC + '"}}')
 
 
 @pytest.fixture(scope="module")
@@ -73,16 +78,27 @@ def test_public_spki_is_plain_base64_der(pems):
 
 
 def test_ack_matches_firmware():
-    # 固定向量：盒子端 net_switch.ack_of 用同一组输入，结果必须一字不差
     key = derive_upload_key(bytes(range(32)))
     assert key.hex() == "0623297ebfefdff88069d3a055d63350cd9a489d4f9696d840586d6d9ea334db"
     nonce = "AbCdEfGhIjKlMnOpQrStUv"
-    assert network_secret.ack(key, "test-node-01", nonce, 4) == (
-        "ff31f20a224e6203b6f99308fbb7570cb8abeec2fb4b0cc5e76f100f25fe4776"
+    assert network_secret.ack(key, "test-node-01", nonce, 4, TEXT) == (
+        "b3d4b00ba266fe48fc60323f8ee92f9c2bca52e694e5e622a9f5c5d967891680"
     )
-    assert network_secret.ack(key, "test-node-01", nonce, 0) == (
-        "4daa7363b040ce4702b4bb79bf48cf6b89d65f7f0de96c483c46db33045677e5"
+    assert network_secret.ack(key, "test-node-01", nonce, 0, None) == (
+        "62a957bbf0cf40669886776b608d1a06648b6c98a3ed3a2155dc93005bed6ea9"
     )
+    assert network_secret.mask_password(key, "test-node-01", nonce, 4, "example-pass") == ENC
+
+
+def test_masked_password_is_bound_to_request_and_hides_length():
+    key, seen = derive_upload_key(bytes(range(32))), set()
+    one, other = "n" * 16, "m" * 16
+    for node, nonce, version in (("a", one, 4), ("b", one, 4), ("a", other, 4), ("a", one, 5)):
+        for password in ("example-pass", "x" * 63):
+            seen.add(network_secret.mask_password(key, node, nonce, version, password))
+    assert len(seen) == 8 and {len(value) for value in seen} == {128}
+    with pytest.raises(ValueError):
+        network_secret.mask_password(key, "a", "n" * 16, 4, "x" * 65)
 
 
 @pytest.mark.parametrize("existing", ["private.pem", "public.pem"])

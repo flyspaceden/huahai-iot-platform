@@ -1,7 +1,7 @@
 """果园摄像头收图服务：盒子取相机清单、领上传单、传照片。只听本机，由中继 nginx 转进来。
 
 调球机后的预览图另走 camera-previews，不做缩略图，存满 7 天由后台任务删除。
-盒子报联网状态、取联网设置走 network-settings；WiFi 密码只在这里解开，直接回给盒子，不落库不进日志。
+盒子报联网状态、取联网设置走 network-settings；WiFi 密码只在这里解开，遮住后回给盒子，不落库不进日志。
 
 清单和领单用“上传专用钥匙”验签；传文件只认一次性的上传通行证。
 日志只记盒子编号、原因码、上传编号，不记通行证、签名、钥匙和请求体。
@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import re
@@ -34,7 +35,7 @@ from huahai_iot.config_control_service import FileControlKeyVault
 from .camera_images import ImageRejected, make_camera_thumb, receive_jpeg, run_image_job
 from .camera_intake_repository import CameraIntakeRepository, IntakeError
 from .camera_signing import SignatureError, verify
-from .network_secret import SealError, ack, load_private, open_with
+from .network_secret import SealError, ack, load_private, mask_password, open_with
 
 log = logging.getLogger(__name__)
 
@@ -453,12 +454,14 @@ def create_camera_intake_app(
             log.warning("camera preview not voided: upload=%s reason=%s", upload, error.code)
         raise failure
 
-    def open_wifi(node: str, gateway_id: UUID, settings: dict) -> dict | None:
-        """把设置里的密文换成密码；这次给不了返回 None。"""
+    def settings_text(
+        node: str, gateway_id: UUID, settings: dict, key: bytes, nonce: str, version: int
+    ) -> str | None:
+        """回给盒子的那段文本，里面的密码只有这台盒子这一次解得开；这次给不了返回 None。"""
         wifi = settings["wifi"]
         if wifi is None:
-            return settings
-        sealed, password = wifi["wifi_password_sealed"], None
+            return json.dumps(settings, separators=(",", ":"))
+        sealed, masked = wifi["wifi_password_sealed"], None
         if sealed is not None:
             if network_key is None:
                 # 平台自己没配好，不是密码有问题：那一版留着，配好并重启后盒子下次来取就给
@@ -468,6 +471,7 @@ def create_camera_intake_app(
                 password = open_with(network_key, gateway_id, b64decode(sealed))
                 if not _WIFI_PASSWORD.fullmatch(password):
                     raise SealError("PASSWORD_UNREADABLE")
+                masked = mask_password(key, node, nonce, version, password)
             except SealError as error:
                 log.warning("network settings withheld: node=%s reason=%s", node, error.code)
                 try:
@@ -475,7 +479,8 @@ def create_camera_intake_app(
                 except IntakeError as failed:  # 没标成也照常回执，盒子下次来取会再标
                     log.warning("network settings not marked: node=%s reason=%s", node, failed.code)
                 return None
-        return {**settings, "wifi": {"ssid_hex": wifi["ssid_hex"], "password": password}}
+        wifi = {"ssid_hex": wifi["ssid_hex"], "password_enc": masked}
+        return json.dumps({**settings, "wifi": wifi}, separators=(",", ":"))
 
     @app.post(DEVICE_PATH + "/network-settings")
     async def network_settings(request: Request, node: str):
@@ -493,9 +498,15 @@ def create_camera_intake_app(
         )
         settings, version = result["settings"], result["desired_version"]
         if settings is not None:
-            settings = await asyncio.to_thread(open_wifi, node, UUID(result["gateway_id"]), settings)
+            settings = await asyncio.to_thread(
+                settings_text, node, UUID(result["gateway_id"]), settings, key, nonce, version
+            )
         return JSONResponse(
-            {"ack": ack(key, node, nonce, version), "desired_version": version, "settings": settings},
+            {
+                "ack": ack(key, node, nonce, version, settings),
+                "desired_version": version,
+                "settings": settings,
+            },
             headers={"Cache-Control": "no-store"},
         )
 
