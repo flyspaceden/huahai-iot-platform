@@ -320,6 +320,10 @@ BEGIN
     -- 现场改过 WiFi，或盒子的设置文件坏了、没了（报 0）。版本号还是这一版就说明它仍在用：盒子可能还留着上次的标记
     UPDATE farm.gateway_network_settings n SET status = 'OVERRIDDEN', settled_at = clock_timestamp()
     WHERE n.gateway_id = s.gateway_id RETURNING * INTO s;
+  ELSIF s.status = 'OVERRIDDEN' AND active = s.version AND r -> 'override' = 'null'::jsonb THEN
+    -- 盒子某次没读到设置文件、重启后又正常了：还是这一版在用，不另记事件
+    UPDATE farm.gateway_network_settings n SET status = 'APPLIED', settled_at = clock_timestamp()
+    WHERE n.gateway_id = s.gateway_id RETURNING * INTO s;
   END IF;
 
   -- 密文满 7 天就不再下发，不等每小时的清理

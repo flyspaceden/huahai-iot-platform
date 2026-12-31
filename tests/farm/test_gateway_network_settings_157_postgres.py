@@ -186,6 +186,17 @@ def test_applied_becomes_overridden_when_box_stops_using_it(scene):
         assert row(s)["status"] == "OVERRIDDEN"
 
 
+def test_overridden_returns_to_applied_when_box_uses_it_again(scene):
+    s = scene
+    v = save(s, backup=False, ssid=None)["desired"]["version"]
+    exchange(s, active_version=v)
+    exchange(s)  # 这次没读到设置文件
+    exchange(s, active_version=v, override="DEVICE_CONFIG")
+    assert row(s)["status"] == "OVERRIDDEN"
+    assert exchange(s, active_version=v)["settings"] is None
+    assert row(s)["status"] == "APPLIED" and kinds(s) == ["APPLIED", "SAVED"]
+
+
 def test_version_starts_from_unix_minutes_and_ignores_box(scene):
     s = scene
     low = int(time.time() // 60) - 1  # 数据库和本机的钟可能差一点
