@@ -5812,13 +5812,13 @@ ED2 盒子认平台的调球机指令（`CAMERA_PTZ`）：转到预置位、挪�
 
 ### 31.2 发布步骤
 
-1. **实测常量先提交，再重打包。** Task 1 的现场实测（`firmware/ed2_checks/camera_ptz_probe.py`，Thonny 跑）得出的 `PAN_SCALE`、`TILT_SCALE`、`TILT_MIN`/`TILT_MAX`、`ZOOM_MODE`/`ZOOM_SCALE`/`ZOOM_MAX` 写进 `firmware/ed1_v2/camera_ptz.py`，单独一个提交（提交号记进验收记录），合并进 main 后，从那个提交重新打包（输出目录必须是新的，不进 git）：
+1. **从含实测换算的 main 重打包。** 球机的单位 2026-12-31 已在现场实测，`firmware/ed1_v2/camera_ptz.py` 的换算已照结果改（数据见 `docs/plans/ORCHARD_CAMERA_PTZ_BOX_ACCEPTANCE_20261221.md` 第 3 节）；在这之前打的包不能用。合并进 main 后重新打包（输出目录必须是新的，不进 git）：
 
    ```bash
    uv run python scripts/build_ed1_v2_bundle.py <候选目录> --version 2.4.0-ed2 --target-hardware ED2-V1 --vendor-firmware 0.1.1 --config-template config.v2.example.py
    ```
 
-   记下打印的 `MANIFEST_SHA256` 和 `TOTAL_SIZE`。本章“体积”一段是常量提交前量的，常量只改数字，大小差几个字节。
+   记下打印的 `MANIFEST_SHA256` 和 `TOTAL_SIZE`。本章“体积”一段是改换算前量的，改后 `camera_ptz.py` 略小。
 
 2. **登记前先在真 ED2 上跑过这一版**（照 22.4：登记后数据库退不回去，模拟盒子和自动测试不能代替）。用现场那台 ED2，用户在场，盒子上在用的 2.3.0-ed2 不动：
    1. Thonny 连上盒子，在盒子根目录建一个单独的文件夹 `/try240`，把候选目录 `apps/candidate/` 下的全部文件拷进去（不拷进 `/ed1/apps/` 下的任何程序槽）。
@@ -5839,10 +5839,10 @@ ED2 盒子认平台的调球机指令（`CAMERA_PTZ`）：转到预置位、挪�
           m = __import__(n)
           print(n, m.__file__)
       p = sys.modules["camera_ptz"]
-      print("PTZ", p.PAN_SCALE, p.TILT_SCALE, p.TILT_MIN, p.TILT_MAX, p.ZOOM_MODE, p.ZOOM_SCALE, p.ZOOM_MAX, p.PAN_SIGN, p.TILT_SIGN)
+      print("PTZ", p.TILT_MIN, p.TILT_MAX, p.ZOOM_MAX, p.PAN_SIGN, p.TILT_SIGN, p.to_device(0, 0, 2.2))
       ```
 
-      通过的标准：每一行都打印出来、没有 Traceback，**每个 `__file__` 都以 `/try240/` 开头**（有一个不是，说明拿到的是程序槽里的旧文件，这次不算），最后一行的常量和第 1 步提交的一致。
+      通过的标准：每一行都打印出来、没有 Traceback，**每个 `__file__` 都以 `/try240/` 开头**（有一个不是，说明拿到的是程序槽里的旧文件，这次不算），最后一行是 `PTZ -15 90 25 1 -1 (0, 0, 8)`。
    4. 在 Shell 里执行 `import machine; machine.reset()`（或断电重启），**这次不按 Ctrl+C**，让盒子照常启动。不要只点“停止/重启后端”：Thonny 的软复位可能停在提示符、不跑 `main.py`。在 Shell 里或平台上确认回到 2.3.0-ed2：`pgdb huahai_iot -Atc "SELECT received_at, capabilities->>'app_version' FROM iot.sensor_control_hello_events WHERE node_id = '<盒子节点名>' ORDER BY received_at DESC LIMIT 1"` 时间在软复位之后、版本是 `2.3.0-ed2`；后台盒子页探头读数在 10 分钟内继续更新。
    5. 核对完删掉 `/try240`（Thonny 文件面板右键删除），免得以后误用。
 
