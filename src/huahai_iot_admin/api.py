@@ -830,6 +830,11 @@ def create_admin_app(
                     effective_user(principal.user, clock()), permission.code, organization_id,
                     surface=permission.surface,
                 )
+                for code in permission.also:
+                    function_permission_service.require(
+                        effective_user(principal.user, clock()), code, organization_id,
+                        surface=permission.surface,
+                    )
                 function_permission_service.require(principal.user,
                     "surface.screen.access" if permission.surface == "SCREEN" else "surface.backend.access",
                     organization_id, surface=permission.surface)

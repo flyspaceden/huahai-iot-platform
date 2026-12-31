@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { boxDetail, twoBusDetail } from '../../test/devicesMock'
+import type { FarmClient } from '../../api/farm'
+import { boxDetail, ids, twoBusDetail } from '../../test/devicesMock'
 import { fakeBox, hex, renderedConfig, unhex } from '../../test/gatewayDevice'
 import { BoxSettings } from '../box/BoxCards'
 import { BoxCameraDialog } from './BoxCamera'
@@ -14,11 +15,11 @@ const boxes: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of boxes.splice(0)) await dispose(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 it('相机设置只在 ED2 盒子上出现', () => {
-  const view = render(<BoxSettings detail={boxDetail()} can={() => true} upgrade="" onDialog={vi.fn()} />)
+  const view = render(<BoxSettings client={{} as FarmClient} org={ids.org} onSaved={vi.fn()} detail={boxDetail()} can={() => true} upgrade="" onDialog={vi.fn()} />)
   expect(screen.queryByRole('button', { name: '改相机设置' })).toBeNull()
   view.unmount()
   const onDialog = vi.fn()
-  render(<BoxSettings detail={twoBusDetail()} can={() => true} upgrade="" onDialog={onDialog} />)
+  render(<BoxSettings client={{} as FarmClient} org={ids.org} onSaved={vi.fn()} detail={twoBusDetail()} can={() => true} upgrade="" onDialog={onDialog} />)
   fireEvent.click(screen.getByRole('button', { name: '改相机设置' }))
   expect(onDialog).toHaveBeenCalledWith('camera')
 })

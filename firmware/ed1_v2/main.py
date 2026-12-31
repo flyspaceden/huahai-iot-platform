@@ -171,6 +171,8 @@ def _clear_slot_module_cache():
         "camera_uplink",
         "camera_worker",
         "camera_ptz",
+        "net_link",
+        "net_switch",
     ):
         sys.modules.pop(name, None)
 

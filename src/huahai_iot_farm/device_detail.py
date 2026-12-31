@@ -11,7 +11,7 @@ from uuid import UUID
 
 from . import collection_repository as collection_repo
 from . import collection_timeline as timeline
-from . import device_board, device_facts, device_state
+from . import device_board, device_facts, device_state, network_settings
 from .device_facts import when
 from .repository import base_units, fail
 
@@ -49,6 +49,7 @@ def detail(tx, gateway_id) -> dict:
     expiry = device_state.credential_notice(
         box, [facts.probes[UUID(probe["device_id"])] for probe in probes], now)
     app, unit = more["app"], None
+    network, network_events = network_settings.read(tx, gateway_id)
     if box.unit:
         unit = {**{key: box.unit[key] for key in UNIT_FIELDS}, "organization_id": tx.org}
     return {
@@ -67,7 +68,7 @@ def detail(tx, gateway_id) -> dict:
         "notices": [*row["notices"], *([expiry] if expiry else [])],
         "probes": probes,
         "orders": device_board.order_views(tx, orders, facts),
-        "records": _records(tx, facts, box, events, probes, orders, more["app_history"], now),
+        "records": _records(tx, facts, box, events, probes, orders, more["app_history"], network_events, now),
         "settings": {
             "hardware": more["hardware"],
             "app": {key: app[key] for key in ("active_version", "status", "desired_version")}
@@ -75,6 +76,8 @@ def detail(tx, gateway_id) -> dict:
             # 盒子最新一条 hello 报的 WiFi 名称（UTF-8 小写 hex，库里已校验）；没报过、没升级的为 null。
             # 用 get：新后端可能先于迁移 150 上线，135 版函数没有这个键
             "wifi_ssid_hex": more.get("wifi_ssid_hex"),
+            # 联网方式；迁移 157 还没执行时为 null
+            "network": network,
         },
         "technical": {
             "serial_no": box.serial_no,
@@ -150,7 +153,7 @@ def _orders(tx, gateway_id, probes, notices):
     return rows
 
 
-def _records(tx, facts, box, events, probes, orders, upgrades, now):
+def _records(tx, facts, box, events, probes, orders, upgrades, network_events, now):
     gateway = str(box.gateway_id)
     moves = sorted(
         (e for e in events if e["change_kind"] in {"DEPLOY", "RETIRE"}), key=lambda e: e["occurred_at"]
@@ -225,6 +228,9 @@ def _records(tx, facts, box, events, probes, orders, upgrades, now):
             if item["status"] == "HEALTHY":
                 add(when(item["updated_at"]), "UPGRADED",
                     f"程序{'退回' if item['rollback'] else '升级'}到 {item['version']}")
+    for event, text in network_settings.event_texts(network_events):
+        if visible(at := when(event["at"])):
+            add(at, "NETWORK", text, name=event["actor_name"])
     found.sort(key=lambda r: (r["at"], RECORD_ORDER.get(r["kind"], 2)), reverse=True)
     return found[:MAX_RECORDS]
 

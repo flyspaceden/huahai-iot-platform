@@ -5,6 +5,7 @@ import { useContext, useMemo, useSyncExternalStore } from 'react'
 import { adminApi } from '../api'
 import type { FarmClient } from '../api/farm'
 import type { BoxModel } from '../boxModels'
+import type { BoxNetwork, Link } from '../boxNetwork'
 import type { CollectionConfig } from '../collectionConfig'
 import type { DeviceProbe } from '../gatewaySerial'
 import type { FunctionAccess } from '../functionPermissions'
@@ -101,7 +102,9 @@ export type BoxDetail = {
   records: DeviceRecord[]
   settings: { hardware: { code: string; display_name: string; network_mode: 'LTE' | 'WIFI' } | null; app: { active_version: string | null; status: string; desired_version: string | null } | null
     /** 盒子最新一条 hello 报的 WiFi 名称，UTF-8 小写 hex；没报过（2.4.0-ed2 以前）为 null。不含密码。 */
-    wifi_ssid_hex: string | null }
+    wifi_ssid_hex: string | null
+    /** 联网方式；后端还没准备好时为 null 或没有。support 不是 READY 的照原来的 WiFi 一行显示。 */
+    network?: BoxNetwork | null }
   /** 按塘成员为 null。 */
   technical: { serial_no: string | null; gateway_code: string; auth_status: string; credential_state: CredentialState; credential_expires_at: string | null; buses: CollectionConfig['buses']; desired_revision: number | null; reported_revision: number | null } | null
 }
@@ -119,6 +122,10 @@ export type WorkOrder = {
   version?: number
   resolution_note?: string | null
 }
+
+/* —— 联网方式 —— */
+/** 用不到 WiFi 时名称和密码都是 null。密码只有加密后的，没有明文。 */
+export type NetworkBody = { primary: Link; backup: boolean; lte_apn: string; wifi_ssid: string | null; wifi_password_sealed: string | null; keep_wifi_password: boolean; via: 'REMOTE' | 'USB' }
 
 type OrderPage = { items: WorkOrder[]; total: number; scope: 'COMPANY' | 'PONDS' }
 
@@ -229,6 +236,7 @@ const read = <T,>(client: FarmClient, org: string, path: string) => client.reque
 const send = <T,>(client: FarmClient, org: string, path: string, key: string, body: object = {}) =>
   client.request<T>(client.organizationPath(org, path), 'POST', { client_command_id: key, ...body })
 const change = (request: Promise<BoxChange>) => checked(request, value => Array.isArray(value.boxes))
+const network = (request: Promise<BoxNetwork>) => checked(request, value => typeof value.support === 'string')
 const replacement = (request: Promise<Replacement>) => checked(request, value => typeof value.replacement_id === 'string' && Array.isArray(value.steps))
 const platformModel = (request: Promise<PlatformModel>) => checked(request, value => typeof value.template_id === 'string' && typeof value.version_lock === 'number')
 const withUnit = (path: string, unitId: string | null) => unitId ? path + (path.includes('?') ? '&' : '?') + 'unit_id=' + id(unitId) : path
@@ -268,6 +276,12 @@ export const devicesApi = {
     change(send(client, org, `/collection/sensor-assets/${id(probeId)}/relocations`, key, body)),
   resendSettings: (client: FarmClient, org: string, gatewayId: string, key: string) =>
     change(send(client, org, `/collection/gateways/${id(gatewayId)}/configuration-syncs`, key)),
+
+  saveNetwork: (client: FarmClient, org: string, gatewayId: string, body: NetworkBody, key: string) =>
+    network(client.request(client.organizationPath(org, `/collection/gateways/${id(gatewayId)}/network-settings`), 'PUT', { client_command_id: key, ...body })),
+  /** 没换成时用同一份设置再试一次。 */
+  retryNetwork: (client: FarmClient, org: string, gatewayId: string, key: string) =>
+    network(send(client, org, `/collection/gateways/${id(gatewayId)}/network-settings/retries`, key)),
 
   replaceBox: (client: FarmClient, org: string, body: ReplacementBody, key: string) => replacement(send(client, org, '/device-replacements', key, body)),
   replacement: (client: FarmClient, org: string, replacementId: string) => read<Replacement>(client, org, '/device-replacements/' + id(replacementId)),
@@ -322,16 +336,16 @@ export function useDeviceAccess(farm: ReadonlySet<string>): DeviceAccess {
   return useMemo(() => ({ functions, farm }), [functions, farm])
 }
 export type DeviceAction = NextAction | NoticeAction
-  | 'ADD_BOX' | 'CHANGE_WIFI' | 'MOVE_BOX' | 'FINISH_ORDER' | 'REPORT' | 'MOVE_PROBE' | 'CHANGE_ADDRESS' | 'CALIBRATE'
+  | 'ADD_BOX' | 'CHANGE_WIFI' | 'CHANGE_NETWORK' | 'MOVE_BOX' | 'FINISH_ORDER' | 'REPORT' | 'REPLACE_PROGRAM' | 'MOVE_PROBE' | 'CHANGE_ADDRESS' | 'CALIBRATE'
   | 'CONFIGURE' | 'RENAME' | 'UPGRADE' | 'REGISTER' | 'CORRECT' | 'VOID' | 'REVIEW_CHANGE' | 'CONTROL_PAUSE' | 'CONTROL_RECONFIRM'
 const REPLACE = { backend: ['gateway:create'], farm: ['collection.transfer', 'collection.deploy'] }
 const NEEDS: Record<Exclude<DeviceAction, 'TROUBLESHOOT' | 'DIAGNOSE' | 'REVIEW'>, { backend?: string[]; farm?: string[] }> = {
-  ADD_BOX: { backend: ['gateway:create'] }, CHANGE_WIFI: { backend: ['gateway:create'] }, RESUME_INSTALL: { backend: ['gateway:create'] },
+  ADD_BOX: { backend: ['gateway:create'] }, CHANGE_WIFI: { backend: ['gateway:create'] }, CHANGE_NETWORK: { backend: ['gateway:create'], farm: ['collection.deploy'] }, RESUME_INSTALL: { backend: ['gateway:create'] },
   ADD_PROBE: { backend: ['sensor:create'] }, READ_NOW: { backend: ['sensor:create'] }, CHANGE_ADDRESS: { backend: ['sensor:create'] },
   INSTALL: { farm: ['collection.deploy'] }, MOVE_BOX: { farm: ['collection.deploy'] }, RETIRE_BOX: { farm: ['collection.deploy'] }, FINISH_ORDER: { farm: ['collection.deploy'] },
   MOVE_PROBE: { farm: ['collection.transfer'] }, REMOVE_PROBE: { farm: ['collection.transfer'] }, RESEND: { farm: ['collection.transfer'] },
   REPLACE_BOX: REPLACE, CONTINUE_REPLACEMENT: REPLACE,
-  CONFIGURE: { backend: ['gateway:update'] }, RENAME: { backend: ['gateway:update'] }, UPGRADE: { backend: ['gateway:update'] },
+  CONFIGURE: { backend: ['gateway:update'] }, RENAME: { backend: ['gateway:update'] }, UPGRADE: { backend: ['gateway:update'] }, REPLACE_PROGRAM: { backend: ['gateway:create', 'gateway:update'] },
   CALIBRATE: { backend: ['sensor:calibrate'] }, REPORT: { farm: ['repairs.report'] },
   REGISTER: { farm: ['collection.register'] }, CORRECT: { farm: ['collection.correct'] }, VOID: { farm: ['collection.void'] }, REVIEW_CHANGE: { farm: ['collection.review'] },
   CONTROL_PAUSE: { farm: ['collection.control_pause'] }, CONTROL_RECONFIRM: { farm: ['collection.control_reconfirm'] },

@@ -1,4 +1,5 @@
-"""果园摄像头收图服务的数据库入口：调迁移 121 的 camera_intake_* 和迁移 149 的 camera_preview_* 函数。
+"""果园摄像头收图服务的数据库入口：调迁移 121 的 camera_intake_* 和迁移 149 的 camera_preview_* 函数，
+以及迁移 157 的 gateway_network_* 函数。
 
 每次调用开一个连接、一个事务。异常只带 HTTP 状态和原因码，不带数据库原文。
 """
@@ -126,3 +127,15 @@ class CameraIntakeRepository:
     def preview_purge(self, limit: int) -> list[UUID]:
         """删掉存满 7 天的预览行和资产行，返回要删文件的资产编号。"""
         return list(self._call("camera_preview_purge", limit) or [])
+
+    # ── 盒子联网设置（迁移 157 的 gateway_network_*）──────────────────────────────────
+    def network_exchange(self, node: str, nonce: str, report: dict) -> dict:
+        """记下盒子的报告，返回 {gateway_id, desired_version, settings}；settings 里的 WiFi 密码还是密文。"""
+        return self._call("gateway_network_exchange", node, nonce, Jsonb(report))
+
+    def network_unreadable(self, gateway_id: UUID, version: int) -> None:
+        self._call("gateway_network_unreadable", gateway_id, version)
+
+    def network_purge(self) -> int:
+        """清掉存满 7 天的密文，返回清了几台。"""
+        return self._call("gateway_network_purge")

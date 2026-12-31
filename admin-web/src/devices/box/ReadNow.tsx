@@ -1,6 +1,7 @@
 // 当场读一次：先读盒子现在用的设置，再让盒子读这只探头。每次重读都用最新的设置。
 import { useEffect, useRef, useState } from 'react'
 import { usePondApi } from '../../AdminPondContext'
+import { linkInUse } from '../../boxNetwork'
 import { emptyConfiguration } from '../../busName'
 import { usableConfiguration, type CollectionConfig, type Snapshot } from '../../collectionConfig'
 import ProbeDiagnosis from '../../deviceBoard/ProbeDiagnosis'
@@ -36,6 +37,6 @@ export default function ReadNow({ detail, probe, onRunning }: { detail: BoxDetai
   if (!pack) return <Loading />
   if (pack === 'failed') return <p role="alert" className="box-error">盒子的设置没有读出来。<Button size="sm" onClick={again}>再读一次</Button></p>
   return <ProbeDiagnosis compact gatewayId={gatewayId} target={{ busId: probe.bus_id, address: probe.address }} sensorName={probe.name} snapshot={pack.snapshot} config={pack.config}
-    metrics={probe.channels.map(channel => ({ code: String(channel.metric_code), name: channel.label }))} network={detail.settings.hardware?.network_mode} hasData={probe.state === 'NORMAL'}
+    metrics={probe.channels.map(channel => ({ code: String(channel.metric_code), name: channel.label }))} network={linkInUse(detail.settings)} hasData={probe.state === 'NORMAL'}
     onRunning={running => latest.current.onRunning(running)} onAgain={again} />
 }

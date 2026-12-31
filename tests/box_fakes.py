@@ -15,6 +15,7 @@ from huahai_iot.sensor_configuration import CapabilityProfile, GatewayConfigurat
 application = load("application")
 network_runtime = load("network_runtime")
 ConfigStore = load("config_store").ConfigStore
+net_switch = importlib.import_module("net_switch")
 
 PERIOD = 1 << 30
 HALF = PERIOD >> 1
@@ -157,24 +158,111 @@ class Wlan:
     def __init__(self, server, unused=False):
         self.server = server
         self.unused = unused
+        self.code = 0  # status() 报的数
+        self.rssi = -60
+        self.address = ("192.168.60.20", "255.255.255.0", "192.168.60.1", "192.168.60.1")
+        self.nearby = []  # scan() 搜到的
+        self.calls = []
 
-    def active(self, _value=None):
+    def active(self, value=None):
+        self.calls.append(("active", value))
         return True
 
     def isconnected(self):
         return self.server.online and not self.unused
 
-    def connect(self, *_args):
-        pass
+    def connect(self, *args):
+        self.calls.append(("connect", *args))
 
     def connect_unb(self):
         pass
 
     def disconnect(self):
-        pass
+        self.calls.append(("disconnect",))
+
+    def status(self, name=None):
+        if name != "rssi":
+            return self.code
+        if not self.isconnected():
+            raise OSError("not connected")
+        return self.rssi
+
+    def ifconfig(self):
+        return self.address
+
+    def scan(self):
+        return self.nearby
+
+
+class Lte:
+    """ED2 的 4G 模块；每次厂家调用记进 calls。没联上时 ifconfig() 回乱的地址，和实物一样。"""
+
+    def __init__(self, server, calls=None):
+        self.server = server
+        self.calls = [] if calls is None else calls
+        self.card = "8986" + "0" * 16
+        self.level = 23  # csq
+        self.works = True  # 拨号能不能成
+        self.up = False
+        self.dial_ms = 3000  # connect_unb 卡住多久
+        self.address = ("192.168.70.100", "255.255.255.0", "192.168.70.1", "192.168.70.1")
+
+    def active(self, value=None):
+        self.calls.append(("active", value))
+        if not value:
+            self.up = False
+
+    def apn(self, name):
+        self.calls.append(("apn", name))
+
+    def iccid(self):
+        self.calls.append(("iccid",))
+        return self.card
+
+    def csq(self):
+        self.calls.append(("csq",))
+        return self.level
+
+    def connect_unb(self):
+        self.calls.append(("connect_unb",))
+        self.server.clock.sleep_ms(self.dial_ms)
+        self.up = self.works
+
+    def isconnected(self):
+        return self.up
 
     def status(self):
-        return 0
+        return 6 if self.up else 0
+
+    def ifconfig(self):
+        return self.address if self.up else ("63.12.200.1", "0.0.0.0", "8.1.0.0", "60.3.7.9")
+
+
+class Route:
+    """network.route：记下默认出口指到了哪块网卡。"""
+
+    def __init__(self):
+        self.default = None
+
+    def set_default(self, nic):
+        self.default = nic
+
+
+def pin_class(calls):
+    """假的 machine.Pin；每次改电平记进 calls。"""
+
+    class Pin:
+        OUT = 1
+
+        def __init__(self, number, _mode=None, value=None):
+            self.number = number
+            if value is not None:
+                self.value(value)
+
+        def value(self, level):
+            calls.append(("pin", self.number, level))
+
+    return Pin
 
 
 class Ntp:
@@ -215,6 +303,13 @@ def snapshot(model, revision=1, interval=30, channels=5, devices=None):
     return compile_configuration(body, revision, CapabilityProfile()).payload
 
 
+def offline(_runtime, **_options):
+    def connect():
+        raise OSError(113)
+
+    return connect
+
+
 class Box:
     """一台正在运行的盒子；start 之后每次 step 是主循环的一圈。"""
 
@@ -238,13 +333,19 @@ class Box:
         # /camera_settings.json 也不会让整盒测试去建相机
         multi_bus = importlib.import_module("multi_bus")
         monkeypatch.setattr(multi_bus, "CAMERA_SETTINGS", str(root / "camera_settings.json"))
+        # 联网设置文件也一样；别的测试会清模块缓存，这里固定成同一份 net_switch
+        monkeypatch.setitem(sys.modules, "net_switch", net_switch)
+        monkeypatch.setattr(net_switch, "STATE_PATH", str(root / "network_settings.json"))
+        # 盒子会向正式平台报联网状态：整盒测试里一律连不上，要用的测试自己换
+        monkeypatch.setattr(importlib.import_module("camera_uplink"), "connector", offline)
 
     def configure(self, payload, seq=1):
         (self.root / "state").mkdir(exist_ok=True)
         ConfigStore(str(self.root / "state/config")).commit(payload, 1, seq)
 
     def boot(self):
-        wlan, modem = Wlan(self.server, unused=self.mode == "LTE"), Wlan(self.server)
+        wlan = Wlan(self.server, unused=self.mode == "LTE")
+        self.modem = modem = Lte(self.server) if self.model == "ED2" else Wlan(self.server)
         config = types.SimpleNamespace(
             NODE_ID=NODE, APP_ROOT=str(self.root), CONTROL_KEY_HEX=KEY.hex(), CONTROL_EPOCH=1,
             UPLOAD_ENABLED=True, HARDWARE=self.hardware, VENDOR_FIRMWARE="0.1.1",

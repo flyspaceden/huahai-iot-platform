@@ -139,6 +139,9 @@
 - [果园摄像头第 1 期开发计划（平台收照片）](plans/ORCHARD_CAMERA_PHASE1_PLAN_20261210.md)、[本机验收记录](plans/ORCHARD_CAMERA_PHASE1_ACCEPTANCE_20261210.md)：登记相机、视角、样本树和拍照计划，收图服务，基地页看照片（迁移 120–122）；已上线，步骤见 `DEPLOYMENT.md` 第 25 章
 - [果园摄像头第 1B 期开发计划（盒子拍照程序）](plans/ORCHARD_CAMERA_PHASE1B_PLAN_20261218.md)、[本机和实物验收记录](plans/ORCHARD_CAMERA_PHASE1B_ACCEPTANCE_20261218.md)：ED2 盒子定时拍照、存卡、断网补传；2026-12-21 已上线（2.3.0-ed2）
 - [后台调果园球机设计稿](plans/ORCHARD_CAMERA_PTZ_ADJUST_DESIGN_20261220.md)：在基地页摄像头里让球机转到预置位、挪一步、拉近拉远、看预览图、存为预置位（做法 A：平台签名下发、盒子执行）；照片历史标出方向调整；2026-12-20 已批准。
+- [盒子联网方式设计稿](plans/BOX_NETWORK_SWITCH_DESIGN_20261226.md)：ED2 盒子的 4G 和 WiFi 都能在后台填、一个主用一个备用、断了自动换；用户 2026-12-31 批准，代码已写完、未上线；实际和设计不同的地方见 9.1。
+- [盒子联网方式开发计划](plans/BOX_NETWORK_SWITCH_PLAN_20261231.md)：上面设计稿的分步计划（盒子程序 2.5.0-ed2、迁移 157 和 158、收图服务新地址、后台网页、插 USB 换程序）；L2，代码已写完、未上线。上线和回退见 `DEPLOYMENT.md` 第 38 章
+- [盒子联网方式现场清单和操作步骤](plans/BOX_NETWORK_SWITCH_ACCEPTANCE_20261231.md)：装到现场前在真 ED2 上要试的项目、现场插 USB 换程序并选 4G 的步骤、已知特点；实机项都还没做
 - [后台调果园球机开发计划（平台部分）](plans/ORCHARD_CAMERA_PTZ_ADJUST_PLAN_20261220.md)：迁移 149（指令表、预览图表、下发和收结果的库函数）、农事接口、下发服务、收图服务接预览图、后台调整面板，共 6 个任务；2026-12-21 已上线（PR #42，下发开关关着）。盒子程序另有计划。上线和回退见 `DEPLOYMENT.md` 第 30 章
 - [后台调果园球机验收记录](plans/ORCHARD_CAMERA_PTZ_ADJUST_ACCEPTANCE_20261220.md)：2026-12-20 本机用模拟盒子走一轮调整（转到预置位、左移、拉近、存预置位、结束），测试结果对照已知失败、没覆盖的项和上线顺序
 - [后台调果园球机开发计划（盒子程序 2.4.0-ed2）](plans/ORCHARD_CAMERA_PTZ_BOX_PLAN_20261221.md)：ED2 盒子收 `CAMERA_PTZ` 指令、转动/挪一步/存预置位、拍预览上传、回报结果、hello 声明 `camera_ptz_v1`，顺带每 10 分钟取拍照计划、hello 带 WiFi 名称（hex），共 6 个任务；本机完成，未发布。发布和回退见 `DEPLOYMENT.md` 第 31 章

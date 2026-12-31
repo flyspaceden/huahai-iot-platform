@@ -18,7 +18,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import FastAPI, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from huahai_iot.app_release import AppReleaseError
 
@@ -50,6 +50,7 @@ class DeploymentRequest(BaseModel):
     gateway_id: UUID
     release_version: StrictStr = Field(pattern=_VERSION_RE.pattern)
     expected_version: StrictInt = Field(ge=0)
+    replace_pending: StrictBool = False  # 只给插 USB 换程序用：盒子离线时顶掉卡住的升级
 
 
 class RollbackRequest(BaseModel):
@@ -99,6 +100,7 @@ def install_app_release_routes(
         messages = {
             "RESOURCE_NOT_FOUND": "资源不存在。",
             "SCOPE_FORBIDDEN": "资源不在当前权限范围内。",
+            "FUNCTION_FORBIDDEN": "当前人员没有该项功能权限。",
             "VERSION_CONFLICT": "部署版本已变化，请刷新后重试。",
             "IDEMPOTENCY_CONFLICT": "幂等请求与已有请求不一致。",
             "APP_RELEASE_VERSION_CONFLICT": "应用发布版本已变化。",
@@ -169,6 +171,9 @@ def install_app_release_routes(
         principal=authenticated_dependency,
     ):
         del principal
+        # ?files=true 连程序文件一起给，权限不同，见 permission_routes
+        if request.query_params.get("files") == "true":
+            return result(request, await invoke(repository.get_release_files, release_version))
         return result(request, await invoke(repository.get_release, release_version))
 
     @app.get(DEPLOYMENTS_PATH + "/{deployment_id}")
@@ -194,6 +199,7 @@ def install_app_release_routes(
             payload.expected_version,
             idempotency_key(request),
             _trace_id(request),
+            **({"replace_pending": True} if payload.replace_pending else {}),
         )
         return result(request, value, status_code=202)
 

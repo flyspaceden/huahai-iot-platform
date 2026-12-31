@@ -1,7 +1,12 @@
 // 新盒子受控安装器：固定 REPL 命令，不提供任意脚本输入。
 import { isLegacyEd1, type BoxModel } from './boxModels'
 import { applyWifi, wifiFailure, wifiLines, wifiProblem, WifiRejected, type Wifi, type WifiResult } from './boxWifi'
+import { networkProblem, NetworkRejected, ssidHex, usesLink, type Link } from './boxNetwork'
+import { BAD_RELEASE, INSTALL_LOST, installProblem, NO_SPACE, PROGRAM, PROGRAM_NOW, programProblem, TIDY, releaseFiles, UNFINISHED, type AppRelease, type ProgramState } from './boxProgram'
+import { lteFailure, NETWORK_FILE, TRY_LTE, type LteResult } from './networkUsb'
 import { CAMERA_SCHEMA, cameraFile, cameraProblem, CameraRejected, type CameraSettings } from './boxCamera'
+/** wifi.password 留空：沿用盒子里存着的，在盒子上取。用不到 WiFi 时 wifi 是 null。 */
+export type NetworkSettings = { version: number; primary: Link; backup: boolean; lteApn: string; wifi: Wifi | null }
 export type DeviceProbe = { hardware: string; vendor_firmware: string; uname_machine: string; uid: string; free_bytes: number; existing_identity: boolean; main_sha256: string | null; marker: string | null; marker_corrupt: boolean; identity_session: string | null; main_size: number; slot_recovery_required: boolean; slots_initialized: boolean }
 export type InstallFile = { path: string; body_b64: string; size: number; sha256: string }
 export type Installation = { session_id: string; previous_session_id?: string | null; hardware_uid: string; files: InstallFile[]; device_config_b64: string; install_nonce: string; manifest: { target_hardware?: string; allowed_factory_main_sha256?: string[]; package_sha256: string; total_size?: number } }
@@ -12,8 +17,11 @@ const CHUNK_BYTES = 128, CHUNK_PAUSE_MS = 10
 // 连接时总共等多久、隔多久再发一次；应答后串口要安静这么久才算回完（最多等 REPL_SETTLE_MS）
 const REPL_WAIT_MS = 15000, REPL_RESEND_MS = 1000, REPL_QUIET_MS = 300, REPL_SETTLE_MS = 2000
 const REPL_PROMPT = 'raw REPL; CTRL-B to exit'
+const NO_SAVED_PASSWORD = '盒子里没有这个 WiFi 的密码，请填上再试'
 const LOST = '和盒子断开了，请重新连接盒子。'
 const NO_REPLY = '盒子没有应答，请把盒子的电源和 USB 线都拔掉，等 10 秒再接上，然后重新连接。'
+/** 插上 USB 会停下盒子里的程序，线断了就没法替它重启。verb：没做完的事，如“装”。 */
+export const stalledText = (verb: string) => `不接着${verb}，就给盒子断电再通电，它才会接着工作。`
 const q = (s: string) => JSON.stringify(s)
 const decode = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 const sha256 = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))).map(x => x.toString(16).padStart(2, '0')).join('')
@@ -152,6 +160,8 @@ export class GatewaySerial {
   private opened = false
   private replStarted = false
   private activationStarted = false
+  /** 盒子的程序被停下了，还没让它重新跑起来。 */
+  private stopped = false
   private closeTask: Promise<void> | null = null
   private assertCurrent: () => void = () => {}
   /** 串口意外断开（拔线、断电）时通知页面；主动关闭不触发。 */
@@ -187,11 +197,16 @@ export class GatewaySerial {
       this.reader = this.port.readable.getReader(); this.writer = this.port.writable.getWriter()
       void this.receive()
       assertCurrent()
-      this.replStarted = true
+      this.replStarted = true; this.stopped = true
       await this.enterRepl()
       assertCurrent()
       return this
-    } catch (e) { await this.close(); throw e }
+    } catch (e) {
+      await this.close()
+      // 没应答的提示里已经说了断电再接上
+      if (e instanceof Error && e.message === NO_REPLY) this.stopped = false
+      throw e
+    }
   }
   /** 盒子可能还在启动：没等到提示就隔一会儿再发一次。 */
   private async enterRepl() {
@@ -334,7 +349,7 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
   }
   /** 盒子上这个文件的指纹，没有文件时是 'None'；_hash 由 probe 留在盒子内存里。 */
   private hashOf(path: string) { return this.ask(say(`str(_hash(${q(path)}))`)) }
-  private async write(path: string, bytes: Uint8Array) {
+  private async write(path: string, bytes: Uint8Array, wrote: (size: number) => void = () => {}) {
     const parts = path.split('/').slice(1, -1)
     let prefix = ''
     for (const part of parts) {
@@ -346,27 +361,28 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
       for (let offset = 0; offset < bytes.length; offset += 256) {
         const hex = Array.from(bytes.slice(offset, offset + 256)).map(v => v.toString(16).padStart(2, '0')).join('')
         await this.execute(`import binascii\n_wf.write(binascii.unhexlify(${q(hex)}))`)
+        wrote(Math.min(offset + 256, bytes.length))
       }
     } finally { if (!this.closed) await this.execute('_wf.close()') }
   }
-  /** 让盒子用这组名称和密码试连一次（最多 20 秒），结束后断开。 */
+  /** 让盒子用这组名称和密码试连一次（最多 20 秒），结束后断开。密码留空就用盒子里存着的。 */
   async tryWifi(w: Wifi): Promise<WifiResult> {
-    const result = await this.ask(TRY_WIFI + say(`_try(${q(w.ssid)},${q(w.password)})`), '盒子没能试连 WiFi，请重新连接盒子后再试。', 60000)
+    const result = await this.ask(w.password ? TRY_WIFI + say(`_try(${q(w.ssid)},${q(w.password)})`) : NETWORK_FILE + TRY_WIFI + say(`_try(${q(w.ssid)},_saved(${q(w.ssid)}))`), '盒子没能试连 WiFi，请重新连接盒子后再试。', 60000)
     if (!['OK', 'NOT_FOUND', 'REJECTED', 'TIMEOUT'].includes(result)) throw new Error('盒子没能试连 WiFi，请重新连接盒子后再试。')
     return result as WifiResult
   }
-  /** 只改盒子配置里的 WiFi 两行，改完重启盒子；身份和探头配置不动。 */
-  async rewriteWifi(w: Wifi): Promise<void> {
+  /** 只改盒子配置里的 WiFi 两行，改完重启盒子；身份和探头配置不动。tried：刚试通过，不再试连，也先不重启，还要接着写别的。 */
+  async rewriteWifi(w: Wifi, tried = false): Promise<void> {
     const problem = wifiProblem(w)
     if (problem) throw new WifiRejected(problem)
     const mode = await this.ask(NETWORK_MODE + say("(m if m in ('LTE','WIFI') else 'NONE')"))
     if (mode === 'LTE') throw new Error('这台盒子用 4G 上网，没有 WiFi 可改。')
     if (mode !== 'WIFI') throw new Error('这台盒子还没有装过程序，请用“加盒子”安装。')
-    const result = await this.tryWifi(w)
+    const result = tried ? 'OK' : await this.tryWifi(w)
     if (result !== 'OK') throw new WifiRejected(wifiFailure[result])
     const lines = Object.entries(wifiLines(w)).map(([name, line]) => `${q(name)}:${q(line)}`).join(',')
     await this.ask(`${REWRITE_WIFI}_rewrite({${lines}},${q(w.ssid)},${q(w.password)})\n${say("'DONE'")}`, 'WiFi 没有确认改好，请重新连接盒子后再试。', 20000)
-    await this.close()
+    if (!tried) await this.close()
   }
   /** 把相机设置写进盒子的 /camera_settings.json，写好后重启盒子；密码只经串口，不读回浏览器。 */
   async writeCameraSettings(s: CameraSettings): Promise<void> {
@@ -380,9 +396,115 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     const failed = '相机设置没有确认写好，请重新连接盒子后再试。'
     try { await this.write(CAMERA_TMP, bytes) } catch { throw new Error(failed) }
     await this.ask(`${COMMIT_CAMERA}_camera(${q(await sha256(bytes))},${keys})\n${say("'DONE'")}`, failed, 20000)
-    // 盒子收到就重启，等不到回话：只发出去，不等结果
+    await this.restart()
+  }
+  /** 让盒子用 4G 试连一次平台，试完关掉 4G。 */
+  async tryLte(apn: string): Promise<LteResult> {
+    const failed = '盒子没能试连 4G，请重新连接盒子后再试。'
+    const result = await this.ask(`${NETWORK_FILE}${TRY_LTE}${say(`_lte(${q(apn)},_config()['MQTT_HOST'])`)}`, failed, 300000)
+    if (!['OK', 'NO_SIM', 'NO_SIGNAL', 'FAILED', 'TIMEOUT'].includes(result)) throw new Error(failed)
+    return result as LteResult
+  }
+  /** 只试主用的那种网，不写文件；没试通抛 NetworkRejected。备用的由盒子重启后自己试。 */
+  async tryNetwork({ primary, backup, lteApn, wifi }: Omit<NetworkSettings, 'version'>): Promise<void> {
+    const problem = networkProblem({ primary, backup, lteApn, wifiSsid: wifi?.ssid ?? '', wifiPassword: wifi?.password ?? '' }, wifi && ssidHex(wifi.ssid))
+    if (problem) throw new NetworkRejected(problem)
+    if (!/HaaS506-ED2/.test(await this.identify())) throw new Error('插着的不是 ED2 盒子，改不了联网方式。')
+    if (await this.ask(NETWORK_MODE + say("(m if m in ('LTE','WIFI') else 'NONE')")) === 'NONE') throw new Error('这台盒子还没有装过程序，请用“加盒子”安装。')
+    if (wifi && !wifi.password && await this.ask(NETWORK_FILE + say(`('YES' if _saved(${q(wifi.ssid)}) else 'NO')`)) !== 'YES') throw new NetworkRejected(NO_SAVED_PASSWORD)
+    if (primary === 'LTE') {
+      const result = await this.tryLte(lteApn)
+      if (result !== 'OK') throw new NetworkRejected(lteFailure[result])
+    } else {
+      const result = await this.tryWifi(wifi!)
+      if (result !== 'OK') throw new NetworkRejected(wifiFailure[result])
+    }
+  }
+  /** 主用试通后再试一次备用 WiFi，试完把无线关掉。没试通、试不了都只回 false，不拦；线断了才抛。 */
+  async tryBackupWifi(w: Wifi): Promise<boolean> {
+    const result = await this.tryWifi(w).catch((reason: unknown) => {
+      if (!this.connected) throw reason
+      return null
+    })
+    await this.execute('import network\nnetwork.WLAN(network.STA_IF).active(False)')
+    return result === 'OK'
+  }
+  /**
+   * 写 /network_settings.json，不试连也不重启：先调 tryNetwork，写完再调 restart（换程序时由换程序那一步重启）。
+   * alsoInstalled：这个 WiFi 也写进盒子的装机配置，旧程序只认那里。
+   */
+  async writeNetworkSettings(settings: NetworkSettings, alsoInstalled?: Wifi): Promise<void> {
+    if (alsoInstalled) {
+      // 设置里记着装机 WiFi 的指纹，对不上时新程序会丢掉设置、只用装机 WiFi。
+      // 先不记指纹写一遍，改好装机 WiFi 再补上：断在哪一步，新设置都还在
+      await this.commitNetwork(settings, false)
+      await this.rewriteWifi(alsoInstalled, true)
+    }
+    await this.commitNetwork(settings, true)
+  }
+  private async commitNetwork({ version, primary, backup, lteApn, wifi }: NetworkSettings, marked: boolean): Promise<void> {
+    const text = JSON.stringify({ version, primary, backup, lte: usesLink({ primary, backup }, 'LTE') ? { apn: lteApn } : null, wifi: usesLink({ primary, backup }, 'WIFI') ? wifi : null })
+    const result = await this.ask(`${NETWORK_FILE}${say(`_network(${q(text)},${q(await sha256(new TextEncoder().encode(text)))},${marked ? 'True' : 'False'})`)}`, '联网方式没有确认写好，请重新连接盒子后再试。', 20000)
+    if (result === 'NO_PASSWORD') throw new NetworkRejected(NO_SAVED_PASSWORD)
+    if (result !== 'DONE') throw new Error('联网方式没有确认写好，请重新连接盒子后再试。')
+  }
+  /** 盒子里现在的程序和联网设置。只读；读不出版本时是 null。 */
+  async programNow(): Promise<{ active: string | null; pending: string | null; network: boolean }> {
+    const [active, pending, network] = JSON.parse(await this.ask(PROGRAM_NOW + say('_now()'))) as [string | null, string | null, boolean]
+    return { active, pending, network }
+  }
+  /** 只删写状态断电留下的临时文件，盒子才能接着试完或退完程序。 */
+  async clearHalfRecords(): Promise<void> { await this.ask(TIDY + '_tidy()\n' + say("'DONE'")) }
+  /** 盒子里现在是哪一版、这一版要不要装；换不了就抛原因。只读，正在试别的版本时会清掉卡住它的临时文件。 */
+  async programState({ version, package_sha256 }: Pick<AppRelease, 'version' | 'package_sha256'>): Promise<{ state: ProgramState; active: string | null }> {
+    if (!/HaaS506-ED2/.test(await this.identify())) throw new Error('插着的不是 ED2 盒子，换不了程序。')
+    const [state, active] = JSON.parse(await this.ask(PROGRAM + say(`_look(${q(version)},${q(package_sha256)})`), programProblem.BROKEN, 30000)) as [string, string | null]
+    if (programProblem[state]) throw new Error(programProblem[state])
+    return { state: state as ProgramState, active }
+  }
+  /** 把新程序传到盒子的临时目录，逐个核对；断开后再来会跳过已经传好的。不动在用的程序。 */
+  async copyProgram(release: AppRelease, report: (text: string) => void): Promise<void> {
+    const files = await releaseFiles(release), base = '/ed1/usb-app/' + release.package_sha256
+    const total = files.reduce((sum, file) => sum + file.bytes.length, 0)
+    let failed = UNFINISHED
+    try {
+      const [free, have] = JSON.parse(await this.ask(PROGRAM + say(`_have(${q(release.package_sha256)},json.loads(${q(JSON.stringify(files.map(file => [file.path, file.sha256])))}))`), UNFINISHED, 60000)) as [number, number[]]
+      const left = files.filter((_, index) => !have.includes(index))
+      // 传一份，再加装的时候盒子自己要留的：两份程序、两份记录
+      if (free < left.reduce((sum, file) => sum + file.bytes.length + 4096, 0) + total * 2 + 2 * 40960 + 16384) { failed = NO_SPACE; throw new Error() }
+      let done = total - left.reduce((sum, file) => sum + file.bytes.length, 0)
+      for (const file of left) {
+        const tell = (size: number) => report(`正在传新程序 ${Math.floor((done + size) / total * 100)}%，别拔线…`)
+        tell(0)
+        await this.write(`${base}/${file.path}`, file.bytes, tell)
+        if (await this.ask(say(`_fp(${q(`${base}/${file.path}`)})`)) !== file.sha256) throw new Error()
+        done += file.bytes.length
+      }
+    } catch { throw new Error(failed) }
+  }
+  /** 用盒子自己的 AppSlots 装进备用位置。成功后下次启动就试新程序，不行盒子自己退回；不重启，由调用方调 restart。 */
+  async installProgram({ version, package_sha256 }: Pick<AppRelease, 'version' | 'package_sha256'>): Promise<void> {
+    const result = await this.ask(`${PROGRAM}${say(`_install(${q(version)},${q(package_sha256)})`)}`, INSTALL_LOST, 180000).catch(() => { throw new Error(INSTALL_LOST) })
+    if (result === 'MANIFEST_MISMATCH') throw new Error(BAD_RELEASE)
+    if (result !== 'READY' && result !== 'ACTIVE') throw new Error(installProblem(result))
+    // 临时文件没清掉不影响使用，下次换程序会再清
+    await this.ask(PROGRAM + "_clean()\n" + say("'DONE'"), '', 30000).catch(() => undefined)
+  }
+  /** 重启盒子并断开。盒子收到就重启，等不到回话：只发出去，不等结果。 */
+  async restart(): Promise<void> {
     await this.send('import machine\nmachine.reset()\x04')
+    this.stopped = false
     await this.close()
+  }
+  /** 收尾：没做完就停下时让盒子重启，接着跑它自己的程序。线断了重启不了，返回 false。 */
+  async release(): Promise<boolean> {
+    if (this.stopped && this.connected) {
+      // 窗口关了也要重启；先打断没跑完的命令
+      this.assertCurrent = () => {}
+      try { await this.send('\x03\x03import machine\nmachine.reset()\x04'); this.stopped = false } catch { /* 线断了 */ }
+    }
+    await this.close()
+    return !this.stopped
   }
   async install(payload: Installation, report: (s: string) => void, { model, wifi }: { model: BoxModel; wifi?: Wifi }) {
     if (model.network_mode === 'WIFI' && (!wifi || wifiProblem(wifi))) throw new Error('请先填好 WiFi 名称和密码。')
@@ -483,7 +605,7 @@ if hasattr(os,'sync'): os.sync()`)
     const task = Promise.resolve().then(async () => {
       const reader = this.reader, writer = this.writer, opened = this.opened, resume = this.replStarted
       this.reader = null; this.writer = null; this.opened = false; this.replStarted = false
-      try { if (resume && writer) await writer.write(new TextEncoder().encode('\x02\x04')) } catch { /* 保留现场恢复提示 */ }
+      try { if (resume && writer) { await writer.write(new TextEncoder().encode('\x02\x04')); if (!this.failure) this.stopped = false } } catch { /* 保留现场恢复提示 */ }
       try { await reader?.cancel() } catch { /* 已断开 */ }
       try { reader?.releaseLock() } catch { /* 已释放 */ }
       try { writer?.releaseLock() } catch { /* 已释放 */ }

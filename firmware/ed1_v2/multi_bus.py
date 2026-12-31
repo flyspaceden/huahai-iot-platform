@@ -2,12 +2,18 @@
 
 两路轮流读，不同时读。两路上可以有相同地址的探头。
 一路串口打不开时，另一路照常读；坏的那路隔一会儿再开，它的探头报读取失败。
-给了 runtime 时，每次 step 读完探头顺带让相机模块干一小步；相机出任何错都只记在
-camera_error，不往外抛。
+给了 runtime 时，每次 step 读完探头顺带让联网切换、相机各干一小步；它们出任何错都只记在
+net_error、camera_error，不往外抛。
 """
 
 REOPEN_INTERVAL_MS = 30000
 CAMERA_SETTINGS = "/camera_settings.json"  # 没有这个文件 = 没装相机，连相机模块都不导入
+NET_STATE = "/network_settings.json"  # 和 net_switch.STATE_PATH 一样；那边导入不了时也要能读
+NET_RETRY_MS = 5 * 60000
+NET_ROLL_BACK_AT = 3  # 离线时连着几次接不上就退回上一版
+NET_REBOOT_AT = 13  # 第 13 次离第 1 次正好 1 小时；次数重启后从头数，所以两次重启至少隔 1 小时
+NET_SLOW_MS = 300  # 联网这一步花得比这久，这一轮就不拍照，探头少等
+NET_SKIPS = 3  # 最多连着几轮不拍照
 _PORT_FAILED = "UART_CONFIGURATION_FAILED"
 
 
@@ -36,6 +42,13 @@ class SerialGroup:
         self._camera_tried = runtime is None  # 没给 runtime 就不找相机
         self.camera = None  # CameraWorker；没有设置文件、没装相机模块或建不起来时是 None
         self.camera_error = None
+        self.app = None  # Application；主程序建好后填进来
+        self._net_due = None  # 下次再接的时刻；None = 马上接
+        self._net_failures = 0  # 离线期间连着几次没接上
+        self._net_skips = 0  # 连着几轮没走相机了
+        self._net_online = False  # 这次开机连上过平台
+        self.net = None  # net_switch.Switch；接不上时是 None，联网照旧由 runtime 管
+        self.net_error = None
         self._names = [name for name, _uart in ports]
         self._uarts = [uart for _name, uart in ports]
         self._scheduler_class = scheduler_class
@@ -148,14 +161,145 @@ class SerialGroup:
             _error("SERIAL_GROUP_NOT_CONFIGURED")
         index = self._turn
         self._turn = (index + 1) % len(self._schedulers)
-        if index in self._dead and (
-            self._clock.ticks_diff(self._clock.ticks_ms(), self._dead[index]) < 0 or not self._reopen(index)
-        ):
-            events = []
+        try:
+            if index in self._dead and (
+                self._clock.ticks_diff(self._clock.ticks_ms(), self._dead[index]) < 0
+                or not self._reopen(index)
+            ):
+                events = []
+            else:
+                events = self._schedulers[index].step(now_ms)
+        finally:
+            started = self._clock.ticks_ms()
+            self._net_step(now_ms)  # 读探头出错也照样管联网
+            slow = self._clock.ticks_diff(self._clock.ticks_ms(), started) > NET_SLOW_MS
+        if slow and self._net_skips < NET_SKIPS:
+            self._net_skips += 1
         else:
-            events = self._schedulers[index].step(now_ms)
-        self._camera_step(now_ms)
+            self._net_skips = 0
+            self._camera_step(now_ms)
         return events
+
+    def _net_step(self, now_ms):
+        """联网切换走一小步；没接上就先接。任何错都不往外抛。"""
+        try:
+            if self.net is None and self.app is not None:
+                self._net_attach()
+            if self.net is not None:
+                self.net.step(now_ms)
+        except Exception as error:
+            self._net_failed(error)
+
+    def _net_failed(self, error):
+        # 不用 str(error)：不能把 WiFi 密码带进状态
+        self.net_error = type(error).__name__
+        self.app.capabilities["network_error"] = self.net_error
+
+    def _net_attach(self):
+        app, clock = self.app, self._clock
+        if getattr(app, "client", None) is not None and app.clock_trusted:
+            self._net_online = True
+            self._net_failures = 0  # 原来的办法连得上，不用退也不用重启
+        if self._net_due is not None:
+            if clock.ticks_diff(clock.ticks_ms(), self._net_due) < 0:
+                return
+            import gc
+            import sys
+
+            # 上次导入到一半内存不够，可能留下半个模块，不清掉再试也没用
+            for name, last in (("net_link", "LteLink"), ("net_switch", "attach")):
+                module = sys.modules.get(name)
+                if module is not None and not hasattr(module, last):
+                    sys.modules.pop(name, None)
+            gc.collect()
+        try:
+            import net_switch
+
+            self.net = net_switch.attach(self._runtime, app)
+        except Exception as error:
+            self._net_failed(error)
+            self._net_due = self._schedulers[0]._later(clock.ticks_ms(), NET_RETRY_MS)
+            self._net_failures += 1
+            self._net_give_up()
+            return
+        self.net_error = None
+        app.capabilities.pop("network_error", None)
+        app.capabilities["network_switch_v1"] = True
+
+    def _net_give_up(self):
+        """改用别的网的盒子，接不上就一直离线：没连上过的新程序退回，别的整机重启。
+
+        设置文件没有或坏了，或者用的就是装机 WiFi：联网本来就归原来的程序管，连不上多半是路由器断网，
+        退回、重启都没用，只重试。连上过平台的盒子都有这个文件，不能只看文件在不在。
+        """
+        if self._net_failures != NET_ROLL_BACK_AT and self._net_failures < NET_REBOOT_AT:
+            return
+        saved = self._net_saved()
+        current = saved and saved.get("current")
+        if not current:
+            return
+        config = getattr(self._runtime, "config", None)
+        home = {"ssid": getattr(config, "WIFI_SSID", None),
+                "password": getattr(config, "WIFI_PASSWORD", None)}
+        if current["primary"] == "WIFI" and not current["backup"] and current["wifi"] == home:
+            return  # 密码也要比：平台改过密码的，原来的程序连不上
+        if self._net_failures == NET_ROLL_BACK_AT:
+            state = self.app.app_slots.state()
+            running = state["pending_package_sha256"] or state["active_package_sha256"]
+            if not self._net_online and saved.get("app_ok") != running:
+                self.roll_back()
+        else:
+            self._net_failures = 1  # 万一没重启成，也再等 1 小时
+            self.app.reboot_callback()
+
+    def _net_saved(self):
+        import json
+
+        for path in (NET_STATE, NET_STATE + ".tmp"):  # 改名时断电，内容可能只在临时文件里
+            try:
+                with open(path, "rb") as handle:
+                    saved = json.loads(handle.read().decode())
+                if saved["schema"] == "HH-NETWORK-STATE-v1":
+                    return saved
+            except Exception:
+                pass
+        return None
+
+    def roll_back(self):
+        """退回上一版程序并重启。退不了回 False，状态不动。
+
+        不用 AppSlots.rollback()：它让旧程序再走一遍试运行，最后变成 HEALTHY，看不出新版失败过，
+        平台会一直重发同一版。状态是 ROLLED_BACK 时，旧程序会告诉平台这一版退回了，不再下载。
+        """
+        try:
+            slots, reboot = self.app.app_slots, self.app.reboot_callback
+            state = slots.state()
+            if not callable(reboot):
+                return False
+            if state["pending_slot"] is not None:
+                if state["active_slot"] is None:
+                    return False  # 这是第一版，退了就没有程序了
+                slots.revert()
+            elif state["status"] == "HEALTHY" and state["previous_slot"] is not None:
+                old = [state["previous_" + name] for name in ("slot", "version", "package_sha256")]
+                slots._require_slot_verified(old[0], old[1], old[2], "PREVIOUS_SLOT_MISSING")
+                state["active_slot"], state["active_version"], state["active_package_sha256"] = old
+                for name in ("slot", "version", "package_sha256"):
+                    state["previous_" + name] = state["pending_" + name] = None
+                state["trial_attempts"] = 0
+                state["status"] = "ROLLED_BACK"
+                state["generation"] += 1
+                slots._write_state(state)
+            else:
+                return False
+        except Exception as error:
+            self.net_error = getattr(error, "reason_code", None) or type(error).__name__
+            return False
+        try:
+            reboot()
+        except Exception:
+            self.app.last_error = "REBOOT_FAILED"  # 已经退好了，下次开机就是旧程序
+        return True
 
     def _camera_step(self, now_ms):
         """相机干一小步。第一次才建；建不起来就不再试。任何错都不往外抛。"""

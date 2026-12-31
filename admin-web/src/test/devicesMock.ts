@@ -1,4 +1,5 @@
 // 设备页测试用的假资料：十种状态各一台盒子、一台两路盒子、一份完整的盒子页资料。名称和编号都是编的。
+import type { BoxNetwork } from '../boxNetwork'
 import type { BoxDetail, BoxInfo, BoxRow, BoxState, DeviceAccess, DeviceBoard, DeviceRow, NextAction, ProbeDetail, ProbeRow, Reading, WorkOrder } from '../devices/devices.api'
 
 const uuid = (group: number, n: number) => `${group}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -107,6 +108,18 @@ export function twoBusDetail(over: Partial<BoxDetail> = {}): BoxDetail {
     technical: { ...one.technical!, serial_no: 'SN-TEST-20', gateway_code: 'GW-TEST-20', buses: [bus('rs485-1', 4800), bus('rs485-2', 9600)] },
     ...over,
   }
+}
+
+/** 盒子报上来的联网情况：主用 4G，备用 WiFi“示例果园”，已换好。 */
+export const boxNetwork = (over: Partial<BoxNetwork> = {}): BoxNetwork => ({
+  support: 'READY', seal_key: null,
+  desired: { version: 4, primary: 'LTE', backup: true, lte_apn: '', wifi_ssid_hex: 'e7a4bae4be8be69e9ce59bad', via: 'REMOTE', status: 'APPLIED', reason_code: null, can_retry: false, updated_at: AT, updated_by_name: '示例管理员' },
+  reported: { at: AT, link: 'LTE', role: 'PRIMARY', active_version: 4, signal: 23, wifi_ssid_hex: 'e7a4bae4be8be69e9ce59bad', backup_ok: true, backup_reason: null, last_switch: null, blocked: null }, ...over,
+})
+/** 能远程改联网方式的盒子。 */
+export function networkDetail(over: Partial<BoxNetwork> = {}): BoxDetail {
+  const one = twoBusDetail()
+  return { ...one, settings: { ...one.settings, network: boxNetwork(over) } }
 }
 
 /** 能做什么：后台权限和农事权限分开给，都只算在 ids.org 这家公司。 */

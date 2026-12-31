@@ -10,6 +10,7 @@ PREFIX = "/api/iot/admin/v1"
 class RoutePermission:
     code: str
     surface: str = "BACKEND"
+    also: tuple[str, ...] = ()  # 还要同时有的权限
 
 
 def route_permission(path: str, method: str, *, body: dict | None = None, query: dict | None = None) -> RoutePermission | None:
@@ -62,6 +63,14 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
         if query and query.get("initial") == "true" and (head == "gateway-install-bundles" and read or
                 head == "gateway-onboardings" and (read or relative != "/gateway-onboardings")):
             return RoutePermission("gateway:create")
+        if (read and relative.startswith("/gateway-app-releases/")
+                and query and query.get("files") == "true"):
+            # 取程序文件插 USB 换程序：写之前要先登记一次升级，所以两项都要
+            return RoutePermission("gateway:create", also=("gateway:update",))
+        if method == "POST" and relative == "/gateway-app-deployments" \
+                and isinstance(body, dict) and body.get("replace_pending"):
+            # 插 USB 换程序时顶掉卡住的升级，和取程序文件一样两项都要
+            return RoutePermission("gateway:update", also=("gateway:create",))
         if method == "POST" and relative == "/gateway-onboardings/station-place":
             return RoutePermission("gateway:create")
         if method == "POST" and relative == "/gateway-onboardings/lookup":

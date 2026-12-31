@@ -1,6 +1,7 @@
 """果园摄像头收图服务：盒子取相机清单、领上传单、传照片。只听本机，由中继 nginx 转进来。
 
 调球机后的预览图另走 camera-previews，不做缩略图，存满 7 天由后台任务删除。
+盒子报联网状态、取联网设置走 network-settings；WiFi 密码只在这里解开，遮住后回给盒子，不落库不进日志。
 
 清单和领单用“上传专用钥匙”验签；传文件只认一次性的上传通行证。
 日志只记盒子编号、原因码、上传编号，不记通行证、签名、钥匙和请求体。
@@ -11,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import re
@@ -18,6 +20,7 @@ import secrets
 import shutil
 import stat
 import time
+from base64 import b64decode
 from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID
@@ -32,19 +35,22 @@ from huahai_iot.config_control_service import FileControlKeyVault
 from .camera_images import ImageRejected, make_camera_thumb, receive_jpeg, run_image_job
 from .camera_intake_repository import CameraIntakeRepository, IntakeError
 from .camera_signing import SignatureError, verify
+from .network_secret import SealError, ack, load_private, mask_password, open_with
 
 log = logging.getLogger(__name__)
 
 DEVICE_PATH = "/api/iot/control/v1/devices/{node}"
 MAX_BEGIN_BYTES = 64 * 1024
+MAX_NETWORK_BYTES = 2 * 1024
 MAX_BATCH = 20
 MIN_FREE_BYTES = 10 * 1024**3  # 照片和数据库在同一块盘，存满会让数据库停写
-PURGE_SECONDS = 3600  # 预览图存满 7 天后删除，每小时查一次
+PURGE_SECONDS = 3600  # 预览图、没换成的 WiFi 密文存满 7 天后删除，每小时查一次
 PURGE_BATCH = 200
 _NODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _SIGNED_AT = re.compile(r"[0-9]{1,16}")
 _BEARER = re.compile(r"Bearer ([A-Za-z0-9_-]{32,256})")
 _UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_WIFI_PASSWORD = re.compile(r"[\x20-\x7e]{8,63}")  # 和 admin-web/src/boxWifi.ts 的 wifiProblem 一致
 _TEMPORARY = re.compile(_UUID.pattern + r"(\.[0-9a-f]{16}\.tmp)+")
 
 
@@ -89,6 +95,43 @@ class _Preview(BaseModel):
     sha256: str
 
 
+class _Rejected(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    version: int
+    reason: str
+
+
+class _Switch(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    at: int | None = None
+    reason: str
+    from_: str | None = Field(default=None, alias="from")
+    to: str | None = None
+
+
+class _NetworkReport(BaseModel):
+    """盒子的联网报告。多一个字段就 422；取值范围和枚举由数据库函数核对。"""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    schema_: str = Field(alias="schema")
+    active_version: int
+    trying_version: int | None = None
+    rejected: _Rejected | None = None
+    link: str
+    role: str
+    signal: int | None = None
+    wifi_ssid_hex: str | None = None
+    backup_ok: bool | None = None
+    backup_reason: str | None = None
+    switch_count: int
+    last_switch: _Switch | None = None
+    blocked: str | None = None
+    override: str | None = None
+
+
 def purge_previews_once(repository, root: Path) -> int:
     """删掉数据库判定存满 7 天的预览图，删到数据库返回空为止，返回删掉的文件数。
 
@@ -120,6 +163,49 @@ async def _purge_previews_forever(repository, root: Path) -> None:
         except Exception as error:  # noqa: BLE001 — 清理失败不能拖垮收图
             log.warning("camera preview purge failed (%s)", type(error).__name__)
         await asyncio.sleep(PURGE_SECONDS)
+
+
+async def _purge_network_forever(repository) -> None:
+    """清掉存满 7 天还没换成的 WiFi 密文；节奏和出错处理同上。"""
+    while True:
+        try:
+            await asyncio.to_thread(repository.network_purge)
+        except IntakeError as error:
+            log.warning("network settings purge failed: reason=%s", error.code)
+        except Exception as error:  # noqa: BLE001 — 清理失败不能拖垮收图
+            log.warning("network settings purge failed (%s)", type(error).__name__)
+        await asyncio.sleep(PURGE_SECONDS)
+
+
+def _network_private_key():
+    """启动时读一次解 WiFi 密码的私钥，返回（钥匙，用不了的原因码）。
+    用不了也不挡启动：收图和不带密码的设置照常。文件的核对同 FileControlKeyVault。"""
+    value = os.getenv("HUAI_CAMERA_INTAKE_NETWORK_PRIVATE_KEY_FILE")
+    if not value:
+        log.warning("network private key unusable: reason=SEAL_KEY_NOT_CONFIGURED")
+        return None, "SEAL_KEY_NOT_CONFIGURED"
+    code, detail = "SEAL_KEY_INVALID", "content"
+    try:
+        # O_NONBLOCK：指到管道上时不会卡住启动
+        descriptor = os.open(value, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(descriptor)
+            if (
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.geteuid()
+                and not info.st_mode & 0o077
+                and info.st_nlink == 1
+            ):
+                return load_private(stream.read(16 * 1024)), None
+            detail = "owner or mode"
+    except SealError as error:
+        code = error.code
+    except ImportError:
+        code, detail = "SEAL_LIBRARY_MISSING", "cryptography"
+    except OSError as error:
+        detail = type(error).__name__
+    log.error("network private key unusable: reason=%s (%s)", code, detail)
+    return None, code
 
 
 def _photo_root(value: Path | str | None) -> Path:
@@ -157,15 +243,20 @@ def create_camera_intake_app(
     if repository is None:
         repository = CameraIntakeRepository.from_environment()
 
+    network_key, network_key_problem = _network_private_key()
+
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
-        task = asyncio.create_task(_purge_previews_forever(repository, root))
+        tasks = [
+            asyncio.create_task(_purge_previews_forever(repository, root)),
+            asyncio.create_task(_purge_network_forever(repository)),
+        ]
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
@@ -232,13 +323,13 @@ def create_camera_intake_app(
         result = await asyncio.to_thread(repository.plan, node, nonce)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
-    async def read_begin_body(request: Request) -> bytes | None:
-        """领单请求体，最多 64 KB；对方中途断开返回 None。"""
+    async def read_body(request: Request, limit: int = MAX_BEGIN_BYTES) -> bytes | None:
+        """请求体，领单最多 64 KB；对方中途断开返回 None。"""
         body = bytearray()
         try:
             async for chunk in request.stream():
                 body += chunk
-                if len(body) > MAX_BEGIN_BYTES:
+                if len(body) > limit:
                     raise IntakeError(413, "TOO_LARGE")
         except ClientDisconnect:
             return None
@@ -254,7 +345,7 @@ def create_camera_intake_app(
 
     @app.post(DEVICE_PATH + "/camera-uploads")
     async def begin(request: Request, node: str):
-        body = await read_begin_body(request)
+        body = await read_body(request)
         if body is None:
             return Response(status_code=400)  # 对方已断开，收不到
         nonce = authenticate(request, node, body)
@@ -312,7 +403,7 @@ def create_camera_intake_app(
 
     @app.post(DEVICE_PATH + "/camera-previews")
     async def preview_begin(request: Request, node: str):
-        body = await read_begin_body(request)
+        body = await read_body(request)
         if body is None:
             return Response(status_code=400)
         nonce = authenticate(request, node, body)
@@ -362,5 +453,61 @@ def create_camera_intake_app(
         except IntakeError as error:
             log.warning("camera preview not voided: upload=%s reason=%s", upload, error.code)
         raise failure
+
+    def settings_text(
+        node: str, gateway_id: UUID, settings: dict, key: bytes, nonce: str, version: int
+    ) -> str | None:
+        """回给盒子的那段文本，里面的密码只有这台盒子这一次解得开；这次给不了返回 None。"""
+        wifi = settings["wifi"]
+        if wifi is None:
+            return json.dumps(settings, separators=(",", ":"))
+        sealed, masked = wifi["wifi_password_sealed"], None
+        if sealed is not None:
+            if network_key is None:
+                # 平台自己没配好，不是密码有问题：那一版留着，配好并重启后盒子下次来取就给
+                log.error("network settings withheld: node=%s reason=%s", node, network_key_problem)
+                return None
+            try:
+                password = open_with(network_key, gateway_id, b64decode(sealed))
+                if not _WIFI_PASSWORD.fullmatch(password):
+                    raise SealError("PASSWORD_UNREADABLE")
+                masked = mask_password(key, node, nonce, version, password)
+            except SealError as error:
+                log.warning("network settings withheld: node=%s reason=%s", node, error.code)
+                try:
+                    repository.network_unreadable(gateway_id, settings["version"])
+                except IntakeError as failed:  # 没标成也照常回执，盒子下次来取会再标
+                    log.warning("network settings not marked: node=%s reason=%s", node, failed.code)
+                return None
+        wifi = {"ssid_hex": wifi["ssid_hex"], "password_enc": masked}
+        return json.dumps({**settings, "wifi": wifi}, separators=(",", ":"))
+
+    @app.post(DEVICE_PATH + "/network-settings")
+    async def network_settings(request: Request, node: str):
+        body = await read_body(request, MAX_NETWORK_BYTES)
+        if body is None:
+            return Response(status_code=400)
+        nonce = authenticate(request, node, body)
+        key = upload_key(node)
+        try:
+            report = _NetworkReport.model_validate_json(body)
+        except ValidationError:
+            raise IntakeError(422, "VALIDATION_FAILED") from None
+        result = await asyncio.to_thread(
+            repository.network_exchange, node, nonce, report.model_dump(by_alias=True)
+        )
+        settings, version = result["settings"], result["desired_version"]
+        if settings is not None:
+            settings = await asyncio.to_thread(
+                settings_text, node, UUID(result["gateway_id"]), settings, key, nonce, version
+            )
+        return JSONResponse(
+            {
+                "ack": ack(key, node, nonce, version, settings),
+                "desired_version": version,
+                "settings": settings,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     return app

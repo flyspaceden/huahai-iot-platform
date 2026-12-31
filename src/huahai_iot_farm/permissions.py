@@ -327,6 +327,9 @@ def route_permission(path, method):
             "relocations": "transfer",
             # 换过、取下探头以后把设置发到盒子：同“探头换盒”
             "configuration-syncs": "transfer",
+            # 改联网方式、再试一次：同“装盒子”，“加盒子”权限在 network_settings._authorize 里另查
+            "network-settings": "deploy",
+            "retries": "deploy",
             "corrections": "correct",
             "voids": "void",
             "reviews": "review",

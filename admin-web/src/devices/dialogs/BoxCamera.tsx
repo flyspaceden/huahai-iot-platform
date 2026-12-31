@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { cameraProblem, CameraRejected, DEFAULT_CAMERA, type CameraSettings } from '../../boxCamera'
 import { isSameBox, OTHER_BOX, recognize } from '../../deviceBoard/BoxWifiDialog'
 import { Button, Dialog, FormRow, NumberField, Segmented, TextField } from '../../design'
-import { GatewaySerial } from '../../gatewaySerial'
+import { GatewaySerial, stalledText } from '../../gatewaySerial'
 import { SerialPortHint, SerialPortTroubleshoot, noPortChosen } from '../../SerialPortHelp'
 import { uiError } from '../../uiError'
 import type { BoxDialogProps } from './dialogProps'
@@ -22,7 +22,7 @@ export function BoxCameraDialog({ detail, onClose, onDone }: BoxDialogProps) {
   const [draft, setDraft] = useState<Draft>(() => toDraft(DEFAULT_CAMERA))
   const [inputError, setInputError] = useState('')
   const [error, setError] = useState('')
-  const [portMissing, setPortMissing] = useState(false)
+  const [portMissing, setPortMissing] = useState(false), [stalled, setStalled] = useState(false)
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState(false)
   const alive = useRef(true), serial = useRef<GatewaySerial | null>(null)
@@ -38,7 +38,7 @@ export function BoxCameraDialog({ detail, onClose, onDone }: BoxDialogProps) {
     if (busy || blocked) return
     const settings = toSettings(draft), problem = cameraProblem(settings)
     if (problem) { setInputError(problem); return }
-    setBusy(true); setError(''); setInputError(''); setPortMissing(false)
+    setBusy(true); setError(''); setInputError(''); setPortMissing(false); setStalled(false)
     try {
       // 选串口必须紧跟点击；窗口已关掉就不再打开串口
       serial.current = await GatewaySerial.choosePort()
@@ -54,8 +54,8 @@ export function BoxCameraDialog({ detail, onClose, onDone }: BoxDialogProps) {
       else if (noPortChosen(reason) && !serial.current) setPortMissing(true)
       else { setDraft(d => ({ ...d, password: '' })); setError(uiError(reason, '盒子连接已中断，请检查 USB 线后重试。')) }
     } finally {
-      await serial.current?.close(); serial.current = null
-      if (alive.current) setBusy(false)
+      const running = await serial.current?.release() ?? true; serial.current = null
+      if (alive.current) { setBusy(false); setStalled(!running) }
     }
   }
 
@@ -93,6 +93,7 @@ export function BoxCameraDialog({ detail, onClose, onDone }: BoxDialogProps) {
         </div>
         {portMissing && <SerialPortTroubleshoot onRetry={() => void submit()} disabled={busy} />}
         {error && <p className="board-error" role="alert">{error}</p>}
+        {stalled && <p>{stalledText('改')}</p>}
       </form>
     </Dialog>
   )

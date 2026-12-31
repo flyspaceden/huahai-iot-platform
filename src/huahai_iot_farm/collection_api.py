@@ -6,12 +6,19 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 
-from . import collection_configuration, collection_pending, device_operations, device_replacements
+from . import (
+    collection_configuration,
+    collection_pending,
+    device_operations,
+    device_replacements,
+    network_settings,
+)
 from . import collection_models as m
 from . import collection_service as collection
 from .collection_configuration import ConfigurationImport
 from .device_replacements import ReplacementCreate
 from .models import Command
+from .network_settings import NetworkSettings
 from .repository import fail
 
 ORG = "/organizations/{organization_id}/collection"
@@ -160,6 +167,14 @@ def install(router: APIRouter, run, service=None, result=None):
     def configuration_sync(request: Request, organization_id: UUID, gateway_id: UUID, body: Command):
         actor = operator(request, organization_id)
         return result(request, device_operations.resend(service, actor, organization_id, gateway_id), 201)
+
+    @router.put(ORG + "/gateways/{gateway_id}/network-settings")
+    def network_save(request: Request, organization_id: UUID, gateway_id: UUID, body: NetworkSettings):
+        return run(request, organization_id, lambda tx: network_settings.save(tx, gateway_id, body), True)
+
+    @router.post(ORG + "/gateways/{gateway_id}/network-settings/retries")
+    def network_retry(request: Request, organization_id: UUID, gateway_id: UUID, body: Command):
+        return run(request, organization_id, lambda tx: network_settings.retry(tx, gateway_id, body), True)
 
     @router.post(ORG + "/gateways/{gateway_id}/detachments", status_code=201)
     def detach(request: Request, organization_id: UUID, gateway_id: UUID, body: m.GatewayRetirement):

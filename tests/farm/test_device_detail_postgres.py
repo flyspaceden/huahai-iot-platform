@@ -659,7 +659,7 @@ def test_box_detail_settings_has_wifi_ssid_hex(collection_scene):
             (gateway, node, Jsonb({"wifi_ssid_hex": "e69e9ce59bad"})))
     settings = detail(c, gateway)["settings"]
     assert settings["wifi_ssid_hex"] == "e69e9ce59bad"
-    assert set(settings) == {"hardware", "app", "wifi_ssid_hex"}
+    assert set(settings) == {"hardware", "app", "wifi_ssid_hex", "network"}
 
 
 def test_box_detail_works_before_migration_150(collection_scene, monkeypatch):

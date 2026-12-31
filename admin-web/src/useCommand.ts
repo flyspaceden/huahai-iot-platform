@@ -10,6 +10,8 @@ const signedOut = (error: unknown) => statusOf(error) === 401 || /^AUTH_/.test(r
 /** 不知道服务端存上没有：断网、5xx、请求被中止、并发冲突、上一次还在处理。只有服务端明确拒绝的才不算。 */
 export function uncertainResult(error: unknown): boolean {
   const code = reasonOf(error), status = statusOf(error)
+  // 联网方式的这两个是明确拒绝，名字里碰巧也有 NETWORK
+  if (/^NETWORK_(RETRY_UNAVAILABLE|SWITCH_UNSUPPORTED)$/.test(code)) return false
   if (/NETWORK|HTTP_5|RESPONSE_INVALID|^(SERIALIZATION_CONFLICT|DATABASE_OPERATION_REJECTED|IDEMPOTENCY_REQUEST_IN_PROGRESS)$/.test(code) || status >= 500) return true
   return !(status >= 400 || signedOut(error) || /FORBIDDEN|NOT_FOUND|INACTIVE|CONFLICT|EXISTS|VALIDATION|INVALID|REQUIRED|REUSED|PRESENT|HTTP_4/.test(code))
 }

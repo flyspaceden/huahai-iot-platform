@@ -49,6 +49,8 @@ _STATUS_BY_REASON = {
     "CONTROL_SESSION_MISMATCH": 409,
     "APP_RELEASE_VERSION_CONFLICT": 409,
     "APP_RELEASE_DEPLOYMENT_CONFLICT": 409,
+    # 盒子连上来时那次升级刚被顶掉；算 503 会让下发服务退出，所有盒子都停
+    "APP_RELEASE_DEPLOYMENT_INVALID": 409,
     "NO_PREVIOUS_HEALTHY_RELEASE": 409,
     "IDEMPOTENCY_CONFLICT": 409,
     "APP_RELEASE_INVALID": 422,
@@ -56,6 +58,9 @@ _STATUS_BY_REASON = {
     "APP_RELEASE_OFFER_INVALID": 422,
     "APP_RELEASE_ACK_INVALID": 422,
     "APP_RELEASE_DOWNLOAD_INVALID": 403,
+    # 盒子刚打完招呼就被停用；同上，只丢这一台的消息
+    "DEVICE_NOT_ADMITTED": 403,
+    "CONTROL_NODE_MISMATCH": 403,
 }
 _GENERIC_DB_ERROR = "应用发布服务暂不可用。"
 _MAX_BIGINT = (1 << 63) - 1
@@ -354,6 +359,13 @@ class AppReleaseRepository:
             "sensor.read", "SELECT admin_rpc.sensor_app_release_get(%s)", (checked_version,)
         )
 
+    def get_release_files(self, version: str) -> object:
+        """整包程序，给浏览器插 USB 写盒子用。另一项权限 gateway.update 由数据库函数核对。"""
+        checked_version = _release_version(version)
+        return self._admin_call(
+            "gateway.create", "SELECT admin_rpc.sensor_app_release_files(%s)", (checked_version,)
+        )
+
     def create_deployment(
         self,
         gateway_id: UUID | str,
@@ -361,7 +373,10 @@ class AppReleaseRepository:
         expected_version: int,
         idempotency_key: str,
         trace_id: UUID | str | None = None,
+        *,
+        replace_pending: bool = False,
     ) -> object:
+        """replace_pending：盒子离线时顶掉卡住的升级，另要 gateway.create，由数据库函数核对。"""
         gateway_uuid = _uuid(gateway_id, "GATEWAY_ID_INVALID")
         version = _release_version(release_version)
         expected = _expected_version(expected_version)
@@ -374,16 +389,29 @@ class AppReleaseRepository:
                     "gateway_id": str(gateway_uuid),
                     "release_version": version,
                     "expected_version": expected,
+                    **({"replace_pending": True} if replace_pending else {}),
                 },
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()
         trace = _trace(trace_id).hex
+        params = (str(gateway_uuid), version, expected, key_hash, request_hash, trace)
+        if replace_pending:
+            # 下发服务也用这个类，不让它一启动就带进整个农事包
+            from huahai_iot_farm.device_state import OFFLINE_AFTER
+
+            return self._admin_call(
+                "gateway.update",
+                "SELECT admin_rpc.sensor_app_deployment_replace(%s::uuid,%s,%s,%s,%s,%s::uuid,%s)",
+                (*params, OFFLINE_AFTER),
+                gateway_id=gateway_uuid,
+                write=True,
+            )
         return self._admin_call(
             "gateway.update",
             "SELECT admin_rpc.sensor_app_deployment_create(%s::uuid,%s,%s,%s,%s,%s::uuid)",
-            (str(gateway_uuid), version, expected, key_hash, request_hash, trace),
+            params,
             gateway_id=gateway_uuid,
             write=True,
         )

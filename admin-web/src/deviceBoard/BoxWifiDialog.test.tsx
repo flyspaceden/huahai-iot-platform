@@ -100,3 +100,15 @@ it('没装在塘或地块上的盒子核对不了是哪台：不给改', async (
   expect(screen.getByRole('alert')).toHaveTextContent('先装好')
   expect(screen.getByRole('button', { name: '连接盒子并修改' })).toBeDisabled()
 })
+it('没改成：线还在就让盒子自己重启；线断了就说要断电再通电', async () => {
+  const { box, submit } = await open('ED2')
+  const resets = async () => (await box.snapshot()).events.filter(event => event.to === 'reset').length
+  submit('synthetic-bad')
+  await screen.findByText('WiFi 密码不对，或信号太弱')
+  await waitFor(async () => expect(await resets()).toBe(1))
+  expect(screen.queryByText(/断电再通电/)).toBeNull()
+  await screen.findByRole('button', { name: '连接盒子并修改' })
+  read.mockImplementation(async () => { box.unplug(); return [{ id: INSTALLED, gateway_id: 'g1' }] })
+  submit('synthetic-new')
+  expect(await screen.findByText('不接着改，就给盒子断电再通电，它才会接着工作。')).toBeInTheDocument()
+})

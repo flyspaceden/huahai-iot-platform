@@ -2,7 +2,7 @@
 
 此候选仅供本地交付审查，不是部署成功记录。10月30日主安装器已接入完整36轮子锁和归档；仍拒绝覆盖已有Python、虚拟环境或轮子目录，原系统未改，不能直接对现有服务执行。
 
-`requirements-report-runtime.candidate.lock` 和 `report-runtime-wheelhouse.candidate.tsv` 针对 Linux x86_64、CPython 3.12，分别固定完整依赖及各轮子的来源和哈希。除 `cffi` 从 1.17.1 改为 2.1.1 外，旧核心锁的版本不变；新增报告依赖并采用 `cryptography 50.0.2`、`Pillow 13.0.0`、`pypdf 6.21.4`。当前 `uv.lock` 已对齐34个运行轮子的版本、URL和SHA，另2个构建工具保留在离线锁中；新测试逐项检查一致性。
+`requirements-report-runtime.candidate.lock` 和 `report-runtime-wheelhouse.candidate.tsv` 针对 Linux x86_64、CPython 3.12，分别固定完整依赖及各轮子的来源和哈希。核心锁 `deploy/requirements-runtime.lock` 里的包，这里版本都相同（2026-12-31 起核心锁也是 `cffi 2.1.1`，并含 `cryptography 50.0.2`）；另加报告依赖，其中 `Pillow 13.0.0`、`pypdf 6.21.4`。当前 `uv.lock` 已对齐34个运行轮子的版本、URL和SHA，另2个构建工具保留在离线锁中；新测试逐项检查一致性。
 
 该候选要求系统使用 glibc，版本至少为 2.34；其中 cryptography 轮子使用 `manylinux_2_34_x86_64` 标签。不适用于使用 musl 的 Alpine 系统，也不适用于 ARM 架构。目标操作系统与 Python 归档均须另行核对。
 
