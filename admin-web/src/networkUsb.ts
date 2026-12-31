@@ -131,7 +131,7 @@ def _saved(ssid):
  for name,password in found:
   if name==ssid and password: return password
  return None
-def _network(text,want):
+def _network(text,want,marked=True):
  if _sha(text.encode())!=want: raise ValueError()
  new=json.loads(text)
  w=new['wifi']
@@ -142,7 +142,7 @@ def _network(text,want):
  old=_old() or {}
  last=old.get('current')
  if last and all(last[n]==new[n] for n in ('primary','backup','lte','wifi')): last=old.get('previous')
- state={'schema':'HH-NETWORK-STATE-v1','current':new,'previous':last,'trying':None,'rejected':None,'config_mark':_mark(),'switch_count':old.get('switch_count',0),'last_switch':old.get('last_switch'),'app_ok':old.get('app_ok')}
+ state={'schema':'HH-NETWORK-STATE-v1','current':new,'previous':last,'trying':None,'rejected':None,'config_mark':_mark() if marked else None,'switch_count':old.get('switch_count',0),'last_switch':old.get('last_switch'),'app_ok':old.get('app_ok')}
  raw=json.dumps(state).encode()
  try:
   with open(_NT,'wb') as f: f.write(raw)

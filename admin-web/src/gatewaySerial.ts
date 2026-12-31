@@ -2,7 +2,7 @@
 import { isLegacyEd1, type BoxModel } from './boxModels'
 import { applyWifi, wifiFailure, wifiLines, wifiProblem, WifiRejected, type Wifi, type WifiResult } from './boxWifi'
 import { networkProblem, NetworkRejected, ssidHex, usesLink, type Link } from './boxNetwork'
-import { BAD_RELEASE, INSTALL_LOST, installProblem, NO_SPACE, PROGRAM, PROGRAM_NOW, programProblem, releaseFiles, UNFINISHED, type AppRelease, type ProgramState } from './boxProgram'
+import { BAD_RELEASE, INSTALL_LOST, installProblem, NO_SPACE, PROGRAM, PROGRAM_NOW, programProblem, TIDY, releaseFiles, UNFINISHED, type AppRelease, type ProgramState } from './boxProgram'
 import { lteFailure, NETWORK_FILE, TRY_LTE, type LteResult } from './networkUsb'
 import { CAMERA_SCHEMA, cameraFile, cameraProblem, CameraRejected, type CameraSettings } from './boxCamera'
 /** wifi.password 留空：沿用盒子里存着的，在盒子上取。用不到 WiFi 时 wifi 是 null。 */
@@ -420,10 +420,22 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
       if (result !== 'OK') throw new NetworkRejected(wifiFailure[result])
     }
   }
-  /** 只写 /network_settings.json，不试连也不重启：先调 tryNetwork，写完再调 restart（换程序时由换程序那一步重启）。 */
-  async writeNetworkSettings({ version, primary, backup, lteApn, wifi }: NetworkSettings): Promise<void> {
+  /**
+   * 写 /network_settings.json，不试连也不重启：先调 tryNetwork，写完再调 restart（换程序时由换程序那一步重启）。
+   * alsoInstalled：这个 WiFi 也写进盒子的装机配置，旧程序只认那里。
+   */
+  async writeNetworkSettings(settings: NetworkSettings, alsoInstalled?: Wifi): Promise<void> {
+    if (alsoInstalled) {
+      // 设置里记着装机 WiFi 的指纹，对不上时新程序会丢掉设置、只用装机 WiFi。
+      // 先不记指纹写一遍，改好装机 WiFi 再补上：断在哪一步，新设置都还在
+      await this.commitNetwork(settings, false)
+      await this.rewriteWifi(alsoInstalled, true)
+    }
+    await this.commitNetwork(settings, true)
+  }
+  private async commitNetwork({ version, primary, backup, lteApn, wifi }: NetworkSettings, marked: boolean): Promise<void> {
     const text = JSON.stringify({ version, primary, backup, lte: usesLink({ primary, backup }, 'LTE') ? { apn: lteApn } : null, wifi: usesLink({ primary, backup }, 'WIFI') ? wifi : null })
-    const result = await this.ask(`${NETWORK_FILE}${say(`_network(${q(text)},${q(await sha256(new TextEncoder().encode(text)))})`)}`, '联网方式没有确认写好，请重新连接盒子后再试。', 20000)
+    const result = await this.ask(`${NETWORK_FILE}${say(`_network(${q(text)},${q(await sha256(new TextEncoder().encode(text)))},${marked ? 'True' : 'False'})`)}`, '联网方式没有确认写好，请重新连接盒子后再试。', 20000)
     if (result === 'NO_PASSWORD') throw new NetworkRejected(NO_SAVED_PASSWORD)
     if (result !== 'DONE') throw new Error('联网方式没有确认写好，请重新连接盒子后再试。')
   }
@@ -432,7 +444,9 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     const [active, pending, network] = JSON.parse(await this.ask(PROGRAM_NOW + say('_now()'))) as [string | null, string | null, boolean]
     return { active, pending, network }
   }
-  /** 盒子里现在是哪一版、这一版要不要装；换不了就抛原因。只读。 */
+  /** 只删写状态断电留下的临时文件，盒子才能接着试完或退完程序。 */
+  async clearHalfRecords(): Promise<void> { await this.ask(TIDY + '_tidy()\n' + say("'DONE'")) }
+  /** 盒子里现在是哪一版、这一版要不要装；换不了就抛原因。只读，正在试别的版本时会清掉卡住它的临时文件。 */
   async programState({ version, package_sha256 }: Pick<AppRelease, 'version' | 'package_sha256'>): Promise<{ state: ProgramState; active: string | null }> {
     if (!/HaaS506-ED2/.test(await this.identify())) throw new Error('插着的不是 ED2 盒子，换不了程序。')
     const [state, active] = JSON.parse(await this.ask(PROGRAM + say(`_look(${q(version)},${q(package_sha256)})`), programProblem.BROKEN, 30000)) as [string, string | null]

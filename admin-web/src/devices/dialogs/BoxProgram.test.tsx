@@ -241,8 +241,23 @@ import net_switch as n
 config = types.SimpleNamespace(); exec(open(sys.argv[1] + '/device_config.py').read(), config.__dict__)
 state = n.load_state(sys.argv[1] + '/network_settings.json')
 own = n._entries(state['current'], (n.PRIMARY, n.BACKUP))
+if own[0][1] == n.LTE: own = own[1:]
 print(state['config_mark'] == n.config_wifi_mark(config), own[0][1:] == (n.WIFI, n.legacy_settings(config)['wifi']))
 `, box.root], { input: '' }).toString().trim()
+
+const marked = (): [boolean, boolean] => {
+  const [kept, same] = execFileSync('python3', ['-c', `
+import sys, types, json
+sys.dont_write_bytecode = True
+sys.path.insert(0, '../firmware/ed1_v2')
+import net_switch as n
+config = types.SimpleNamespace(); exec(open(sys.argv[1] + '/device_config.py').read(), config.__dict__)
+state = n._read_state(sys.argv[1] + '/network_settings.json')
+mark = n.config_wifi_mark(config)
+print(state['config_mark'] in (None, mark), state['config_mark'] == mark)
+`, box.root], { input: '' }).toString().trim().split(' ').map(text => text === 'True')
+  return [kept, same]
+}
 
 it('只用 WiFi，盒子里其实已经是新程序：装机 WiFi 和联网设置一起改，只重启一次', async () => {
   await inBox('2.5.0-ed2')
@@ -270,6 +285,54 @@ it('盒子正在换回旧程序：先停下，什么都不写', async () => {
   expect(order).toEqual([])
   expect((await box.snapshot()).files).toEqual(before)
 }, 30000)
+
+it('主用 4G、备用 WiFi：填了密码的备用 WiFi 也写进装机 WiFi，断在中间不会丢掉 4G', async () => {
+  await inBox('2.5.0-ed2')
+  await box.run(`f=open('/network_settings.json','w'); f.write('{}'); f.close()`)
+  request.mockImplementation(async (_path, _method, sent) => ({ ...boxNetwork(), desired: { ...boxNetwork().desired!, version: 9, primary: sent.primary, backup: sent.backup, wifi_ssid_hex: 'e7a4bae4be8be69e9ce59bad32', via: 'USB', status: 'PENDING' } }))
+  show(BoxNetworkDialog)
+  fireEvent.click(screen.getByRole('radio', { name: '4G' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: '断了自动换到 WiFi' }))
+  fireEvent.change(screen.getByLabelText(/^WiFi 名称/), { target: { value: '示例果园2' } })
+  fireEvent.change(screen.getByLabelText('WiFi 密码'), { target: { value: SECRET } })
+  await screen.findByText(/会先换成/)
+  const steps: Array<[boolean, boolean]> = []
+  // 每次改完都看一眼：设置写进去了没有、固件会不会当成“装机 WiFi 改过”去盖掉它
+  const command = box.commands.push.bind(box.commands)
+  box.commands.push = (...codes) => { try { steps.push(marked()) } catch { /* 还没写 */ } return command(...codes) }
+  click('用 USB 改')
+  await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启', { pending: false, written: 9 }), wait)
+  expect(steps.length).toBeGreaterThan(1)
+  expect(steps.every(([kept]) => kept)).toBe(true)
+  expect(await saved()).toMatchObject({ primary: 'LTE', backup: true, wifi: { ssid: '示例果园2', password: SECRET } })
+  expect(unhex((await box.snapshot()).files['device_config.py'])).toContain(SECRET)
+  expect(seenByFirmware()).toBe('True True')
+  expect(await resets()).toBe(1)
+}, 30000)
+
+it('盒子正在换回旧程序，断电留下了临时记录：只删临时记录再重启，才换得完', async () => {
+  await inBox('2.5.0-ed2')
+  firmware(box.root, 'm.rollback()')
+  const before = (await box.snapshot()).files
+  const litter = `for n in 'ab':\n f=open('/ed1/state/records/config.'+n+'.tmp','w'); f.write('half'); f.close()`
+  for (const Dialog of [BoxNetworkDialog, BoxProgramDialog]) {
+    await box.run(litter)
+    expect(() => firmware(box.root, 'm.trial_boot()')).toThrow()
+    const view = show(Dialog), count = await resets()
+    if (Dialog === BoxProgramDialog) { await screen.findByText('2.3.0-ed2 → 2.5.0-ed2'); click('连接盒子并换程序') }
+    else {
+      fireEvent.change(screen.getByLabelText(/^WiFi 名称/), { target: { value: '示例果园2' } })
+      fireEvent.change(screen.getByLabelText('WiFi 密码'), { target: { value: SECRET } })
+      click('用 USB 改')
+    }
+    expect(await screen.findByText(/盒子正在(换回旧程序|试另一版程序)/, undefined, wait)).toBeVisible()
+    await waitFor(async () => expect(await resets()).toBe(count + 1), wait)
+    expect((await box.snapshot()).files).toEqual(before)
+    view.unmount()
+  }
+  firmware(box.root, 'm.trial_boot(); m.mark_healthy()')
+  expect(boots(box.root)).toBe('2.3.0-ed2 HEALTHY')
+}, 60000)
 
 it('只用 WiFi，上次 4G 写到一半：旧程序的 WiFi 和联网设置一起改，换了新程序也不会去用 4G', async () => {
   await box.run(`f=open('/network_settings.json','w'); f.write('{}'); f.close()`)

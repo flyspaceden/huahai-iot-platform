@@ -82,7 +82,10 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
       // 平台记的可能是旧的：以盒子里实际的程序为准
       const now = await box.programNow()
       // 等着试的比在用的还旧，就是在退回；这时写了，旧程序不看，新程序也不一定再跑
-      if (now.pending && newer(now.active ?? '', now.pending)) throw new Error(GOING_BACK)
+      if (now.pending && newer(now.active ?? '', now.pending)) {
+        await box.clearHalfRecords()
+        throw new Error(GOING_BACK)
+      }
       const oldWifi = onlyWifi && !canSwitchNetwork(now.pending ?? now.active), swap = replacing && !canSwitchNetwork(now.active)
       // 以前写过或登记过联网设置（多半是 4G 写到一半）：要一起改掉，不然换了新程序会去用那份
       if (oldWifi && !now.network && network.desired?.status !== 'PENDING') {
@@ -106,11 +109,9 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
       if (!wanted) return undefined
       // 重发时回的是现在的状态：中间别人又存过，就不能拿他的版本号写这份内容
       if (wanted.via !== 'USB' || wanted.primary !== form.primary || wanted.backup !== form.backup || wifi && !savedSsid(form.wifiSsid, wanted.wifi_ssid_hex)) throw new Error('别人刚改过联网方式，请关掉这个窗口重新打开。')
-      // 只用 WiFi 时装机 WiFi 也一起改：旧程序只认它，新程序退回旧程序后也连得上。
-      // 要在写设置之前改：设置里记着装机 WiFi 的指纹，对不上时新程序会改用装机 WiFi
-      if (!lte && form.wifiPassword) await box.rewriteWifi(secret, true)
       // 先写设置再装程序：旧程序不看这个文件，断在中间照旧启动；反过来，新程序会先用装机的 WiFi 去连，只有 4G 的地方连不上
-      await box.writeNetworkSettings({ ...settings, version: wanted.version })
+      // 填了 WiFi 密码就连装机 WiFi 一起改：旧程序只认它，新程序退回旧程序后也连得上
+      await box.writeNetworkSettings({ ...settings, version: wanted.version }, wifi && form.wifiPassword ? secret : undefined)
       if (release) await box.installProgram(release)
       await box.restart()
       return () => release ? onDone(programDone(release.version), { pending: false, written: wanted.version, upgrade: true }) : onDone('已写进盒子，盒子正在重启', { pending: false, written: wanted.version })

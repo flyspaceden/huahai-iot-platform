@@ -55,7 +55,15 @@ def _now():
  return json.dumps([body.get('active_version'),body.get('pending_version') if body.get('pending_slot') else None,found])
 `
 
-export const PROGRAM = `import os, sys, json, binascii, hashlib, gc
+/** 写状态写到一半断电会留下这两个临时文件；ConfigStore 见到就再也不肯写，盒子会一直重启。状态本身在另外两份正式文件里，不动。 */
+export const TIDY = `import os
+def _tidy(state='/ed1/state'):
+ for n in ('a','b'):
+  try: os.remove(state+'/records/config.'+n+'.tmp')
+  except OSError: pass
+`
+
+export const PROGRAM = `${TIDY}import os, sys, json, binascii, hashlib, gc
 _UP='/ed1/usb-app'
 _ROOT=${JSON.stringify(KNOWN_ROOT)}
 def _fp(p):
@@ -99,7 +107,10 @@ def _state(m,version,want):
  if not s['active_slot']: return 'BROKEN',s
  return ('ACTIVE' if (s['active_version'],s['active_package_sha256'])==(version,want) else 'NEED'),s
 def _look(version,want):
- k,s=_state(_slots(''),version,want)
+ m=_slots('')
+ k,s=_state(m,version,want)
+ # 让它自己试完或退完之前，先清掉会卡住它的临时文件
+ if k=='BUSY': _tidy(m.state_dir)
  return json.dumps([k,s.get('active_version')])
 def _have(want,items):
  try:
@@ -112,11 +123,7 @@ def _install(version,want):
  base=_UP+'/'+want
  m=_slots(base)
  k,s=_state(m,version,want)
- if m is not None:
-  # 上次写状态写到一半断电会留下这个临时文件；ConfigStore 见到它就再也不肯写，状态本身在另外两份正式文件里
-  for n in ('a','b'):
-   try: os.remove(m.state_dir+'/records/config.'+n+'.tmp')
-   except OSError: pass
+ if m is not None: _tidy(m.state_dir)
  if k!='NEED': return k
  with open(base+'/manifest.json','rb') as f: raw=f.read()
  if binascii.hexlify(hashlib.sha256(raw).digest()).decode()!=want: return 'MANIFEST_MISMATCH'
