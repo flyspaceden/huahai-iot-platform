@@ -155,7 +155,8 @@ def test_scrapped_box_takes_nothing(b, keys):
     b.run(lambda tx: collection.scrap(tx, gateway, body))
     lte_only = save(b, gateway, backup=False, wifi_ssid=None)
     for response in (lte_only, save(b, gateway, via="USB"), retry(b, gateway)):
-        refused(response, "COLLECTION_GATEWAY_SCRAPPED", 409)
+        refused(response, "GATEWAY_REVOKED_IMMUTABLE", 409)
+        assert response.json()["error"]["message"] == "盒子已经报废，不能再发设置。"
     assert stored(b, gateway)["version"] == before
 
 

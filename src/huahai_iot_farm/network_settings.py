@@ -15,9 +15,9 @@ from typing import Literal
 import psycopg
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
+from . import box_changes, device_facts
 from . import collection_repository as repo
 from . import collection_service as collection
-from . import device_facts
 from .models import Command
 from .network_secret import SEALED_BYTES, SealError, public_spki_b64
 from .repository import fail
@@ -149,6 +149,12 @@ def _not_ready():
     fail("DEPENDENCY_NOT_READY", "平台还没准备好，现在不能远程改", 503)
 
 
+def _not_scrapped(tx, gateway_id):
+    if (collection.retirement(tx, gateway_id) or {}).get("disposition") == "SCRAPPED":
+        code = "GATEWAY_REVOKED_IMMUTABLE"  # 和给报废盒子发设置同一句
+        fail(code, box_changes.REASONS[code], 409)
+
+
 def _supported(tx, gateway_id):
     """远程改要盒子自己来取：程序不支持就取不到，存了密文只会白放着。"""
     if _call(tx, "gateway_network_view", (gateway_id,))["support"] != "READY":
@@ -163,7 +169,7 @@ def save(tx, gateway_id, body: NetworkSettings) -> dict:
     _authorize(tx, gateway_id)
 
     def apply():
-        collection._reject_scrapped(tx, gateway_id)
+        _not_scrapped(tx, gateway_id)
         if body.via == "REMOTE":
             _supported(tx, gateway_id)
         sealed = body.wifi_password_sealed
@@ -183,7 +189,7 @@ def retry(tx, gateway_id, body: Command) -> dict:
     _authorize(tx, gateway_id)
 
     def apply():
-        collection._reject_scrapped(tx, gateway_id)
+        _not_scrapped(tx, gateway_id)
         _supported(tx, gateway_id)
         return _version(_call(tx, "gateway_network_retry", (gateway_id,)))
 
