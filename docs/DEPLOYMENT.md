@@ -6893,11 +6893,13 @@ nginx 多出的 1 段和 2 条可以留着（没有代码接，回 404）；要�
 
    还有在路上的设置时 157 的脚本会拒绝（158 这时已经退掉，不影响），写明是哪台盒子，什么都没删，回到第 1 步处理。联网记录会一起删掉，要留就靠备份。
 
-## 39. 改了联网方式，盒子约 1 分钟内来取（迁移 159、盒子 2.5.1-ed2，未发布）
+## 39. 改了联网方式，盒子约 1 分钟内来取（迁移 159，2027-01-01 已上线；盒子 2.5.1-ed2 已登记，未装）
 
 盒子每 30 秒报到一次。下发服务收到报到后，问一句“有没有刚存、还没取走的联网设置”，有就在盒子原来就订阅的 `desired` 主题回一句固定的 `HH-NETWORK-REFRESH-v1`，盒子随即用原来那条签名连接来取。**这句里没有设置、没有密码，也不签名**：假的只会让盒子早问一次，盒子两次请求至少隔 20 秒，上次没问成就隔 3 分钟，正在试新程序或换凭据时不理会。只发给报到时带 `network_refresh_v1` 的盒子；旧程序照旧每 10 分钟来取。存了 10 分钟还没取走就不再催。
 
 属 **L2**（有迁移）。不改 nginx、不改环境文件，不动已有数据。
+
+**2027-01-01 已上线**（PR #73，main `1ba95e20`）：第 1–4 步都做了，release `farm-20270101-box-refresh`，下发服务也换到了这个目录，**这个目录以后不能删**。第 5 步等现场盒子升级后再核对。演练要恢复约 1 GB 的备份，前后约 20 分钟，SSH 断线会跟着中断，要用 `systemd-run` 在服务器后台跑。
 
 1. 备份、临时库演练、执行 `sql/baseline/next/159_gateway_network_waiting.sql`，做法照 38.1。依赖 157。
 2. 核对：`pgdb huahai_iot -Atc "SELECT has_function_privilege('huahai_config_dispatch','service_rpc.gateway_network_waiting(text)','EXECUTE'), has_function_privilege('huahai_farm_runtime','service_rpc.gateway_network_waiting(text)','EXECUTE')"` 应是 `t|f`。
