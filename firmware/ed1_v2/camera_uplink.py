@@ -12,7 +12,7 @@ import json
 import os
 
 from control_runtime import hmac_sha256
-from network_runtime import HTTP_TIMEOUT_MS, HTTPS_HOST, HTTPS_PORT, VerifiedContext
+from network_runtime import HTTP_TIMEOUT_MS, HTTPS_HOST, HTTPS_PORT, VerifiedContext, _BoundedTLSStream
 
 UPLOAD_KEY_PURPOSE = b"camera-upload"
 SIGNATURE_VERSION = "HH-CAMERA-UPLOAD-v1"
@@ -282,6 +282,10 @@ class Uplink:
         """取相机清单，原样回 JSON。"""
         return self._signed("GET", "camera-plan", b"")
 
+    def network(self, report):
+        """报联网状态、取联网设置，原样回 JSON（net_switch 用）。"""
+        return self._signed("POST", "network-settings", json.dumps(report).encode())
+
     def claim(self, items, failures):
         """领上传单，一次请求，原样回 JSON。整批 ≤20 张 + ≤20 条失败由调用方保证。"""
         if len(items) > MAX_BATCH or len(failures) > MAX_BATCH:
@@ -465,9 +469,15 @@ class _Stream:
                 pass
 
 
-def connector(runtime, socket_module=None, ssl_module=None):
+def connector(runtime, socket_module=None, ssl_module=None, limit_ms=None):
     """盒子上的 ``connect``：连正式域名、按 runtime.ca_file 校验证书和域名。
-    调用前由调用方把默认出口定到在用的网（``network.route.set_default(link.iface)``）。"""
+    调用前由调用方把默认出口定到在用的网（``network.route.set_default(link.iface)``）。
+    给了 ``limit_ms`` 时，建连接最多等这么久，握手后整个请求也最多这么久（不传照片的短请求用）。"""
+
+    def stream(tls_socket, raw_socket, clock, _timeout_ms):
+        if limit_ms is None:
+            return _Stream(tls_socket, raw_socket, clock)
+        return _BoundedTLSStream(tls_socket, raw_socket, clock, limit_ms)
 
     def connect():
         sockets = socket_module
@@ -483,10 +493,10 @@ def connector(runtime, socket_module=None, ssl_module=None):
             _fail("HTTP_DNS_FAILED")
         raw = sockets.socket()
         try:
-            raw.settimeout(IO_TIMEOUT_MS / 1000)
+            raw.settimeout((limit_ms or IO_TIMEOUT_MS) / 1000)
             raw.connect(address)
             context = VerifiedContext(ssl_module=ssl_module, ca_file=runtime.ca_file, clock=runtime.clock,
-                                      stream_factory=_Stream)
+                                      stream_factory=stream)
             return context.wrap_socket(raw, HTTPS_HOST)
         except Exception as error:
             _quiet_close(raw)

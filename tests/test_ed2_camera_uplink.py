@@ -144,6 +144,17 @@ def test_plan_and_claim_requests_verify_on_platform_side():
     assert len(set(nonces)) == 2 and all(len(value) == 32 for value in nonces)
 
 
+def test_uplink_network_signs_post_like_other_requests():
+    answer = {"ack": "0" * 64, "desired_version": 0, "settings": None}
+    tls = FakeTLS(json_answer(200, answer))
+    report = {"schema": "HH-NETWORK-REPORT-v1", "active_version": 0}
+    assert make_uplink(tls).network(report) == answer
+    method, path, _version, headers, body = split_request(tls.streams[0].sent)
+    assert (method, path) == ("POST", PREFIX + "/network-settings") and json.loads(body) == report
+    camera_signing.verify(uplink.upload_key(CONTROL_KEY), headers["x-hh-signature"], method, path, NODE,
+                          int(headers["x-hh-signed-at"]), headers["x-hh-nonce"], body, now_ms=NOW)
+
+
 def test_refusal_carries_reason_code_and_bad_answers_are_later():
     tls = FakeTLS(
         json_answer(401, {"error": {"reason_code": "NONCE_REPLAYED"}}, "Unauthorized"),
@@ -281,6 +292,11 @@ def test_connector_verifies_certificate_for_fixed_host():
     assert stream.read_exact(4) == b"HTTP"
     host = network_runtime.HTTPS_HOST
     assert ("connect", (host, 443)) in calls and ("ca", "isrgrootx1.pem") in calls and ("wrap", host) in calls
+    calls.clear()  # 短请求有自己的时限，建连接和收发都按它
+    stream = uplink.connector(runtime, socket_module=sockets, ssl_module=ssl, limit_ms=5000)()
+    stream.write_all(b"x")
+    assert stream.read_exact(4) == b"HTTP"
+    assert {value for name, value, *_ in (c for c in calls if c[0] == "timeout")} == {5}
 
 
 class SlowStream(FakeStream):

@@ -1,12 +1,15 @@
 """ED2 自动换网：什么时候换、换到哪、什么时候换回来；没有设置文件的盒子和以前一样。"""
 
+import importlib
+import sys
 import types
 
 import pytest
-from box_fakes import HOUR, MINUTE, PERIOD, Box, BoxClock, Lte, pin_class, snapshot
-from test_ed2_application import load
+from box_fakes import HOUR, MINUTE, PERIOD, Box, BoxClock, Lte, offline, pin_class, snapshot
+from test_ed2_application import KEY, load
 
 net_switch = load("net_switch")
+camera_uplink = importlib.import_module("camera_uplink")  # box_fakes 已把固件目录放进路径
 SECOND = 1000
 HOME = {"ssid": "test", "password": "test-password"}  # 装机 WiFi，和 box_fakes 的一样
 ORCHARD = {"ssid": "示例果园", "password": "example-pass"}
@@ -46,6 +49,9 @@ class FakeLink:
             return "UP" if age >= 3000 else "WAIT"
         return "WAIT" if age < 20000 else self.kind + "_FAILED"
 
+    def signal(self):
+        return 23 if self.kind == "LTE" else -60
+
     def info(self):
         return ("192.168.60.20",) * 4 if self.poll() == "UP" else None
 
@@ -67,17 +73,37 @@ class App:
         self.client = None
 
 
+class Runtime:
+    node_id = "test-node-01"
+
+    def __init__(self, rig):
+        self.rig = rig
+        self.network_mode, self.lte, self.lte_phase = "WIFI", None, "OFF"
+        self.credential_store = types.SimpleNamespace(selected_pending=False, use_previous=False)
+
+    @property
+    def network_connected(self):
+        return self.link.poll() == "UP"
+
+    def mqtt_factory(self):
+        return object()
+
+
 class Rig:
     """good：能连上的网；reach 设成 False：连得上网，但到不了平台。"""
 
     def __init__(self, tmp_path, monkeypatch, current, good, previous=None, start=0, config=HOME):
         monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
         self.clock, self.good, self.reach, self.log = BoxClock(start), list(good), True, []
-        self.card_misses = 0
-        config = types.SimpleNamespace(WIFI_SSID=config["ssid"], WIFI_PASSWORD=config["password"])
+        self.card_misses = self.held = 0
+        config = types.SimpleNamespace(WIFI_SSID=config["ssid"], WIFI_PASSWORD=config["password"],
+                                       CONTROL_KEY_HEX=KEY.hex())
         self.links = {kind: FakeLink(self, kind) for kind in ("WIFI", "LTE")}
-        self.runtime = types.SimpleNamespace(network_mode="WIFI", lte=None, lte_phase="OFF")
+        self.runtime = Runtime(self)
         self.app = App(self)
+        if current is None:  # 开机时 runtime 已经连上装机 WiFi
+            self.links["WIFI"].start(HOME)
+            self.app.capabilities["wifi_ssid_hex"] = b"test".hex()
         state = dict(net_switch.load_state(str(tmp_path / "none")), current=current, previous=previous)
         self.switch = net_switch.Switch(self.runtime, self.links, self.clock, state, config, self.app)
 
@@ -85,12 +111,17 @@ class Rig:
         end = self.clock.total + amount
         while self.clock.total < end:
             now = self.clock.ticks_ms()
+            if self.switch.passive() and self.links["WIFI"].opened is None:
+                self.links["WIFI"].start(HOME)  # 没有设置文件时由 runtime.prepare 连
             self.switch.step(now)
             link, app = self.switch.link, self.app
             if not self.reach or link.poll() != "UP":
                 app.client = None
             elif app.client is None and self.clock.ticks_diff(now, app.retry_due_ms) >= 0:
-                app.client = object()
+                try:
+                    app.client = self.runtime.mqtt_factory()
+                except OSError:
+                    self.held += 1
             self.clock.sleep_ms(SECOND)
         return self
 
@@ -100,6 +131,11 @@ class Rig:
 
     def starts(self, since=0):
         return [(kind, name) for at, kind, name in self.log if at >= since]
+
+
+@pytest.fixture(autouse=True)
+def no_platform(monkeypatch):
+    monkeypatch.setattr(camera_uplink, "connector", offline)
 
 
 @pytest.fixture
@@ -116,6 +152,13 @@ def path(tmp_path, monkeypatch):
 
 def store(path, **changes):
     net_switch.save_state(dict(net_switch.load_state(path), **changes), path)
+
+
+def make_box(root, monkeypatch):
+    """不走主循环里现成的接法：测试要用这里的 net_switch 和假 4G。"""
+    box = Box(root, monkeypatch, "ED2")
+    monkeypatch.setattr(sys.modules["multi_bus"].SerialGroup, "_net_step", lambda *_: None, raising=False)
+    return box
 
 
 def attach(box):
@@ -138,7 +181,7 @@ def test_legacy_box_behaves_as_before(tmp_path, monkeypatch, path):
     seen = []
     for name in ("old", "new"):
         (tmp_path / name).mkdir()
-        box = Box(tmp_path / name, monkeypatch, "ED2")
+        box = make_box(tmp_path / name, monkeypatch)
         box.configure(snapshot("ED2"))
         box.boot()
         if name == "new":
@@ -158,7 +201,7 @@ def test_legacy_box_behaves_as_before(tmp_path, monkeypatch, path):
 
 def test_whole_box_moves_to_lte_and_keeps_every_reading(tmp_path, monkeypatch, path):
     store(path, current=plan("WIFI", wifi=HOME))
-    box = Box(tmp_path, monkeypatch, "ED2")
+    box = make_box(tmp_path, monkeypatch)
     box.configure(snapshot("ED2"))
     box.boot()
     before = len(box.runtime.wlan.calls)
@@ -199,7 +242,7 @@ def test_connected_link_without_platform_counts_as_down(rig):
 
 def test_clock_sync_is_not_platform_contact(tmp_path, monkeypatch, path):
     store(path, current=plan("WIFI", wifi=HOME))
-    box = attach(Box(tmp_path, monkeypatch, "ED2").boot())
+    box = attach(make_box(tmp_path, monkeypatch).boot())
     box.app.client = None
     before = len(box.server.ntp_calls)
     box.runtime.sync_due_ms = box.clock.ticks_ms()
@@ -368,7 +411,7 @@ def test_nothing_jumps_after_eight_days_on_one_network(rig):
 
 
 def test_device_config_change_overrides_current(tmp_path, monkeypatch, path):
-    box = Box(tmp_path, monkeypatch, "ED2").boot()
+    box = make_box(tmp_path, monkeypatch).boot()
     store(path, current=plan(), config_mark="0" * 64)
     attach(box)
     assert box.switch.override == "DEVICE_CONFIG" and box.switch.role == "PRIMARY"

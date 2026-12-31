@@ -1,0 +1,384 @@
+"""ED2 向平台报联网状态、取设置，先试后用。平台那头验签名、照数据库的规矩核对报告。"""
+
+import json
+import re
+
+import pytest
+from box_fakes import HOUR, KEY, MINUTE, snapshot
+from test_ed2_net_switch_failover import (
+    HOME,
+    OLD,
+    ORCHARD,
+    SECOND,
+    SIM,
+    Rig,
+    attach,
+    camera_uplink,
+    make_box,
+    net_switch,
+    plan,
+)
+
+from huahai_iot_farm import camera_signing, network_secret
+from huahai_iot_farm.camera_intake_app import _NetworkReport
+
+NODE = "test-node-01"
+VERSION = 29_800_000  # 平台的版本号是 Unix 分钟数这么大
+NEW = {"ssid": "示例果园二", "password": "new-pass-1"}
+REASONS = {"WIFI_NOT_FOUND", "WIFI_AUTH_FAILED", "WIFI_FAILED", "WIFI_PASSWORD_MISSING", "LTE_NO_SIM",
+           "LTE_NO_SIGNAL", "LTE_CONNECT_FAILED", "PLATFORM_UNREACHABLE", "SETTINGS_INVALID", "POWER_LOST",
+           "LAN_SUBNET_CLASH"}
+
+
+def wire(primary="LTE", backup=True, wifi=ORCHARD, version=VERSION, password=True):
+    return {"schema": "HH-NETWORK-SETTINGS-v1", "version": version, "primary": primary, "backup": backup,
+            "lte": {"apn": ""}, "wifi": wifi and {
+                "ssid_hex": wifi["ssid"].encode().hex(), "password": wifi["password"] if password else None}}
+
+
+def check(raw):
+    """照 157 的 _gateway_network_check：多一个键、约定外的值都不收。"""
+    assert len(raw) <= 2048
+    value = _NetworkReport.model_validate_json(raw).model_dump(by_alias=True)
+    assert set(json.loads(raw)) == set(value)
+    assert value["schema"] == "HH-NETWORK-REPORT-v1"
+    assert value["link"] in ("LTE", "WIFI") and value["role"] in ("PRIMARY", "BACKUP", "FALLBACK", "LEGACY")
+    assert 0 <= value["active_version"] <= 10**9 and value["backup_reason"] in REASONS | {None}
+    assert value["trying_version"] is None or 1 <= value["trying_version"] <= 10**9
+    assert value["wifi_ssid_hex"] is None or re.fullmatch("([0-9a-f]{2}){1,32}", value["wifi_ssid_hex"])
+    assert value["blocked"] in (None, "CREDENTIAL_PENDING", "APP_TRIAL")
+    assert value["override"] in (None, "DEVICE_CONFIG")
+    if value["rejected"]:
+        assert value["rejected"]["version"] >= 1 and value["rejected"]["reason"] in REASONS
+    if value["last_switch"]:
+        assert value["last_switch"]["reason"] in {
+            "PRIMARY_DOWN", "PRIMARY_BACK", "BOTH_DOWN", "LAST_RESORT", "SETTINGS_APPLIED"}
+    return value
+
+
+class Platform:
+    """收图服务那一头。garble 可以把回答改坏；status 不是 200 时回绝。"""
+
+    def __init__(self):
+        self.key = camera_signing.derive_upload_key(KEY)
+        self.desired = None
+        self.reports, self.raw = [], []
+        self.status, self.garble = 200, lambda answer: answer
+        self.reachable = lambda: True
+
+    def connector(self, _runtime, **options):
+        assert options["limit_ms"] <= 5000
+
+        def connect():
+            if not self.reachable():
+                raise OSError(113)
+            return Stream(self)
+
+        return connect
+
+    def answer(self, request):
+        head, body = request.split(b"\r\n\r\n", 1)
+        lines = head.decode().split("\r\n")
+        method, path, _version = lines[0].split(" ")
+        headers = dict(line.lower().split(": ", 1) for line in lines[1:])
+        assert path.endswith(f"/{path.split('/')[-2]}/network-settings")
+        node = path.split("/")[-2]
+        nonce, signed_at = headers["x-hh-nonce"], int(headers["x-hh-signed-at"])
+        camera_signing.verify(self.key, headers["x-hh-signature"], method, path, node, signed_at, nonce,
+                              body, now_ms=signed_at)
+        report = check(body)
+        self.reports.append(report)
+        self.raw.append(body)
+        if self.status != 200:
+            return self.status, b'{"error":{"reason_code":"GATEWAY_NOT_IN_SERVICE"}}'
+        wanted, version, settings = self.desired, 0, None
+        if wanted:
+            version = wanted["version"]
+            if (version > report["active_version"] and report["blocked"] is None
+                    and version != (report["rejected"] or {}).get("version")):
+                settings = wanted
+        return 200, self.garble(json.dumps({
+            "ack": network_secret.ack(self.key, node, nonce, version), "desired_version": version,
+            "settings": settings}).encode())
+
+
+class Stream:
+    def __init__(self, platform):
+        self.platform, self.sent, self.reply = platform, b"", None
+
+    def write_all(self, data):
+        self.sent += data
+
+    def read_exact(self, size):
+        if self.reply is None:
+            status, body = self.platform.answer(self.sent)
+            self.reply = f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
+        value, self.reply = self.reply[:size], self.reply[size:]
+        if len(value) < size:
+            raise OSError(104)
+        return value
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def platform(monkeypatch):
+    value = Platform()
+    monkeypatch.setattr(camera_uplink, "connector", value.connector)
+    return value
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch, platform):
+    def build(current, good, **kwargs):
+        box = Rig(tmp_path, monkeypatch, current, good, **kwargs)
+        platform.reachable = lambda: box.reach and box.switch.link.poll() == "UP"
+        return box
+    return build
+
+
+def saved():
+    return net_switch.load_state(net_switch.STATE_PATH)
+
+
+def test_ack_matches_platform_vectors():
+    key = bytes.fromhex("0623297ebfefdff88069d3a055d63350cd9a489d4f9696d840586d6d9ea334db")
+    nonce = "AbCdEfGhIjKlMnOpQrStUv"
+    assert net_switch.ack_of(key, NODE, nonce, 4) == (
+        "ff31f20a224e6203b6f99308fbb7570cb8abeec2fb4b0cc5e76f100f25fe4776")
+    assert net_switch.ack_of(key, NODE, nonce, 0) == (
+        "4daa7363b040ce4702b4bb79bf48cf6b89d65f7f0de96c483c46db33045677e5")
+
+
+def test_reports_every_ten_minutes_with_exact_keys(rig, platform):
+    rig(plan(version=VERSION), [ORCHARD, SIM]).run(HOUR)
+    assert 6 <= len(platform.reports) <= 8
+    assert platform.reports[-1] == {
+        "schema": "HH-NETWORK-REPORT-v1", "active_version": VERSION, "trying_version": None,
+        "rejected": None, "link": "LTE", "role": "PRIMARY", "signal": 23,
+        "wifi_ssid_hex": ORCHARD["ssid"].encode().hex(), "backup_ok": None, "backup_reason": None,
+        "switch_count": 0, "last_switch": None, "blocked": None, "override": None}
+
+
+def test_signed_ack_counts_as_contact_when_message_channel_is_down(rig, platform):
+    box = rig(plan(), [ORCHARD, SIM]).run(MINUTE)
+
+    def refuse():
+        raise OSError(111)
+
+    box.runtime.mqtt_factory = refuse
+    box.app.client = None
+    box.run(HOUR)
+    assert box.where == ("PRIMARY", "LTE") and box.switch.reachable()
+    platform.status = 503
+    box.run(12 * MINUTE)
+    assert box.switch.state["switch_count"] >= 1  # 回绝不算连得上
+
+
+@pytest.mark.parametrize("status", [200, 403, 404, 503, None])
+def test_legacy_box_reports_and_nothing_else_changes(tmp_path, monkeypatch, status):
+    monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
+    platform, seen = Platform(), []
+    platform.status = status
+    platform.reachable = lambda: status is not None
+    for name in ("old", "new"):
+        (tmp_path / name).mkdir()
+        box = make_box(tmp_path / name, monkeypatch).boot()
+        monkeypatch.setattr(camera_uplink, "connector", platform.connector)
+        if name == "new":
+            attach(box)
+        box.run_until(65 * MINUTE)
+        seen.append((box.runtime.wlan.calls, box.server.ntp_calls, len(box.server.hellos), box.resets))
+    assert seen[0] == seen[1] and box.switch.role == "LEGACY"
+    if status is not None:
+        assert 6 <= len(platform.reports) <= 8
+        assert platform.reports[-1]["role"] == "LEGACY" and platform.reports[-1]["active_version"] == 0
+        assert platform.reports[-1]["wifi_ssid_hex"] == b"test".hex()
+
+
+def test_commit_only_after_signed_ack_on_new_link(rig, platform):
+    box = rig(None, [HOME, SIM]).run(MINUTE)
+    platform.desired = wire()
+    box.good.append(ORCHARD)
+    box.run(9 * MINUTE)
+    assert saved()["current"] is None
+    while box.switch.link.kind != "LTE":
+        box.run(SECOND)
+    assert box.switch.state["trying"]["version"] == VERSION  # 还没收到回执，不算数
+    box.run(2 * MINUTE)
+    state = saved()
+    assert state["current"] == plan(version=VERSION) and state["trying"] is None
+    assert state["config_mark"] == net_switch.config_wifi_mark(box.switch.config)
+    assert state["last_switch"]["reason"] == "SETTINGS_APPLIED" and state["switch_count"] == 1
+    assert box.where == ("PRIMARY", "LTE") and box.app.client is not None
+    trying = [r for r in platform.reports if r["trying_version"] == VERSION]
+    assert [r["link"] for r in trying][-2:] == ["WIFI", "LTE"]
+    last = platform.reports[-1]
+    assert (last["active_version"], last["trying_version"], last["backup_ok"]) == (VERSION, None, True)
+
+
+def test_whole_box_applies_settings_and_keeps_reading(tmp_path, monkeypatch):
+    monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
+    platform = Platform()
+    box = make_box(tmp_path, monkeypatch)
+    monkeypatch.setattr(camera_uplink, "connector", platform.connector)
+    box.configure(snapshot("ED2"))
+    attach(box.boot()).run_until(5 * MINUTE)
+    platform.desired = wire(wifi=HOME, password=False)
+    box.run_until(20 * MINUTE)
+    assert box.switch.role == "PRIMARY" and box.runtime.network_mode == "LTE" and box.modem.up
+    last = platform.reports[-1]
+    assert (last["active_version"], last["link"], last["backup_ok"]) == (VERSION, "LTE", True)
+    assert saved()["current"]["wifi"] == HOME and box.app.client is not None and box.resets == []
+    moments = sorted({item["observed_at_ms"] for item in box.server.stored.values()})
+    assert moments[-1] - moments[0] > 18 * MINUTE
+    assert max(b - a for a, b in zip(moments, moments[1:], strict=False)) < 45000
+
+
+@pytest.mark.parametrize("garble", [
+    lambda raw: raw[:40],
+    lambda raw: b"<html>login</html>",
+    lambda raw: raw.replace(b'"ack": "', b'"ack": "0')[:-1] + b"}",
+])
+def test_bad_ack_truncated_or_non_json_reply_never_commits(rig, platform, garble):
+    box = rig(plan("WIFI", False, None), [ORCHARD, SIM]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    while box.switch.link.kind != "LTE":
+        box.run(SECOND)
+    platform.garble = garble
+    box.run(7 * MINUTE)
+    state = saved()
+    assert state["current"]["version"] == 3 and state["trying"] is None
+    assert state["rejected"] == {"version": VERSION, "reason": "PLATFORM_UNREACHABLE"}
+    assert box.where == ("PRIMARY", "WIFI") and box.app.client is not None
+
+
+def test_wrong_wifi_password_reverts_and_reports_reason(rig, platform):
+    box = rig(plan(backup=False, wifi=None), [SIM]).run(MINUTE)
+    platform.desired = wire("WIFI", False, NEW)
+    box.run(15 * MINUTE)
+    assert box.where == ("PRIMARY", "LTE") and box.app.client is not None
+    assert platform.reports[-1]["rejected"] == {"version": VERSION, "reason": "WIFI_FAILED"}
+    tries = [("WIFI", NEW["ssid"])] * 2  # 偶然一次没连上不算数
+    assert box.starts() == [("LTE", ""), *tries, ("LTE", "")]
+
+
+def test_failed_trial_returns_legacy_box_to_its_own_wifi(rig, platform):
+    box = rig(None, [HOME]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    box.run(20 * MINUTE)
+    assert box.switch.passive() and box.runtime.network_mode == "WIFI" and box.app.client is not None
+    assert platform.reports[-1]["rejected"]["reason"] == "LTE_CONNECT_FAILED"
+    assert box.app.capabilities["wifi_ssid_hex"] == b"test".hex()
+    assert saved()["current"] is None
+
+
+def test_backup_failure_still_commits_primary_and_reports_backup_reason(rig, platform):
+    box = rig(plan(backup=False, wifi=None), [SIM]).run(MINUTE)
+    platform.desired = wire(wifi=NEW)
+    box.run(15 * MINUTE)
+    last = platform.reports[-1]
+    assert (last["active_version"], last["backup_ok"], last["backup_reason"]) == (
+        VERSION, False, "WIFI_FAILED")
+    assert box.where == ("PRIMARY", "LTE") and box.switch.state["switch_count"] == 0
+
+
+def test_same_network_is_not_reconnected(rig, platform):
+    box = rig(plan(backup=False, wifi=None), [SIM]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    box.run(15 * MINUTE)
+    assert platform.reports[-1]["active_version"] == VERSION and box.starts() == [("LTE", "")]
+    assert box.app.client is not None
+
+
+def test_rejected_version_is_not_fetched_again(rig, platform):
+    box = rig(plan(), [ORCHARD, SIM]).run(MINUTE)
+    platform.desired = wire(wifi=NEW, password=False)  # 名称变了又没给密码
+    box.run(12 * MINUTE)
+    assert saved()["rejected"] == {"version": VERSION, "reason": "WIFI_PASSWORD_MISSING"}
+    assert platform.reports[-1]["rejected"]["version"] == VERSION
+    before = len(box.log)
+    box.switch._accept(platform.desired, VERSION, 0)  # 平台万一又发来
+    box.run(30 * MINUTE)
+    assert len(box.log) == before and box.switch.state["trying"] is None
+    platform.desired = wire(password=False, version=VERSION + 1)  # 名称没变，沿用存着的
+    box.run(15 * MINUTE)
+    assert saved()["current"] == plan(version=VERSION + 1) and saved()["rejected"] is None
+
+
+@pytest.mark.parametrize("reason", ["CREDENTIAL_PENDING", "APP_TRIAL"])
+def test_no_settings_accepted_while_blocked(rig, platform, reason):
+    box = rig(plan(), [ORCHARD, SIM])
+    if reason == "APP_TRIAL":
+        box.app.slot = "TRIAL_BOOT"
+    else:
+        box.runtime.credential_store.use_previous = True
+    platform.desired = wire()
+    box.run(25 * MINUTE)
+    assert platform.reports[-1]["blocked"] == reason and box.switch.state["trying"] is None
+    box.app.slot, box.runtime.credential_store.use_previous = "HEALTHY", False
+    box.run(15 * MINUTE)
+    assert saved()["current"]["version"] == VERSION
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_mqtt_held_during_trial_and_resumed_after(rig, platform, works):
+    box = rig(plan("WIFI", False, None), [ORCHARD, SIM] if works else [ORCHARD]).run(MINUTE)
+    factory = box.runtime.mqtt_factory
+    platform.desired = wire(backup=False, wifi=None)
+    while box.switch._trial is None:
+        box.run(SECOND)
+    while box.switch._trial is not None:
+        assert box.app.client is None
+        with pytest.raises(OSError):
+            box.runtime.mqtt_factory()
+        box.run(SECOND)
+    assert box.runtime.mqtt_factory == factory
+    box.run(10 * SECOND)
+    assert box.app.client is not None
+
+
+def test_trial_waits_for_camera_to_finish(rig, platform):
+    box = rig(plan("WIFI", False, None), [ORCHARD, SIM]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    box.app.camera_busy = True
+    while box.switch.state["trying"] is None:
+        box.run(SECOND)
+    assert saved()["rejected"]["reason"] == "POWER_LOST"  # 已经存盘：这时断电会照实报
+    box.run(14 * MINUTE)
+    assert box.where == ("PRIMARY", "WIFI")
+    box.run(3 * MINUTE)  # 最多等 15 分钟
+    assert box.where == ("PRIMARY", "LTE") and saved()["current"]["version"] == VERSION
+
+
+def test_newer_version_arriving_during_trial_is_tried_next(rig, platform):
+    box = rig(plan("WIFI", False, None), [ORCHARD, SIM, NEW]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    while box.switch._trial is None:
+        box.run(SECOND)
+    platform.desired = wire("WIFI", False, NEW, VERSION + 1)
+    box.run(5 * MINUTE)
+    assert saved()["current"]["version"] == VERSION + 1 and saved()["previous"]["version"] == VERSION
+
+
+def test_report_never_contains_password(rig, platform):
+    box = rig(plan(), [ORCHARD, SIM], previous=plan("WIFI", False, None, OLD, 2)).run(MINUTE)
+    platform.desired = wire("WIFI", True, NEW)
+    box.run(15 * MINUTE)
+    platform.desired = wire("WIFI", True, NEW, VERSION + 1, password=False)
+    box.good.append(NEW)
+    box.run(HOUR)
+    assert len(platform.raw) >= 8
+    for raw in platform.raw:
+        for wifi in (HOME, ORCHARD, OLD, NEW):
+            assert wifi["password"].encode() not in raw
+
+
+def test_odd_history_in_file_is_dropped_not_reported(tmp_path):
+    path = str(tmp_path / "state.json")
+    state = dict(net_switch.load_state(path), current=plan(), rejected={"version": 4, "reason": "OTHER"},
+                 last_switch={"at": 1, "reason": "PRIMARY_DOWN"})
+    net_switch.save_state(state, path)
+    loaded = net_switch.load_state(path)
+    assert loaded["current"] == plan() and loaded["rejected"] is loaded["last_switch"] is None

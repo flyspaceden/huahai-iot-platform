@@ -302,6 +302,13 @@ def snapshot(model, revision=1, interval=30, channels=5, devices=None):
     return compile_configuration(body, revision, CapabilityProfile()).payload
 
 
+def offline(_runtime, **_options):
+    def connect():
+        raise OSError(113)
+
+    return connect
+
+
 class Box:
     """一台正在运行的盒子；start 之后每次 step 是主循环的一圈。"""
 
@@ -325,6 +332,8 @@ class Box:
         # /camera_settings.json 也不会让整盒测试去建相机
         multi_bus = importlib.import_module("multi_bus")
         monkeypatch.setattr(multi_bus, "CAMERA_SETTINGS", str(root / "camera_settings.json"))
+        # 盒子会向正式平台报联网状态：整盒测试里一律连不上，要用的测试自己换
+        monkeypatch.setattr(importlib.import_module("camera_uplink"), "connector", offline)
 
     def configure(self, payload, seq=1):
         (self.root / "state").mkdir(exist_ok=True)
