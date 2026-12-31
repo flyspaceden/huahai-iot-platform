@@ -34,7 +34,7 @@ from huahai_iot.config_control_service import FileControlKeyVault
 from .camera_images import ImageRejected, make_camera_thumb, receive_jpeg, run_image_job
 from .camera_intake_repository import CameraIntakeRepository, IntakeError
 from .camera_signing import SignatureError, verify
-from .network_secret import SealError, ack, open_sealed
+from .network_secret import SealError, ack, load_private, open_with
 
 log = logging.getLogger(__name__)
 
@@ -176,22 +176,35 @@ async def _purge_network_forever(repository) -> None:
         await asyncio.sleep(PURGE_SECONDS)
 
 
-def _network_private_key() -> bytes | None:
-    """解 WiFi 密码的私钥。没配或读不了都不挡启动：收图和不带密码的设置照常。"""
+def _network_private_key():
+    """启动时读一次解 WiFi 密码的私钥，返回（钥匙，用不了的原因码）。
+    用不了也不挡启动：收图和不带密码的设置照常。文件的核对同 FileControlKeyVault。"""
     value = os.getenv("HUAI_CAMERA_INTAKE_NETWORK_PRIVATE_KEY_FILE")
     if not value:
-        log.warning("network private key is not configured")
-        return None
+        log.warning("network private key unusable: reason=SEAL_KEY_NOT_CONFIGURED")
+        return None, "SEAL_KEY_NOT_CONFIGURED"
+    code, detail = "SEAL_KEY_INVALID", "content"
     try:
-        with open(value, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077:
-                return stream.read(16 * 1024)
+        # O_NONBLOCK：指到管道上时不会卡住启动
+        descriptor = os.open(value, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(descriptor)
+            if (
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.geteuid()
+                and not info.st_mode & 0o077
+                and info.st_nlink == 1
+            ):
+                return load_private(stream.read(16 * 1024)), None
+            detail = "owner or mode"
+    except SealError as error:
+        code = error.code
+    except ImportError:
+        code, detail = "SEAL_LIBRARY_MISSING", "cryptography"
     except OSError as error:
-        log.error("network private key unreadable (%s)", type(error).__name__)
-    else:
-        log.error("network private key must be a regular file with mode 0600")
-    return None
+        detail = type(error).__name__
+    log.error("network private key unusable: reason=%s (%s)", code, detail)
+    return None, code
 
 
 def _photo_root(value: Path | str | None) -> Path:
@@ -229,7 +242,7 @@ def create_camera_intake_app(
     if repository is None:
         repository = CameraIntakeRepository.from_environment()
 
-    network_private_key = _network_private_key()
+    network_key, network_key_problem = _network_private_key()
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -447,19 +460,16 @@ def create_camera_intake_app(
             return settings
         sealed, password = wifi["wifi_password_sealed"], None
         if sealed is not None:
+            if network_key is None:
+                # 平台自己没配好，不是密码有问题：那一版留着，配好并重启后盒子下次来取就给
+                log.error("network settings withheld: node=%s reason=%s", node, network_key_problem)
+                return None
             try:
-                if network_private_key is None:
-                    raise SealError("SEAL_KEY_NOT_CONFIGURED")
-                password = open_sealed(network_private_key, gateway_id, b64decode(sealed))
+                password = open_with(network_key, gateway_id, b64decode(sealed))
                 if not _WIFI_PASSWORD.fullmatch(password):
                     raise SealError("PASSWORD_UNREADABLE")
-            except (SealError, ImportError) as error:
-                code = error.code if isinstance(error, SealError) else "SEAL_LIBRARY_MISSING"
-                if code != "PASSWORD_UNREADABLE":
-                    # 平台自己没配好，不是密码有问题：那一版留着，配好后盒子下次来取就给
-                    log.error("network settings withheld: node=%s reason=%s", node, code)
-                    return None
-                log.warning("network settings withheld: node=%s reason=%s", node, code)
+            except SealError as error:
+                log.warning("network settings withheld: node=%s reason=%s", node, error.code)
                 try:
                     repository.network_unreadable(gateway_id, settings["version"])
                 except IntakeError as failed:  # 没标成也照常回执，盒子下次来取会再标

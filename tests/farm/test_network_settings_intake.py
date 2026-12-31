@@ -6,6 +6,8 @@
 import contextlib
 import json
 import logging
+import os
+import sys
 import time
 from base64 import b64encode
 from uuid import UUID, uuid4
@@ -16,7 +18,7 @@ from test_gateway_network_settings_157_postgres import INTAKE, SSID, owner, repo
 from test_network_secret import keypair
 
 from huahai_iot.config_control_service import FileControlKeyVault
-from huahai_iot_farm import network_secret
+from huahai_iot_farm import camera_intake_app, network_secret
 from huahai_iot_farm.camera_intake_app import create_camera_intake_app
 from huahai_iot_farm.camera_intake_repository import CameraIntakeRepository
 from huahai_iot_farm.camera_signing import sign
@@ -133,6 +135,19 @@ def test_exchange_returns_settings_with_plain_password_and_valid_ack(start, pems
     assert _send(client, sent)[0].json()["settings"]["wifi"] is None
 
 
+def test_private_key_parsed_once_at_start(start, pems, monkeypatch):
+    parsed = []
+    real = network_secret._load_private
+    monkeypatch.setattr(network_secret, "_load_private", lambda pem: parsed.append(1) or real(pem))
+    repository = FakeRepository()
+    repository.settings = _settings(network_secret.seal(pems[1], GATEWAY, PASSWORD))
+    client = start(repository)
+    assert parsed == [1]
+    for _ in range(2):
+        assert _send(client, report())[0].json()["settings"]["wifi"]["password"] == PASSWORD
+    assert parsed == [1]
+
+
 def test_bad_signature_refused(start):
     repository = FakeRepository()
     assert _refusal(_send(start(repository), report(), key=bytes(32))) == (401, "BAD_SIGNATURE")
@@ -187,8 +202,11 @@ def test_unreadable_password_marks_failed_and_returns_no_settings(start, pems, c
     assert f"node={NODE} reason=PASSWORD_UNREADABLE" in caplog.text
 
 
-@pytest.mark.parametrize("broken", ["unset", "missing", "invalid", "shared"])
+@pytest.mark.parametrize(
+    "broken", ["unset", "missing", "invalid", "shared", "symlink", "other_owner", "no_library"]
+)
 def test_platform_key_problem_does_not_blame_password(start, pems, tmp_path, monkeypatch, caplog, broken):
+    sealed = network_secret.seal(pems[1], GATEWAY, PASSWORD)
     path = tmp_path / "private.pem"
     if broken == "unset":
         monkeypatch.delenv(KEY_FILE)
@@ -197,14 +215,32 @@ def test_platform_key_problem_does_not_blame_password(start, pems, tmp_path, mon
     if broken in ("invalid", "shared"):
         path.write_bytes(b"not a key" if broken == "invalid" else pems[0].read_bytes())
         path.chmod(0o644 if broken == "shared" else 0o600)
+    if broken == "symlink":
+        path.symlink_to(pems[0])
+    if broken in ("other_owner", "no_library"):
+        monkeypatch.setenv(KEY_FILE, str(pems[0]))
+    if broken == "no_library":
+        monkeypatch.setitem(sys.modules, "cryptography.hazmat.primitives.serialization", None)
+    if broken == "other_owner":  # 造不出别人的文件，换成让服务以为自己是另一个账号，只在读私钥时换
+        real = camera_intake_app._network_private_key
+
+        def as_other():
+            with monkeypatch.context() as patch:
+                patch.setattr(os, "geteuid", lambda: os.stat(pems[0]).st_uid + 1)
+                return real()
+
+        monkeypatch.setattr(camera_intake_app, "_network_private_key", as_other)
     repository = FakeRepository()
-    repository.settings = _settings(network_secret.seal(pems[1], GATEWAY, PASSWORD))
+    repository.settings = _settings(sealed)
     client = start(repository)
+    code = {"unset": "SEAL_KEY_NOT_CONFIGURED", "no_library": "SEAL_LIBRARY_MISSING"}.get(
+        broken, "SEAL_KEY_INVALID"
+    )
+    assert f"network private key unusable: reason={code}" in caplog.text  # 启动时就写明
     response, nonce = _send(client, report())
     assert response.status_code == 200 and response.json()["settings"] is None
     assert response.json()["ack"] == network_secret.ack(KEY, NODE, nonce, 4)
     assert repository.unreadable == []
-    code = "SEAL_KEY_INVALID" if broken == "invalid" else "SEAL_KEY_NOT_CONFIGURED"
     assert f"node={NODE} reason={code}" in caplog.text
     # 不带密码的照常给
     repository.settings = _settings(None)
@@ -262,14 +298,16 @@ def test_real_database_functions(start, scene, pems):
     assert (first["desired_version"], first["settings"]) == (0, None)
     save(s, sealed=network_secret.seal(pems[1], s.farm.gateway, PASSWORD))
     given = send()
-    assert given["desired_version"] == 1
+    version = row(s)["version"]
+    assert given["desired_version"] == given["settings"]["version"] == version
     assert given["settings"]["wifi"] == {"ssid_hex": SSID, "password": PASSWORD}
     assert row(s)["status"] == "FETCHED"
-    done = send(active_version=1, link="LTE", role="PRIMARY", signal=23, wifi_ssid_hex=SSID)
-    assert (done["desired_version"], done["settings"]) == (1, None) and row(s)["status"] == "APPLIED"
+    done = send(active_version=version, link="LTE", role="PRIMARY", signal=23, wifi_ssid_hex=SSID)
+    assert (done["desired_version"], done["settings"]) == (version, None)
+    assert row(s)["status"] == "APPLIED"
 
     save(s, sealed=network_secret.seal(pems[1], uuid4(), PASSWORD))  # 别的盒子的密文
-    assert send(active_version=1)["settings"] is None
+    assert send(active_version=version)["settings"] is None
     desired = view(s)["desired"]
     assert (desired["status"], desired["reason_code"]) == ("FAILED", "PASSWORD_UNREADABLE")
     assert row(s)["wifi_password_sealed"] is None

@@ -64,10 +64,20 @@ def _load_public(pem: bytes):
     return key
 
 
-def open_sealed(private_pem: bytes, gateway_id: UUID, sealed: bytes) -> str:
+def load_private(private_pem: bytes):
+    """解析私钥，交给 open_with 反复用。解析一次要一百多毫秒，还占着全局锁，常驻服务只该做一次。"""
     key = _load_private(private_pem)
     if key is None:
         raise SealError("SEAL_KEY_INVALID")
+    return key
+
+
+def open_sealed(private_pem: bytes, gateway_id: UUID, sealed: bytes) -> str:
+    return open_with(load_private(private_pem), gateway_id, sealed)
+
+
+def open_with(key, gateway_id: UUID, sealed: bytes) -> str:
+    """同 open_sealed；key 是 load_private 的结果。"""
     password = None
     if len(sealed) == SEALED_BYTES:
         # 含 UnicodeDecodeError，它带着明文，不能挂在异常链上
