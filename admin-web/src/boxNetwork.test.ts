@@ -28,7 +28,7 @@ describe('联网方式这一行', () => {
     expect(main(network({}, { signal: 99 }))).toBe('4G')
   })
   it('等盒子来取、离线、等 USB、正在试', () => {
-    expect(networkLine(network({ status: 'PENDING' }), true)).toMatchObject({ main: '等盒子来取（一般 1 分钟，最多 10 分钟）', tone: 'wait' })
+    expect(networkLine(network({ status: 'PENDING' }), true)).toMatchObject({ main: '等盒子来取（1 到 10 分钟）', tone: 'wait' })
     expect(main(network({ status: 'PENDING' }), false)).toBe('盒子离线，上线后才会取')
     expect(main(network({ status: 'PENDING', via: 'USB' }), false)).toBe('等现场用 USB 写入')
     expect(main(network({ status: 'PENDING' }, { blocked: 'APP_TRIAL' }))).toBe('盒子正在忙别的，忙完就来取')

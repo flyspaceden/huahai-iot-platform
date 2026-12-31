@@ -646,3 +646,18 @@ def test_platform_notice_fetches_settings_right_away(tmp_path, monkeypatch, plat
     assert platform.reports[-1]["active_version"] == VERSION
     assert box.app.scheduler.net.role == "PRIMARY" and box.runtime.network_mode == "LTE"
     assert box.app.last_error is None
+
+
+@pytest.mark.parametrize("case", ["blocked", "server_error"])
+def test_notice_does_not_make_box_ask_in_vain(rig, platform, monkeypatch, case):
+    """平台给不了设置时，每 30 秒通知一次也不能让盒子每 30 秒白问一次。"""
+    box = rig(None, [HOME, SIM]).run(MINUTE)
+    if case == "blocked":
+        monkeypatch.setattr(box.switch, "blocked", lambda: "CREDENTIAL_PENDING")
+    else:
+        platform.status = 500
+    before = len(platform.reports)
+    for _ in range(20):
+        box.switch.refresh()
+        box.run(30 * SECOND)
+    assert len(platform.reports) - before <= (1 if case == "blocked" else 4)

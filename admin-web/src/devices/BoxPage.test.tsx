@@ -547,7 +547,7 @@ it('联网方式：等盒子来取时自己刷新，换好就停', async () => {
   try {
     render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(screen.getByText('等盒子来取（一般 1 分钟，最多 10 分钟）')).toBeVisible()
+    expect(screen.getByText('等盒子来取（1 到 10 分钟）')).toBeVisible()
     detail = networkDetail()
     expect(await readsIn(10_000)).toBe(1)
     expect(screen.getByText('4G，信号好')).toBeVisible()

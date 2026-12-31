@@ -511,12 +511,14 @@ def test_159_dispatch_only_learns_that_settings_are_waiting(scene):
     def waiting(node=None):
         with s.c.transaction():
             s.c.execute("SET LOCAL ROLE huahai_config_dispatch")
-            found = s.c.execute("SELECT service_rpc.gateway_network_waiting(%s) r", (node or s.farm.code,))
+            sql = "SELECT service_rpc.gateway_network_waiting(%s) r"
+            found = s.c.execute(sql, (node or s.farm.code,))
             value = found.fetchone()["r"]
             s.c.execute("RESET ROLE")
         return value
 
-    up, down = NEXT / "159_gateway_network_waiting.sql", NEXT / "rollback/159_gateway_network_waiting_down.sql"
+    up = NEXT / "159_gateway_network_waiting.sql"
+    down = NEXT / "rollback/159_gateway_network_waiting_down.sql"
     run_file(s.c, up)
     run_file(s.c, up)
     assert waiting() is False

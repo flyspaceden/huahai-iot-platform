@@ -6895,16 +6895,16 @@ nginx 多出的 1 段和 2 条可以留着（没有代码接，回 404）；要�
 
 ## 39. 改了联网方式，盒子约 1 分钟内来取（迁移 159、盒子 2.5.1-ed2，未发布）
 
-盒子每 30 秒报到一次。下发服务收到报到后，问一句“有没有刚存、还没取走的联网设置”，有就在盒子原来就订阅的 `desired` 主题回一句固定的 `HH-NETWORK-REFRESH-v1`，盒子随即用原来那条签名连接来取。**这句里没有设置、没有密码，也不签名**：假的只会让盒子早问一次，盒子两次请求至少隔 20 秒。只发给报到时带 `network_refresh_v1` 的盒子；旧程序照旧每 10 分钟来取。存了 10 分钟还没取走就不再催。
+盒子每 30 秒报到一次。下发服务收到报到后，问一句“有没有刚存、还没取走的联网设置”，有就在盒子原来就订阅的 `desired` 主题回一句固定的 `HH-NETWORK-REFRESH-v1`，盒子随即用原来那条签名连接来取。**这句里没有设置、没有密码，也不签名**：假的只会让盒子早问一次，盒子两次请求至少隔 20 秒，上次没问成就隔 3 分钟，正在试新程序或换凭据时不理会。只发给报到时带 `network_refresh_v1` 的盒子；旧程序照旧每 10 分钟来取。存了 10 分钟还没取走就不再催。
 
 属 **L2**（有迁移）。不改 nginx、不改环境文件，不动已有数据。
 
 1. 备份、临时库演练、执行 `sql/baseline/next/159_gateway_network_waiting.sql`，做法照 38.1。依赖 157。
 2. 核对：`pgdb huahai_iot -Atc "SELECT has_function_privilege('huahai_config_dispatch','service_rpc.gateway_network_waiting(text)','EXECUTE'), has_function_privilege('huahai_farm_runtime','service_rpc.gateway_network_waiting(text)','EXECUTE')"` 应是 `t|f`。
-3. 发后端（会重启下发服务 `huahai-config-dispatch`），再发网页（只改一句文字）。
+3. 发后端，再发网页（只改一句文字）。**发布脚本不换下发服务 `huahai-config-dispatch`**：照 30.2 第 1–4 步的办法另加一份 drop-in，把它的 `WorkingDirectory` 和 `PYTHONPATH` 换到这次的发布目录，再重启。不换，通知就不会发。环境文件不动，`HUAI_CAMERA_PTZ_ENABLED=true` 保留（2026-12-31 用户同意打开，并要求一直开着）。
 4. 打包并登记 2.5.1-ed2，在盒子页点“升级到 2.5.1-ed2”。
 5. 核对：在盒子页改一次联网方式，1 分钟左右 `farm.gateway_network_settings.fetched_at` 有值。
 
 次序反了也不会坏：没有迁移时下发服务记一条 `Network settings notice skipped`，别的照常。
 
-回退：退回上一版后端；要清干净再跑 `sql/baseline/next/rollback/159_gateway_network_waiting_down.sql`。没有数据要处理，盒子回到每 10 分钟自己来取。
+回退：删掉第 3 步给下发服务加的 drop-in，`systemctl daemon-reload` 后重启它；要清干净再跑 `sql/baseline/next/rollback/159_gateway_network_waiting_down.sql`。没有数据要处理，盒子回到每 10 分钟自己来取。
