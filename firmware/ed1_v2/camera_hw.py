@@ -66,7 +66,7 @@ class Lan:
         self._lan = None
         self._dns = None
         self._failed_at = None
-        self._clash = False  # 开着时在用的网换到同网段：关了网口，这次开机不再开
+        self._clash = None  # 开着时撞了网段、关了网口：当时在用哪种网。还在用这种网就不再开
         self.opened_ms = None
 
     def open(self, link):
@@ -77,7 +77,7 @@ class Lan:
         """
         if self._lan is not None:
             return "UP" if self.linked() else "NO_LINK"
-        if self._clash:
+        if self._clash == link.kind:
             return "LAN_SUBNET_CLASH"
         clock = self._clock
         failed = None if self._failed_at is None else clock.ticks_diff(clock.ticks_ms(), self._failed_at)
@@ -122,7 +122,7 @@ class Lan:
         """每次连平台前调：DNS 变了（重连、换网）就重设网口，再把默认出口定到在用的网。
 
         在用的网和网口落到同一个网段（换了路由器）时关掉网口，回 LAN_SUBNET_CLASH，
-        这次开机不再开：两个口同网段时找地址、连平台都会走错口。
+        换到另一种网或重启前不再开：两个口同网段时找地址、连平台都会走错口。
         """
         if self._lan is None:
             return None
@@ -131,7 +131,7 @@ class Lan:
             return None  # 没连上：不把 0.0.0.0 写成 DNS，重连后再设
         info, dns = uplink
         if _same_subnet(info, self._address):
-            self._close_clash()
+            self._close_clash(link)
             try:  # noqa: SIM105 - MicroPython 没有 contextlib
                 self._network.route.set_default(link.iface)
             except Exception:
@@ -151,12 +151,12 @@ class Lan:
         info = link.info()
         if info is None or not _same_subnet(info, self._address):
             return None
-        self._close_clash()
+        self._close_clash(link)
         return "LAN_SUBNET_CLASH"
 
-    def _close_clash(self):
+    def _close_clash(self, link):
         lan, self._lan = self._lan, None
-        self._clash = True
+        self._clash = link.kind
         try:  # noqa: SIM105 - MicroPython 没有 contextlib
             lan.active(False)
         except Exception:

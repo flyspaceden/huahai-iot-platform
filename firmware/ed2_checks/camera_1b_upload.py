@@ -4,8 +4,8 @@
 # 先在后台把测试地块、相机、视角、拍照计划设好
 # （见仓库 .superpowers/sdd/…/upload-test-report.md“后台要先做的”）。
 # 用法（和 camera_1b_check.py 做法一相同，现场盒子仍跑已发布的 2.2.0-ed2）：
-#   1. 盒子上 /camtest 里放仓库 firmware/ed1_v2/ 的 5 个相机文件（最好重新复制一次最新的）：
-#      camera_dahua.py、camera_hw.py、camera_store.py、camera_uplink.py、camera_worker.py
+#   1. 盒子上 /camtest 里放仓库 firmware/ed1_v2/ 的 6 个文件（最好重新复制一次最新的）：
+#      camera_dahua.py、camera_hw.py、camera_store.py、camera_uplink.py、camera_worker.py、net_link.py
 #   2. 盒子上已有 /camera_settings.json（相机密码，检查脚本那一步写好的）。
 #   3. Thonny 打开本文件，按 F5。最多跑 6 分钟。
 #   4. 复制全部输出发回来，然后按盒子复位键（或拔插电），回到正式程序。
@@ -15,7 +15,7 @@
 
 # ---- 开关（一般不用改）----
 APP_SLOT = ""  # 留空：自动找当前程序槽；找不到时填 "A" 或 "B"
-MODULE_DIR = "/camtest"  # 5 个相机文件从这个文件夹取；空串 = 用已装程序包里的
+MODULE_DIR = "/camtest"  # 上面 6 个文件从这个文件夹取；空串 = 用已装程序包里的
 UPLOAD_ROOT = "/camup"  # 内部闪存上放照片的目录（正式程序用 /sd/cam，互不相干）
 RUN_MINUTES = 6  # 最多跑几分钟
 
@@ -140,7 +140,7 @@ def load_modules(path):
     sys.path.insert(0, path)
     if MODULE_DIR:
         sys.path.insert(0, MODULE_DIR)  # 排在程序槽前面：相机文件从这里取
-    for name in CAMERA_MODULES + ("network_runtime", "control_runtime"):
+    for name in CAMERA_MODULES + ("net_link", "network_runtime", "control_runtime"):
         sys.modules.pop(name, None)
     import camera_dahua
     import camera_hw
@@ -221,9 +221,17 @@ def connect(cfg, worker):
     return runtime
 
 
+def lan_link(hw, wlan):
+    """网口的 open 要的参数：新程序收 net_link 的 WifiLink，旧程序直接收 wlan。"""
+    if not hasattr(hw.Lan, "keep_default"):
+        return wlan
+    from net_link import WifiLink
+    return WifiLink(None, time, wlan)
+
+
 def open_lan(hw, lan, runtime, settings):
     title("2. 网口")
-    code = lan.open(runtime.wlan)
+    code = lan.open(lan_link(hw, runtime.wlan))
     begin = time.ticks_ms()
     while code == "NO_LINK" and time.ticks_diff(time.ticks_ms(), begin) < hw.LINK_WAIT_MS:
         time.sleep_ms(200)
@@ -843,7 +851,7 @@ def main_upload():
         return
     if MODULE_DIR and not exists(MODULE_DIR + "/camera_worker.py"):
         note("相机文件", False, MODULE_DIR + " 里没有 camera_worker.py："
-             "照文件开头第 1 步把 5 个相机文件复制进去")
+             "照文件开头第 1 步把 6 个文件复制进去")
         return
     try:
         hw, store_module, worker = load_modules(path)
@@ -855,7 +863,7 @@ def main_upload():
              and hasattr(hw, "card_object"))
     if not fresh:
         note("相机文件", False, (MODULE_DIR or path) + " 里的相机文件是旧版："
-             "重新复制仓库 firmware/ed1_v2/ 的 5 个相机文件")
+             "重新复制仓库 firmware/ed1_v2/ 的 6 个文件")
         return
     settings = read_settings(worker)
     if settings is None or not check_identity(cfg):

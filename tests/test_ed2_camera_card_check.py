@@ -7,6 +7,8 @@ import sys
 import types
 from pathlib import Path
 
+from test_ed2_camera_upload_check import script as upload_script
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "firmware/ed2_checks/camera_1b_check.py").read_text(encoding="utf-8")
 
@@ -66,3 +68,13 @@ def test_other_slots_release_card_first_and_explain_259(capsys):
     assert hw.events == [("drop", [])]  # 先释放，再去建 slot 1
     assert machine.made == [1]
     assert "-259 可能只是主控被 slot 0 占着" in capsys.readouterr().out
+
+
+def test_scripts_open_lan_on_old_and_new_program(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "firmware/ed1_v2"))
+    wlan = object()
+    old, new = type("Lan", (), {}), type("Lan", (), {"keep_default": None})
+    for check in (load_check(), upload_script):
+        assert check.lan_link(types.SimpleNamespace(Lan=old), wlan) is wlan
+        link = check.lan_link(types.SimpleNamespace(Lan=new), wlan)
+        assert link.kind == "WIFI" and link.iface is wlan

@@ -663,7 +663,7 @@ class CameraWorker:
             self._subnet_clash()
 
     def _subnet_clash(self):
-        """网口因撞网段被关、这次开机不再开：再连 192.168.50.x 会经在用的网发给新网段上的别的设备。
+        """网口因撞网段被关（换到另一种网才再开）：再连 192.168.50.x 会经在用的网发给新网段上的别的设备。
         进行中的轮次剩下的视角记 UNREACHABLE 并结束。"""
         self.lan_open = False
         self.last_error = "LAN_SUBNET_CLASH"

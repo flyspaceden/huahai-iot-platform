@@ -1,8 +1,8 @@
 # 果园摄像头 第 1B 期 实物检查（装相机的 ED2 上用；不连平台）
 # F5 是软重启、不跑 main.py，本脚本自己把相机模块建起来。两种用法：
 # 做法一（不装新程序包，现场盒子仍跑已发布的 2.2.0-ed2）：
-#   1. Thonny 里在盒子上新建文件夹 /camtest，把仓库 firmware/ed1_v2/ 里这 5 个文件复制进去：
-#      camera_dahua.py、camera_hw.py、camera_store.py、camera_uplink.py、camera_worker.py
+#   1. Thonny 里在盒子上新建文件夹 /camtest，把仓库 firmware/ed1_v2/ 里这 6 个文件复制进去：
+#      camera_dahua.py、camera_hw.py、camera_store.py、camera_uplink.py、camera_worker.py、net_link.py
 #      （它们用到的其他模块 control_runtime、network_runtime 和 2.2.0-ed2 里的一样，用盒子上原有的）
 #   2. 把 firmware/ed2_checks/camera_settings.example.json 另存到盒子上为 /camera_settings.json，
 #      把里面 password 的占位文字换成相机密码。2.2.0-ed2 的正式程序不认这个文件，放着没有影响。
@@ -31,7 +31,7 @@ PROBE_ADDRESS = 1
 PROBE_BAUD = 9600
 PROBE_EVERY_S = 30
 APP_SLOT = ""  # 留空：自动找当前程序槽；找不到时填 "A" 或 "B"
-MODULE_DIR = ""  # 做法一填 "/camtest"：5 个相机文件从这个文件夹取，其余仍用当前程序槽的
+MODULE_DIR = ""  # 做法一填 "/camtest"：6 个文件从这个文件夹取，其余仍用当前程序槽的
 UNREACHABLE_TEST = ""  # 填一个没人用的 192.168.50.x 才测“连不通的相机卡多久”；留空不测
 RUN_WORKER = True  # 用正式程序的拍照状态机拍一轮（不连平台），看它最长一小步用多久
 
@@ -140,7 +140,8 @@ def load_modules(path):
     sys.path.insert(0, path)
     if MODULE_DIR:
         sys.path.insert(0, MODULE_DIR)  # 排在程序槽前面：相机文件从这里取
-    for name in CAMERA_MODULES + ("board_ed2", "template_codec", "network_runtime", "control_runtime"):
+    for name in CAMERA_MODULES + ("net_link", "board_ed2", "template_codec", "network_runtime",
+                                  "control_runtime"):
         sys.modules.pop(name, None)
     import camera_dahua
     import camera_hw
@@ -354,6 +355,14 @@ def join_wifi(cfg):
     return wlan, network
 
 
+def lan_link(hw, wlan):
+    """网口的 open 要的参数：新程序收 net_link 的 WifiLink，旧程序直接收 wlan。"""
+    if not hasattr(hw.Lan, "keep_default"):
+        return wlan
+    from net_link import WifiLink
+    return WifiLink(None, time, wlan)
+
+
 def open_lan(hw, settings, cfg):
     title("2. 网口")
     import machine
@@ -363,7 +372,7 @@ def open_lan(hw, settings, cfg):
         return None
     print("  WiFi 已连上，盒子 WiFi 地址 " + wlan.ifconfig()[0])
     lan = hw.Lan(network, machine, time, settings["lan_address"])
-    code = lan.open(wlan)
+    code = lan.open(lan_link(hw, wlan))
     begin = time.ticks_ms()
     while code == "NO_LINK" and time.ticks_diff(time.ticks_ms(), begin) < hw.LINK_WAIT_MS:
         time.sleep_ms(200)
@@ -962,7 +971,7 @@ def main_check():
         return
     if MODULE_DIR and not exists(MODULE_DIR + "/camera_worker.py"):
         note("相机文件", False, MODULE_DIR + " 里没有 camera_worker.py："
-             "照文件开头做法一把 5 个相机文件复制进去")
+             "照文件开头做法一把 6 个文件复制进去")
         return
     try:
         hw, dahua, store_module, worker = load_modules(path)

@@ -175,6 +175,27 @@ def test_keep_default_follows_link_change(fake_board):
     ]
 
 
+def test_clash_reopens_only_after_switching_to_other_link(fake_board):
+    wlan, nic = Wlan(), LteNic()
+    lan = _lan(fake_board)
+    assert lan.open(_wifi(wlan)) == "UP"
+    wlan.address = "192.168.50.23"
+    assert lan.check_subnet(_wifi(wlan)) == "LAN_SUBNET_CLASH"
+    wlan.address = "192.168.1.23"
+    fake_board.events.clear()
+    assert lan.open(_wifi(wlan)) == "LAN_SUBNET_CLASH"  # 还是这种网：不反复试
+    assert lan.open(_lte(fake_board)) == "LTE_DOWN"
+    assert fake_board.events == []
+
+    fake_board.lan_error = OSError(5)  # 重开失败：停用，10 分钟后才再试
+    assert lan.open(_lte(fake_board, nic)) == "LAN_UNAVAILABLE"
+    fake_board.lan_error = None
+    assert lan.open(_lte(fake_board, nic)) == "LAN_UNAVAILABLE"
+    fake_board.ms += hw.LAN_RETRY_MS
+    assert lan.open(_lte(fake_board, nic)) == "UP"
+    assert lan.linked() and fake_board.events[-1] == ("set_default", nic)
+
+
 def test_lan_open_sequence(fake_board):
     wlan = Wlan()
     assert _lan(fake_board).open(_wifi(wlan)) == "UP"

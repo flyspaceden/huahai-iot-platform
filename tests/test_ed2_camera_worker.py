@@ -213,33 +213,35 @@ class Lan:
         self.checks = 0  # check_subnet 被调了几次（只读）
         self.clash = False  # WiFi 换到了网口的网段
         self.clashed_at = None  # 关掉网口的时刻
+        self.clashed_kind = None  # 撞的时候在用哪种网
         self.links = []  # 每次调用交进来的网
 
     def open(self, link):
         self.links.append(link)
-        if self.clashed_at is not None:
+        if self.clashed_kind == link.kind:
             return "LAN_SUBNET_CLASH"
         if not self.up and not self.runtime.network_connected:
             return link.kind + "_DOWN"
         self.up = True
         return "UP"
 
-    def _close_if_clash(self):
+    def _close_if_clash(self, link):
         if self.up and self.clash:
             self.up = False
             self.clashed_at = self.runtime.clock.ms
+            self.clashed_kind = link.kind
             return "LAN_SUBNET_CLASH"
         return None
 
     def keep_default(self, link):
         self.links.append(link)
         self.keeps += 1
-        return self._close_if_clash()
+        return self._close_if_clash(link)
 
     def check_subnet(self, link):
         self.links.append(link)
         self.checks += 1
-        return self._close_if_clash()
+        return self._close_if_clash(link)
 
 
 class Put:
@@ -761,7 +763,7 @@ def test_subnet_clash_mid_round_stops_camera_connects(orchard):
     orchard.clock.ms = at("11:00")
     connects = sum(len(c.connects) for c in orchard.cameras.values())
     orchard.run(worker, at("11:10"))
-    assert sum(len(c.connects) for c in orchard.cameras.values()) == connects  # 等重启才再开网口
+    assert sum(len(c.connects) for c in orchard.cameras.values()) == connects  # 没换网就不再开网口
     assert len(failures_of(orchard.platform, "2026-12-18T11:00:00+08:00")) == 13
 
 
@@ -1098,3 +1100,17 @@ def test_busy_true_while_shooting_uploading_or_ptz(orchard):
     assert worker.busy() is True
     run_ptz(orchard, worker)
     assert worker.busy() is False
+
+
+def test_round_shoots_on_lte_after_wifi_clash(orchard):
+    worker = orchard.attach()
+    orchard.lan.clash = True
+    orchard.run(worker, at("09:03"))
+    assert orchard.lan.clashed_kind == "WIFI"
+    assert not worker.lan_open and orchard.snapshots() == 0
+
+    orchard.lan.clash = False
+    orchard.runtime.link = SimpleNamespace(kind="LTE")  # 换到 4G
+    orchard.clock.ms = at("11:00")
+    orchard.run(worker, at("11:03"))
+    assert worker.lan_open and len(orchard.platform.received) == 13
