@@ -18,6 +18,8 @@ BASE = "/api/iot/farm/v1/organizations/00000000-0000-4000-8000-000000000001/coll
         ("sensor-assets/probe/removals", "transfer"),
         ("sensor-assets/probe/relocations", "transfer"),
         ("gateways/box/configuration-syncs", "transfer"),
+        ("gateways/box/network-settings", "deploy"),
+        ("gateways/box/network-settings/retries", "deploy"),
         ("changes/change/corrections", "correct"),
         ("changes/change/voids", "void"),
         ("changes/change/reviews", "review"),
