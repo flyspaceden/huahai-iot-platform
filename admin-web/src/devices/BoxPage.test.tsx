@@ -423,6 +423,29 @@ it('联网方式：一行代替原来的 WiFi；没有改 WiFi 权限的人只�
   expect(screen.getByRole('dialog', { name: '联网方式' })).toBeVisible()
 })
 
+it.each([['只有加盒子', ['gateway:create'], ['collection.read']], ['只有农事的装盒子', [], ['collection.read', 'collection.deploy']]])('联网方式：%s权限的人没有“改”和“再试一次”', async (_name, backend, farm) => {
+  const one = boxNetwork()
+  detail = networkDetail({ desired: { ...one.desired!, status: 'FAILED', reason_code: 'LTE_NO_SIM', can_retry: true } })
+  await open(deviceAccess(backend, farm))
+  expect(within(screen.getByText('联网方式').closest('.box-line') as HTMLElement).queryByRole('button')).toBeNull()
+})
+
+it('盒子不支持时，旧的“改 WiFi”仍只看加盒子权限', async () => {
+  detail = twoBusDetail()
+  await open(deviceAccess(['gateway:create'], ['collection.read']))
+  expect(button('改 WiFi')).toBeVisible()
+})
+
+it.each([['LTE', '天线和 SIM 卡', 'WiFi 换了名字'], ['WIFI', 'WiFi 换了名字', '天线和 SIM 卡']] as const)('查原因：盒子报过联网情况就按实际在用的 %s 说', async (link, said, unsaid) => {
+  const one = networkDetail({ reported: { ...boxNetwork().reported!, link } })
+  detail = { ...one, box: boxInfo('OFFLINE') }
+  await open()
+  fireEvent.click(button('查原因')!)
+  const drawer = screen.getByRole('dialog', { name: '查原因' })
+  expect(drawer).toHaveTextContent(said)
+  expect(drawer).not.toHaveTextContent(unsaid)
+})
+
 it('联网方式：等盒子来取时自己刷新，换好就停', async () => {
   const one = boxNetwork()
   detail = networkDetail({ desired: { ...one.desired!, status: 'PENDING' } })

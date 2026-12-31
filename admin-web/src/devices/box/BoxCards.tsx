@@ -89,7 +89,7 @@ export function BoxSettings({ client, org, detail, can, upgrade, onDialog, onSav
     <h2>设置</h2>
     <div className="box-lines">
       <Line name="名称" action={can('RENAME') && edit('rename', '名称')}>{box.name}</Line>
-      {network && <Line name="联网方式" action={can('CHANGE_WIFI') && edit('network', '联网方式')}><NetworkValue client={client} org={org} detail={detail} network={network} canRetry={can('CHANGE_WIFI')} onSaved={onSaved} /></Line>}
+      {network && <Line name="联网方式" action={can('CHANGE_NETWORK') && edit('network', '联网方式')}><NetworkValue client={client} org={org} detail={detail} network={network} canRetry={can('CHANGE_NETWORK')} onSaved={onSaved} /></Line>}
       {!network && hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
       {/* WiFi 名称能打开盒子页的人都能看；“改”只给有权限的人。没名称又不能改时不显示空的一行 */}
       {!network && hardware?.network_mode === 'WIFI' && (wifi || can('CHANGE_WIFI')) && <Line name="WiFi" action={can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{wifi}</Line>}

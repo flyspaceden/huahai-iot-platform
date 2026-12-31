@@ -70,6 +70,23 @@ it('名称没变、密码留空：沿用盒子里存的；名称变了不让留�
   expect(body()).toMatchObject({ wifi_ssid: '示例果园', wifi_password_sealed: null, keep_wifi_password: true })
 })
 
+it.each([['FAILED', 'WIFI_AUTH_FAILED'], ['FAILED', 'WIFI_PASSWORD_MISSING'], ['FAILED', 'PASSWORD_UNREADABLE'], ['EXPIRED', null]] as const)('上一版 %s %s：名称没变也要重填密码', async (status, reason_code) => {
+  open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, status, reason_code } }))
+  expect(screen.getByLabelText('WiFi 密码')).not.toHaveAttribute('placeholder')
+  save()
+  expect(await screen.findByRole('alert')).toHaveTextContent('请填 WiFi 密码')
+  expect(request).not.toHaveBeenCalled()
+  fill('WiFi 密码', SECRET)
+  save()
+  await waitFor(() => expect(onDone).toHaveBeenCalled())
+  expect(body()).toMatchObject({ keep_wifi_password: false, wifi_password_sealed: expect.any(String) })
+})
+
+it('没换成但和密码无关：密码照样可以留空', () => {
+  open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, status: 'FAILED', reason_code: 'LTE_NO_SIM' } }))
+  expect(screen.getByLabelText('WiFi 密码')).toHaveAttribute('placeholder', '已保存，不改就留空')
+})
+
 it.each([['WIFI_PASSWORD_REQUIRED', 409, '换了 WiFi 名称，要重新填密码'], ['DEPENDENCY_NOT_READY', 503, '现在不能远程改 WiFi 密码，请用 USB 改']])('保存被拒绝 %s：说大白话，还能接着改', async (reasonCode, status, text) => {
   request.mockRejectedValueOnce(Object.assign(new Error('服务端说明'), { reasonCode, status }))
   open()
@@ -98,7 +115,7 @@ it('盒子离线：能存，并说明上线后才会取、可以用 USB 改', ()
   expect(screen.getByRole('button', { name: '保存' })).toBeEnabled()
 })
 
-it('现场改过 WiFi：先填现场的名称，不把旧的填回去', () => {
+it('盒子没在用这份设置：先填盒子现在存着的名称，不把旧的填回去', () => {
   const one = boxNetwork()
   open(networkDetail({ desired: { ...one.desired!, status: 'OVERRIDDEN' }, reported: { ...one.reported!, wifi_ssid_hex: 'e69e9ce59bad' } }))
   expect(screen.getByLabelText(/^WiFi 名称/)).toHaveValue('果园')

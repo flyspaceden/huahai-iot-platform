@@ -1,6 +1,6 @@
 // 联网方式：远程改。密码只在输入框的状态里，加密后才提交；明文不进请求、存储、日志和报错。
 import { useId, useState } from 'react'
-import { linkName, networkProblem, otherLink, savedSsid, usesLink, type BoxNetwork, type Link, type NetworkForm } from '../../boxNetwork'
+import { linkName, networkProblem, otherLink, passwordLost, savedSsid, usesLink, type BoxNetwork, type Link, type NetworkForm } from '../../boxNetwork'
 import { wifiName } from '../../boxWifi'
 import { Button, Checkbox, FormRow, Segmented, TextField } from '../../design'
 import { sealPassword } from '../../networkSeal'
@@ -19,13 +19,13 @@ const refused = <T,>(request: Promise<T>): Promise<T> => request.catch((error: u
 })
 
 function initial({ desired, reported }: BoxNetwork): NetworkForm {
-  // 现场改过 WiFi：先填现场的，免得一保存又换回旧的
+  // 现场改过，或盒子里的设置丢了：先填盒子现在存着的，免得一保存又换回旧的
   const hex = desired?.status === 'OVERRIDDEN' ? reported?.wifi_ssid_hex ?? desired.wifi_ssid_hex : desired?.wifi_ssid_hex ?? reported?.wifi_ssid_hex
   return { primary: desired?.primary ?? reported?.link ?? 'WIFI', backup: desired?.backup ?? false, lteApn: desired?.lte_apn ?? '', wifiSsid: wifiName(hex ?? null), wifiPassword: '' }
 }
 
 export function BoxNetworkDialog({ client, org, detail, onClose, onDone }: BoxDialogProps) {
-  const network = detail.settings.network!, savedHex = network.reported?.wifi_ssid_hex ?? null
+  const network = detail.settings.network!, savedHex = passwordLost(network) ? null : network.reported?.wifi_ssid_hex ?? null
   const [form, setForm] = useState(() => initial(network)), [invalid, setInvalid] = useState(''), [shown, setShown] = useState(false)
   const { run, busy, uncertain, error } = useCommand<BoxNetwork>()
   const secretId = useId(), hintId = useId()

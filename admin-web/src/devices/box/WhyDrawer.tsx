@@ -1,5 +1,6 @@
 // 查原因：盒子离线或数据晚了时照着看的三步。“再看看”只是重新读状态。
 import { useState } from 'react'
+import { linkInUse } from '../../boxNetwork'
 import { Button, Drawer } from '../../design'
 import type { BoxDetail, BoxState } from '../devices.api'
 
@@ -20,7 +21,7 @@ export default function WhyDrawer({ detail, reread, onBack, onReport, onClose }:
   onReport?: () => void; onClose: () => void
 }) {
   const [busy, setBusy] = useState(false), [result, setResult] = useState('')
-  const mode = detail.settings.hardware?.network_mode
+  const mode = linkInUse(detail.settings)
   const look = async () => {
     setBusy(true); setResult('')
     try {

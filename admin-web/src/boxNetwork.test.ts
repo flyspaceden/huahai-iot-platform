@@ -1,4 +1,4 @@
-import { NETWORK_REASON, networkLine, networkProblem, ssidHex, type BoxNetwork, type NetworkForm } from './boxNetwork'
+import { linkInUse, NETWORK_REASON, networkLine, networkProblem, ssidHex, type BoxNetwork, type NetworkForm } from './boxNetwork'
 
 const HEX = ssidHex('示例果园')
 const desired = (over: Partial<NonNullable<BoxNetwork['desired']>> = {}): NonNullable<BoxNetwork['desired']> => ({
@@ -34,11 +34,11 @@ describe('联网方式这一行', () => {
     expect(main(network({ status: 'PENDING' }, { blocked: 'APP_TRIAL' }))).toBe('盒子正在忙别的，忙完就来取')
     expect(main(network({ status: 'FETCHED' }))).toBe('盒子正在试')
   })
-  it('没换成、密码已删、现场改过', () => {
+  it('没换成、密码已删、盒子没在用这份', () => {
     expect(networkLine(network({ status: 'FAILED', reason_code: 'WIFI_AUTH_FAILED' }, { link: 'WIFI' }), true)).toMatchObject({ main: '没换成，仍在用 WiFi：密码不对', tone: 'bad' })
     expect(main(network({ status: 'FAILED', reason_code: 'SOMETHING_NEW' }))).toBe('没换成，仍在用 4G')
     expect(main(network({ status: 'EXPIRED' }))).toBe('密码已删除，请重新填写')
-    expect(main(network({ status: 'OVERRIDDEN' }))).toBe('现场改过 WiFi，请重新保存')
+    expect(main(network({ status: 'OVERRIDDEN' }))).toBe('盒子没在用这份设置，请重新保存')
   })
   it('在用备用、在用退路、备用没通', () => {
     const last_switch = { at: 1798691460, reason: 'PRIMARY_DOWN', from: 'LTE', to: 'WIFI' } as const
@@ -57,6 +57,14 @@ describe('联网方式这一行', () => {
     for (const code of ['WIFI_NOT_FOUND', 'WIFI_AUTH_FAILED', 'WIFI_FAILED', 'WIFI_PASSWORD_MISSING', 'LTE_NO_SIM', 'LTE_NO_SIGNAL', 'LTE_CONNECT_FAILED', 'PLATFORM_UNREACHABLE', 'SETTINGS_INVALID', 'POWER_LOST', 'LAN_SUBNET_CLASH', 'PASSWORD_UNREADABLE'])
       expect(NETWORK_REASON[code], code).toMatch(/[\u3400-\u9fff]/)
   })
+})
+
+it('现在用哪种网：有报告看报告，没有看型号', () => {
+  const hardware = { network_mode: 'WIFI' as const }
+  expect(linkInUse({ hardware, network: network() })).toBe('LTE')
+  expect(linkInUse({ hardware, network: { ...network(), reported: null } })).toBe('WIFI')
+  expect(linkInUse({ hardware })).toBe('WIFI')
+  expect(linkInUse({ hardware: null })).toBeUndefined()
 })
 
 describe('填的内容', () => {

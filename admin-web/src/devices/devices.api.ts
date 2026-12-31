@@ -336,11 +336,11 @@ export function useDeviceAccess(farm: ReadonlySet<string>): DeviceAccess {
   return useMemo(() => ({ functions, farm }), [functions, farm])
 }
 export type DeviceAction = NextAction | NoticeAction
-  | 'ADD_BOX' | 'CHANGE_WIFI' | 'MOVE_BOX' | 'FINISH_ORDER' | 'REPORT' | 'MOVE_PROBE' | 'CHANGE_ADDRESS' | 'CALIBRATE'
+  | 'ADD_BOX' | 'CHANGE_WIFI' | 'CHANGE_NETWORK' | 'MOVE_BOX' | 'FINISH_ORDER' | 'REPORT' | 'MOVE_PROBE' | 'CHANGE_ADDRESS' | 'CALIBRATE'
   | 'CONFIGURE' | 'RENAME' | 'UPGRADE' | 'REGISTER' | 'CORRECT' | 'VOID' | 'REVIEW_CHANGE' | 'CONTROL_PAUSE' | 'CONTROL_RECONFIRM'
 const REPLACE = { backend: ['gateway:create'], farm: ['collection.transfer', 'collection.deploy'] }
 const NEEDS: Record<Exclude<DeviceAction, 'TROUBLESHOOT' | 'DIAGNOSE' | 'REVIEW'>, { backend?: string[]; farm?: string[] }> = {
-  ADD_BOX: { backend: ['gateway:create'] }, CHANGE_WIFI: { backend: ['gateway:create'] }, RESUME_INSTALL: { backend: ['gateway:create'] },
+  ADD_BOX: { backend: ['gateway:create'] }, CHANGE_WIFI: { backend: ['gateway:create'] }, CHANGE_NETWORK: { backend: ['gateway:create'], farm: ['collection.deploy'] }, RESUME_INSTALL: { backend: ['gateway:create'] },
   ADD_PROBE: { backend: ['sensor:create'] }, READ_NOW: { backend: ['sensor:create'] }, CHANGE_ADDRESS: { backend: ['sensor:create'] },
   INSTALL: { farm: ['collection.deploy'] }, MOVE_BOX: { farm: ['collection.deploy'] }, RETIRE_BOX: { farm: ['collection.deploy'] }, FINISH_ORDER: { farm: ['collection.deploy'] },
   MOVE_PROBE: { farm: ['collection.transfer'] }, REMOVE_PROBE: { farm: ['collection.transfer'] }, RESEND: { farm: ['collection.transfer'] },

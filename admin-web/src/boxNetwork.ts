@@ -31,6 +31,12 @@ export const linkName: Record<Link, string> = { LTE: '4G', WIFI: 'WiFi' }
 export const otherLink = (link: Link): Link => link === 'LTE' ? 'WIFI' : 'LTE'
 export const usesLink = (form: Pick<NetworkForm, 'primary' | 'backup'>, link: Link) => form.primary === link || form.backup
 
+/** 现在用哪种网：盒子报过就按它报的，没报过按型号。 */
+export const linkInUse = (settings: { hardware: { network_mode: Link } | null; network?: BoxNetwork | null }): Link | undefined => settings.network?.reported?.link ?? settings.hardware?.network_mode
+/** 上一版的密码不对或已经没了：名称没变也不能留空，不然后台会接着用那份错的。 */
+export const passwordLost = ({ desired }: BoxNetwork) => desired?.status === 'EXPIRED'
+  || desired?.status === 'FAILED' && ['WIFI_AUTH_FAILED', 'WIFI_PASSWORD_MISSING', 'PASSWORD_UNREADABLE'].includes(desired.reason_code ?? '')
+
 export const NETWORK_REASON: Record<string, string> = {
   WIFI_NOT_FOUND: '没搜到这个 WiFi（要 2.4G，且不能隐藏名称）',
   WIFI_AUTH_FAILED: '密码不对',
@@ -82,7 +88,7 @@ export function networkLine({ desired, reported }: BoxNetwork, online: boolean):
   if (desired?.status === 'FETCHED') return only('盒子正在试', 'wait')
   if (desired?.status === 'FAILED') return only('没换成' + (online && reported?.link ? '，仍在用 ' + linkName[reported.link] : '') + because(desired.reason_code), 'bad')
   if (desired?.status === 'EXPIRED') return only('密码已删除，请重新填写', 'bad')
-  if (desired?.status === 'OVERRIDDEN') return only('现场改过 WiFi，请重新保存', 'bad')
+  if (desired?.status === 'OVERRIDDEN') return only('盒子没在用这份设置，请重新保存', 'bad')
   if (!reported?.link) return only('还不知道在用哪种网', 'wait')
 
   const { link, role, last_switch: last } = reported
