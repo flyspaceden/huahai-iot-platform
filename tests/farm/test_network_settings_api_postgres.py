@@ -6,6 +6,7 @@ test_box_configuration_gap_143_postgres。盒子那头直接以收图账号调�
 
 import base64
 import json
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,6 +20,8 @@ from test_gateway_network_settings_157_postgres import report
 from test_pond_maps_postgres import isolated_scene, maps_scene
 from test_sensor_initialization_postgres import data
 
+from huahai_iot_farm import collection_models as cm
+from huahai_iot_farm import collection_service as collection
 from huahai_iot_farm import network_settings
 from huahai_iot_farm.insurer_access import CATEGORY_PERMISSIONS, InsurerView
 from huahai_iot_farm.network_secret import open_sealed, seal
@@ -145,6 +148,44 @@ def test_unsupported_box_only_takes_usb_save(b, keys):
     assert (saved["desired"]["via"], saved["desired"]["status"]) == ("USB", "PENDING")
 
 
+def test_scrapped_box_takes_nothing(b, keys):
+    gateway = ready(b)
+    before = data(save(b, gateway, wifi_password_sealed=sealed(keys, gateway)))["desired"]["version"]
+    body = b.command(cm.GatewayRetirement, [("GATEWAY", gateway)], occurred_at=datetime.now(UTC))
+    b.run(lambda tx: collection.scrap(tx, gateway, body))
+    lte_only = save(b, gateway, backup=False, wifi_ssid=None)
+    for response in (lte_only, save(b, gateway, via="USB"), retry(b, gateway)):
+        refused(response, "COLLECTION_GATEWAY_SCRAPPED", 409)
+    assert stored(b, gateway)["version"] == before
+
+
+def test_records_say_what_changed():
+    def saved(**changes):
+        return {"kind": "SAVED", "detail": {
+            "version": 1, "primary": "LTE", "backup": True, "wifi_ssid_hex": SSID.encode().hex(),
+            "via": "REMOTE", "retry": False, **changes}}
+
+    def texts(*oldest_first):
+        found = network_settings.event_texts([*reversed(oldest_first)])
+        return [text for _, text in reversed(found)]
+
+    other = "示例果园二".encode().hex()
+    lte = {"backup": False, "wifi_ssid_hex": None}
+    assert texts(saved(), saved(wifi_ssid_hex=other), saved(wifi_ssid_hex=other, retry=True),
+                 saved(wifi_ssid_hex=other), saved(**lte), saved(**lte),
+                 saved(primary="WIFI", via="USB")) == [
+        "联网方式改为主用 4G、备用 WiFi",
+        "WiFi 改为“示例果园二”",
+        "让盒子再试一次：主用 4G、备用 WiFi",
+        "4G 或 WiFi 设置改了",
+        "联网方式改为只用 4G",
+        "4G 设置改了",
+        "联网方式改为主用 WiFi、备用 4G（现场插 USB 写入）",
+    ]
+    detail = {"at": None, "reason": "LAST_RESORT", "from": "WIFI", "to": "LTE"}
+    assert texts({"kind": "SWITCHED", "detail": detail}) == ["一直连不上平台，换成 4G 再试"]
+
+
 def test_without_key_only_lte_can_be_saved(b, monkeypatch):
     monkeypatch.delenv(network_settings.KEY_FILE, raising=False)
     gateway = ready(b)
@@ -192,11 +233,16 @@ def test_requires_gateway_create_permission(b, keys):
     assert b.sql("SELECT 1 FROM farm.gateway_network_settings WHERE gateway_id=ANY(%s::uuid[])",
                  ([gateway, foreign],)) == []
     # 两样权限都有、管这口塘的人可以；他在盒子页看不到人名
-    allowed = Person(b, unit=b.ua, codes=CODES, shadow=True)
-    data(save(b, gateway, allowed, backup=False, wifi_ssid=None))
+    allowed, key = Person(b, unit=b.ua, codes=CODES, shadow=True), str(uuid4())
+    data(save(b, gateway, allowed, key=key, backup=False, wifi_ssid=None))
     found = page(b, gateway, allowed)
     assert found["scope"] == "PONDS" and found["settings"]["network"]["desired"]["updated_by_name"] is None
     assert [r["actor_name"] for r in network_records(b, gateway, allowed)] == [None]
+    # 别人又存过以后重发自己那条命令，也看不到别人的名字
+    latest = data(save(b, gateway, backup=False, wifi_ssid=None, lte_apn="cmnet"))["desired"]
+    assert latest["updated_by_name"]
+    again = data(save(b, gateway, allowed, key=key, backup=False, wifi_ssid=None))["desired"]
+    assert again == {**latest, "updated_by_name": None}
 
 
 def test_insurer_is_refused(places, ins):

@@ -16,6 +16,8 @@ import psycopg
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from . import collection_repository as repo
+from . import collection_service as collection
+from . import device_facts
 from .models import Command
 from .network_secret import SEALED_BYTES, SealError, public_spki_b64
 from .repository import fail
@@ -123,6 +125,9 @@ def read(tx, gateway_id) -> tuple[dict | None, list[dict]]:
         return None, []
     found = _call(tx, "gateway_network_view", (gateway_id,))
     network = {key: found[key] for key in ("support", "desired", "reported")}
+    # 按塘的成员不给人名，同盒子页别处。先问 sees_range：没有看塘权限的人直接问 company_wide 会报 403
+    if network["desired"] and not (device_facts.sees_range(tx) and device_facts.company_wide(tx)):
+        network["desired"]["updated_by_name"] = None
     return {**network, "seal_key": seal_key()}, found["events"]
 
 
@@ -158,6 +163,7 @@ def save(tx, gateway_id, body: NetworkSettings) -> dict:
     _authorize(tx, gateway_id)
 
     def apply():
+        collection._reject_scrapped(tx, gateway_id)
         if body.via == "REMOTE":
             _supported(tx, gateway_id)
         sealed = body.wifi_password_sealed
@@ -177,6 +183,7 @@ def retry(tx, gateway_id, body: Command) -> dict:
     _authorize(tx, gateway_id)
 
     def apply():
+        collection._reject_scrapped(tx, gateway_id)
         _supported(tx, gateway_id)
         return _version(_call(tx, "gateway_network_retry", (gateway_id,)))
 
@@ -203,18 +210,41 @@ def _switch_text(detail) -> str | None:
         "PRIMARY_DOWN": f"主用 {source} 断了，换到备用 {target}",
         "PRIMARY_BACK": f"换回主用 {target}",
         "BOTH_DOWN": f"主用和备用都连不上，换成 {target} 再试",
-        "LAST_RESORT": f"一直连不上平台，改用退路 {target}",
+        "LAST_RESORT": f"一直连不上平台，换成 {target} 再试",
         "DEVICE_CONFIG_CHANGED": f"现场改过盒子的网络，改用 {target}",
     }.get(reason, "换过一次网")
 
 
-def event_text(event) -> str | None:
-    """一条联网记录怎么说；不用写进“记录”的为 None。"""
+def _saved_text(detail, before) -> str:
+    """before：再往前一次存的内容；没有，或早得没取到，为 None。"""
+    if before is None or any(detail[key] != before[key] for key in ("primary", "backup")):
+        return f"联网方式改为{_plan_text(detail)}"
+    ssid = detail["wifi_ssid_hex"]
+    if ssid != before["wifi_ssid_hex"]:
+        return f"WiFi 改为“{bytes.fromhex(ssid).decode('utf-8', 'replace')}”"
+    # 事件里没有接入点，也不记密码换没换，分不清改的是哪样就不说死
+    if ssid is None:
+        return "4G 设置改了"
+    return "4G 或 WiFi 设置改了" if detail["backup"] else "WiFi 设置改了"
+
+
+def event_texts(events) -> list[tuple[dict, str]]:
+    """[(联网记录, 怎么说)]，新的在前；不用写进“记录”的不在里面。"""
+    found, before = [], None
+    for event in reversed(events):
+        if text := _event_text(event, before):
+            found.append((event, text))
+        if event["kind"] == "SAVED":
+            before = event["detail"]
+    return found[::-1]
+
+
+def _event_text(event, before) -> str | None:
     kind, detail = event["kind"], event["detail"]
     if kind == "SAVED":
         if detail["retry"]:
             return f"让盒子再试一次：{_plan_text(detail)}"
-        return f"联网方式改为{_plan_text(detail)}" + ("（现场插 USB 写入）" if detail["via"] == "USB" else "")
+        return _saved_text(detail, before) + ("（现场插 USB 写入）" if detail["via"] == "USB" else "")
     if kind == "APPLIED":
         return f"盒子已换成{_plan_text(detail)}"
     if kind == "FAILED":

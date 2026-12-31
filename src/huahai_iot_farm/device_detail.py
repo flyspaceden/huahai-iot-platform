@@ -50,8 +50,6 @@ def detail(tx, gateway_id) -> dict:
         box, [facts.probes[UUID(probe["device_id"])] for probe in probes], now)
     app, unit = more["app"], None
     network, network_events = network_settings.read(tx, gateway_id)
-    if network and network["desired"] and not facts.company_wide:
-        network["desired"]["updated_by_name"] = None
     if box.unit:
         unit = {**{key: box.unit[key] for key in UNIT_FIELDS}, "organization_id": tx.org}
     return {
@@ -230,9 +228,8 @@ def _records(tx, facts, box, events, probes, orders, upgrades, network_events, n
             if item["status"] == "HEALTHY":
                 add(when(item["updated_at"]), "UPGRADED",
                     f"程序{'退回' if item['rollback'] else '升级'}到 {item['version']}")
-    for event in network_events:
-        at, text = when(event["at"]), network_settings.event_text(event)
-        if text and visible(at):
+    for event, text in network_settings.event_texts(network_events):
+        if visible(at := when(event["at"])):
             add(at, "NETWORK", text, name=event["actor_name"])
     found.sort(key=lambda r: (r["at"], RECORD_ORDER.get(r["kind"], 2)), reverse=True)
     return found[:MAX_RECORDS]
