@@ -10,18 +10,20 @@ import { devicesApi, type BoxChange, type BoxDetail, type Expected } from '../de
 import '../devices.css'
 
 /** 结果不明时（uncertain）内容锁住、不能关，只能原样再点一次。 */
-export function DialogForm({ title, description, submitLabel, closeLabel = submitLabel ? '取消' : '关闭', danger, disabled, busy = false, uncertain = false, error, actions, onSubmit, onClose, children }: {
+export function DialogForm({ title, description, submitLabel, closeLabel = submitLabel ? '取消' : '关闭', danger, disabled, busy = false, uncertain = false, closable = !uncertain, error, actions, onSubmit, onClose, children }: {
   title: string; description?: ReactNode
   /** 不给就没有提交按钮。 */
   submitLabel?: string; closeLabel?: string; danger?: boolean; disabled?: boolean; busy?: boolean; uncertain?: boolean; error?: string
+  /** 结果不明时也让关。 */
+  closable?: boolean
   /** 提交按钮左边的别的按钮。 */
   actions?: ReactNode
   onSubmit?: () => void; onClose: () => void; children?: ReactNode
 }) {
   const formId = useId()
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !disabled) onSubmit?.() }
-  return <Drawer open size="sm" title={title} description={description} onClose={onClose} closeOnScrim={false} closeDisabled={busy || uncertain}
-    footer={<>{actions}<Button disabled={busy || uncertain} onClick={onClose}>{closeLabel}</Button>
+  return <Drawer open size="sm" title={title} description={description} onClose={onClose} closeOnScrim={false} closeDisabled={busy || !closable}
+    footer={<>{actions}<Button disabled={busy || !closable} onClick={onClose}>{closeLabel}</Button>
       {submitLabel && <Button variant={danger ? 'danger' : 'primary'} type="submit" form={formId} loading={busy} disabled={disabled}>{submitLabel}</Button>}</>}>
     <form id={formId} className="device-dialog-form" noValidate onSubmit={submit}>
       <fieldset className="device-dialog-fields" disabled={busy || uncertain}>{children}</fieldset>

@@ -16,8 +16,8 @@ import '../../deviceBoard/wifi-fields.css'
 
 const USB_ONLY = '现在不能远程改 WiFi 密码，请用 USB 改'
 /** 这两种是明确没存上；后一种回 503，不改状态码会被当成“不确定存上没有”而锁住表单。 */
-const refused = <T,>(request: Promise<T>, sameName: boolean): Promise<T> => request.catch((error: unknown) => {
-  const reasonCode = reasonOf(error), text = reasonCode === 'WIFI_PASSWORD_REQUIRED' ? (sameName ? REFILL : RENAMED) : reasonCode === 'DEPENDENCY_NOT_READY' ? USB_ONLY : ''
+const refused = <T,>(request: Promise<T>, refill: string): Promise<T> => request.catch((error: unknown) => {
+  const reasonCode = reasonOf(error), text = reasonCode === 'WIFI_PASSWORD_REQUIRED' ? refill : reasonCode === 'DEPENDENCY_NOT_READY' ? USB_ONLY : ''
   throw text ? Object.assign(new Error(text), { reasonCode, status: 409 }) : error
 })
 
@@ -33,7 +33,7 @@ export function BoxNetworkDialog({ client, org, detail, onClose, onDone }: BoxDi
   const { run, busy, uncertain, error } = useCommand<BoxNetwork>()
   // USB 的登记单独一份：结果不明时，“保存”不能把它当成远程的重发
   const usb = useCommand<BoxNetwork>()
-  const [step, setStep] = useState(''), [usbError, setUsbError] = useState(''), [portMissing, setPortMissing] = useState(false)
+  const [step, setStep] = useState(''), [usbError, setUsbError] = useState(''), [portMissing, setPortMissing] = useState(false), [leaving, setLeaving] = useState(false)
   const serial = useRef<GatewaySerial | null>(null), alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false; void serial.current?.close() } }, [])
   const secretId = useId(), hintId = useId()
@@ -42,9 +42,9 @@ export function BoxNetworkDialog({ client, org, detail, onClose, onDone }: BoxDi
   const plain = { autoComplete: 'off', autoCapitalize: 'off', autoCorrect: 'off', spellCheck: false } as const
   const lte = usesLink(form, 'LTE'), wifi = usesLink(form, 'WIFI'), lost = passwordLost(network, form.wifiSsid), kept = !lost && savedSsid(form.wifiSsid, savedHex)
 
-  const renew = wifi && !(kept && !form.wifiPassword), sameName = savedSsid(form.wifiSsid, network.desired?.wifi_ssid_hex ?? savedHex)
+  const renew = wifi && !(kept && !form.wifiPassword), refill = lost ?? (savedSsid(form.wifiSsid, network.desired?.wifi_ssid_hex ?? savedHex) ? REFILL : RENAMED)
   const bodyOf = (via: NetworkBody['via'], sealed: string | null): NetworkBody => ({ primary: form.primary, backup: form.backup, lte_apn: lte ? form.lteApn : '', wifi_ssid: wifi ? form.wifiSsid : null, wifi_password_sealed: sealed, keep_wifi_password: wifi && !renew, via })
-  const save = (body: NetworkBody) => (key: string) => refused(devicesApi.saveNetwork(client, org, detail.box.gateway_id, body, key), sameName)
+  const save = (body: NetworkBody) => (key: string) => refused(devicesApi.saveNetwork(client, org, detail.box.gateway_id, body, key), refill)
 
   const submit = async () => {
     setUsbError(''); setPortMissing(false)
@@ -57,8 +57,8 @@ export function BoxNetworkDialog({ client, org, detail, onClose, onDone }: BoxDi
     if (await run(save(bodyOf('REMOTE', sealed)))) onDone('联网方式已保存')
   }
 
-  // 离线的盒子取不到、没有加密钥匙时改不了密码：都要到现场插 USB
-  const offline = detail.box.state === 'OFFLINE', offerUsb = offline || !network.seal_key
+  // 离线的盒子取不到、没有加密钥匙时改不了密码，都要到现场插 USB；登记了还没写进去的，盒子又上线了也要能接着写
+  const offline = detail.box.state === 'OFFLINE', offerUsb = offline || !network.seal_key || network.desired?.via === 'USB' && network.desired.status === 'PENDING'
   const usbBlocked = !GatewaySerial.supported() ? '用 USB 改，要在电脑上用 Chrome 或 Edge 打开后台。' : !detail.unit ? '这台盒子没装，先装好再用 USB 改。' : ''
   const byUsb = async () => {
     if (step || usbBlocked) return
@@ -84,7 +84,7 @@ export function BoxNetworkDialog({ client, org, detail, onClose, onDone }: BoxDi
       if (wanted.via !== 'USB' || wanted.primary !== form.primary || wanted.backup !== form.backup || wifi && !savedSsid(form.wifiSsid, wanted.wifi_ssid_hex)) throw new Error('别人刚改过联网方式，请关掉这个窗口重新打开。')
       await box.writeNetworkSettings({ ...settings, version: wanted.version })
       await box.restart()
-      if (alive.current) onDone('已写进盒子，盒子正在重启')
+      if (alive.current) onDone('已写进盒子，盒子正在重启', { pending: false, usb: true })
     } catch (reason) {
       if (!alive.current) return
       if (reason instanceof NetworkRejected) setInvalid(reason.message)
@@ -96,8 +96,10 @@ export function BoxNetworkDialog({ client, org, detail, onClose, onDone }: BoxDi
     }
   }
 
-  return <DialogForm title="联网方式" submitLabel="保存" busy={busy} uncertain={uncertain || usb.uncertain || !!step} disabled={usb.uncertain || !!step} error={invalid || usbError || usb.error || error}
-    actions={offerUsb && <Button loading={!!step} disabled={busy || uncertain || !!usbBlocked} onClick={() => { void byUsb() }}>用 USB 改</Button>} onSubmit={() => { void submit() }} onClose={onClose}>
+  // 登记结果不明又接不上盒子时要能走开：后台多一条没写进去的设置，再写一次就对上了
+  const leave = () => { if (usb.uncertain && !leaving) setLeaving(true); else onClose() }
+  return <DialogForm title="联网方式" submitLabel="保存" busy={busy} uncertain={uncertain || usb.uncertain || !!step} closable={!uncertain && !step} disabled={usb.uncertain || !!step} error={invalid || usbError || usb.error || error}
+    actions={offerUsb && <Button loading={!!step} disabled={busy || uncertain || !!usbBlocked} onClick={() => { void byUsb() }}>用 USB 改</Button>} onSubmit={() => { void submit() }} onClose={leave}>
     {offline && <p className="devices-muted">盒子离线，上线后才会取。急用请到现场用 USB 改。</p>}
     {offerUsb && usbBlocked && <p className="devices-muted">{usbBlocked}</p>}
     <FormRow label="主用"><Segmented label="主用" value={form.primary} options={(['LTE', 'WIFI'] as const).map(value => ({ value, label: linkName[value] }))} onChange={value => change({ primary: value as Link })} /></FormRow>
@@ -115,5 +117,6 @@ export function BoxNetworkDialog({ client, org, detail, onClose, onDone }: BoxDi
     </>}
     {offerUsb && !usbBlocked && (portMissing ? <SerialPortTroubleshoot onRetry={() => { void byUsb() }} /> : <SerialPortHint />)}
     {step && <p role="status">{step}</p>}
+    {leaving && !step && <p role="status">后台可能已经记下这次修改，盒子里还没写。确定要关就再点一次，以后打开这里再用 USB 改一次。</p>}
   </DialogForm>
 }

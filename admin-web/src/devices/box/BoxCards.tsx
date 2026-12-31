@@ -65,12 +65,13 @@ export function useUpgrade(detail: BoxDetail, allowed: boolean): string {
 /** 平台不让连、或没在用的盒子：不会来取设置，报告也是旧的。 */
 const IDLE: BoxState[] = ['ACCESS_STOPPED', 'NOT_INSTALLED', 'SCRAPPED']
 const unsettled = (network: BoxNetwork) => network.desired?.status === 'PENDING' || network.desired?.status === 'FETCHED'
-/** 存了新的联网方式，盒子很快会给结果；离线、停了接入、等人插 USB 的等不到。 */
-export const networkWaiting = ({ box, settings: { network } }: BoxDetail) => network?.support === 'READY' && unsettled(network) && network.desired?.via !== 'USB' && box.state !== 'OFFLINE' && !IDLE.includes(box.state)
+/** 存了新的联网方式，盒子很快会给结果；离线、停了接入、等人插 USB 的等不到，刚用 USB 写好的（written）等得到。 */
+export const networkWaiting = ({ box, settings: { network } }: BoxDetail, written = false) => !!network && unsettled(network) && !IDLE.includes(box.state)
+  && (written && network.desired?.via === 'USB' || network.support === 'READY' && network.desired?.via !== 'USB' && box.state !== 'OFFLINE')
 
 const RETRY_REFUSED: Record<string, string> = { NETWORK_RETRY_UNAVAILABLE: '现在不能再试，请重新填写后保存', NETWORK_SWITCH_UNSUPPORTED: '这台盒子的程序还不支持，请先升级或用 USB 改' }
 type Saving = { client: FarmClient; org: string; onSaved: (message: string, result?: { pending: boolean }) => void }
-function NetworkValue({ client, org, detail, network, canRetry, onSaved }: Saving & { detail: BoxDetail; network: BoxNetwork; canRetry: boolean }) {
+function NetworkValue({ client, org, detail, network, canRetry, written, onSaved }: Saving & { detail: BoxDetail; network: BoxNetwork; canRetry: boolean; written: boolean }) {
   const { run, busy, uncertain, error } = useCommand<BoxNetwork | string>(key => devicesApi.retryNetwork(client, org, detail.box.gateway_id, key).catch((reason: unknown) => {
     // 被拒说明页面上的状态旧了：当成有结果，好让盒子页重读
     const text = RETRY_REFUSED[reasonOf(reason)]
@@ -79,7 +80,7 @@ function NetworkValue({ client, org, detail, network, canRetry, onSaved }: Savin
   }))
   useUnsavedGuard(busy || uncertain)
   const idle = IDLE.includes(detail.box.state)
-  const { main, sub, tone } = networkLine(idle && unsettled(network) ? { ...network, desired: null } : network, !idle && detail.box.state !== 'OFFLINE')
+  const { main, sub, tone } = networkLine(idle && unsettled(network) ? { ...network, desired: null } : network, !idle && detail.box.state !== 'OFFLINE', written)
   const retry = async () => {
     const result = await run()
     if (typeof result === 'string') onSaved(result, { pending: true })
@@ -93,7 +94,7 @@ function NetworkValue({ client, org, detail, network, canRetry, onSaved }: Savin
   </>
 }
 
-export function BoxSettings({ client, org, detail, can, upgrade, onDialog, onSaved }: Props & Saving & { upgrade: string }) {
+export function BoxSettings({ client, org, detail, can, upgrade, written = false, onDialog, onSaved }: Props & Saving & { upgrade: string; written?: boolean }) {
   const { box, settings: { hardware, app, wifi_ssid_hex } } = detail
   const network = detail.settings.network?.support === 'READY' ? detail.settings.network : null
   const edit = (dialog: BoxDialog, name: string) => <Button variant="text" size="sm" aria-label={`改${name}`} onClick={() => onDialog(dialog)}>改</Button>
@@ -103,7 +104,7 @@ export function BoxSettings({ client, org, detail, can, upgrade, onDialog, onSav
     <h2>设置</h2>
     <div className="box-lines">
       <Line name="名称" action={can('RENAME') && edit('rename', '名称')}>{box.name}</Line>
-      {network && <Line name="联网方式" action={can('CHANGE_NETWORK') && edit('network', '联网方式')}><NetworkValue client={client} org={org} detail={detail} network={network} canRetry={can('CHANGE_NETWORK')} onSaved={onSaved} /></Line>}
+      {network && <Line name="联网方式" action={can('CHANGE_NETWORK') && edit('network', '联网方式')}><NetworkValue client={client} org={org} detail={detail} network={network} canRetry={can('CHANGE_NETWORK')} written={written} onSaved={onSaved} /></Line>}
       {!network && hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
       {/* WiFi 名称能打开盒子页的人都能看；“改”只给有权限的人。没名称又不能改时不显示空的一行 */}
       {!network && hardware?.network_mode === 'WIFI' && (wifi || can('CHANGE_WIFI')) && <Line name="WiFi" action={can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{wifi}</Line>}

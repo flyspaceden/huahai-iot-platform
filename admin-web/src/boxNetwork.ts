@@ -39,13 +39,14 @@ export const linkInUse = (settings: { hardware: { network_mode: Link } | null; n
 export class NetworkRejected extends Error {}
 
 const PASSWORD_REASONS = ['WIFI_AUTH_FAILED', 'WIFI_PASSWORD_MISSING', 'PASSWORD_UNREADABLE']
-/** 填的正是上次密码不对、或密码已删的那个 WiFi：名称没变也不能留空，不然会接着用那份错的。别的名称不受影响。 */
-export function passwordLost({ desired, reported }: BoxNetwork, ssid: string): boolean {
+/** 填的正是上次密码不对、或密码已删的那个 WiFi：名称没变也不能留空，不然会接着用那份错的；返回要重填的原因。别的名称不受影响。 */
+export function passwordLost({ desired, reported }: BoxNetwork, ssid: string): string | null {
   const lost: Array<string | null> = []
-  if (desired?.status === 'EXPIRED' || desired?.status === 'FAILED' && PASSWORD_REASONS.includes(desired.reason_code ?? '')) lost.push(desired.wifi_ssid_hex)
+  if (desired?.status === 'FAILED' && PASSWORD_REASONS.includes(desired.reason_code ?? '')) lost.push(desired.wifi_ssid_hex)
   // 主用通了、备用 WiFi 因为密码没通：算换好了，但盒子里存的这份密码是错的
   if (reported?.backup_ok === false && PASSWORD_REASONS.includes(reported.backup_reason ?? '')) lost.push(reported.wifi_ssid_hex)
-  return lost.some(hex => savedSsid(ssid, hex))
+  if (lost.some(hex => savedSsid(ssid, hex))) return REFILL
+  return desired?.status === 'EXPIRED' && savedSsid(ssid, desired.wifi_ssid_hex) ? '存的密码已过期，请重新填' : null
 }
 
 export const NETWORK_REASON: Record<string, string> = {
@@ -71,7 +72,7 @@ export const savedSsid = (ssid: string, savedSsidHex: string | null) => !!ssid &
 
 export const REFILL = '上次这个 WiFi 没连上，请重新填密码', RENAMED = '换了 WiFi 名称，要重新填密码'
 /** lost：见 passwordLost。 */
-export function networkProblem(form: NetworkForm, savedSsidHex: string | null, lost = false): string | null {
+export function networkProblem(form: NetworkForm, savedSsidHex: string | null, lost: string | null = null): string | null {
   if (usesLink(form, 'LTE') && !/^[A-Za-z0-9._-]{0,100}$/.test(form.lteApn)) return '接入点只能填字母、数字和 . _ -，最多 100 个'
   if (!usesLink(form, 'WIFI')) return null
   const { wifiSsid: ssid, wifiPassword: password } = form
@@ -79,7 +80,7 @@ export function networkProblem(form: NetworkForm, savedSsidHex: string | null, l
   // 密码留空：先单看名称，密码用一个合规的顶替
   const problem = wifiProblem({ ssid, password: '00000000' })
   if (problem) return problem
-  if (lost) return REFILL
+  if (lost) return lost
   return savedSsid(ssid, savedSsidHex) ? null : savedSsidHex ? RENAMED : '请填 WiFi 密码'
 }
 
@@ -96,9 +97,10 @@ function clock(seconds: number): string {
 }
 const named = (link: Link, hex: string | null) => link === 'WIFI' && wifiName(hex) ? 'WiFi：' + wifiName(hex) : linkName[link]
 
-export function networkLine({ desired, reported }: BoxNetwork, online: boolean): NetworkText {
+/** written：刚用 USB 写进去，盒子还没报上来。 */
+export function networkLine({ desired, reported }: BoxNetwork, online: boolean, written = false): NetworkText {
   const only = (main: string, tone: NetworkText['tone']): NetworkText => ({ main, sub: null, tone })
-  if (desired?.status === 'PENDING') return only(desired.via === 'USB' ? '等现场用 USB 写入' : !online ? '盒子离线，上线后才会取' : reported?.blocked ? '盒子正在忙别的，忙完就来取' : '等盒子来取（最多 10 分钟）', 'wait')
+  if (desired?.status === 'PENDING') return only(desired.via === 'USB' ? written ? '已写进盒子，等它重启后报上来' : '等现场用 USB 写入' : !online ? '盒子离线，上线后才会取' : reported?.blocked ? '盒子正在忙别的，忙完就来取' : '等盒子来取（最多 10 分钟）', 'wait')
   if (desired?.status === 'FETCHED') return only('盒子正在试', 'wait')
   if (desired?.status === 'FAILED') return only('没换成' + (online && reported?.link ? '，仍在用 ' + linkName[reported.link] : '') + because(desired.reason_code), 'bad')
   if (desired?.status === 'EXPIRED') return only('密码已删除，请重新填写', 'bad')

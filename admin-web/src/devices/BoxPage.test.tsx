@@ -12,6 +12,7 @@ vi.mock('../api', () => ({ adminApi: api }))
 const stub = vi.hoisted(() => (title: string) => ({ probe, order, onDone }: BoxDialogProps) => <div role="dialog" aria-label={title}>{[probe?.name, order?.title].filter(Boolean).join()}<button onClick={() => onDone('弹窗做完了')}>做完</button><button onClick={() => onDone('盒子上线后会收到', { pending: true })}>做完但没收到</button></div>)
 vi.mock('./dialogs/RemoveProbe', () => ({ RemoveProbeDialog: stub('取下探头') }))
 vi.mock('./dialogs/ReplaceBox', () => ({ ReplaceBoxDialog: stub('换一台新盒子') }))
+vi.mock('./dialogs/BoxCamera', () => ({ BoxCameraDialog: ({ onDone }: BoxDialogProps) => <button onClick={() => onDone('已写进盒子', { pending: false, usb: true })}>USB 写好</button> }))
 vi.mock('./dialogs/Report', () => ({ ReportDialog: stub('报修') }))
 vi.mock('./dialogs/Upgrade', () => ({ UpgradeDialog: stub('升级程序') }))
 
@@ -475,6 +476,29 @@ it.each([['离线', 'OFFLINE', 'REMOTE'], ['等 USB', 'NORMAL', 'USB'], ['接入
     render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(await readsIn(60_000)).toBe(0)
+  } finally { vi.useRealTimers() }
+})
+
+it('联网方式：USB 写好以后接着刷，盒子报上来就停；10 分钟还没报也停', async () => {
+  detail = networkDetail({ desired: { ...boxNetwork().desired!, status: 'PENDING', via: 'USB' } })
+  detail.box = boxInfo('OFFLINE')
+  vi.useFakeTimers()
+  try {
+    render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const write = async () => { fireEvent.click(button('改相机设置')!); fireEvent.click(button('USB 写好')!); await act(async () => { await vi.advanceTimersByTimeAsync(0) }) }
+    await write()
+    expect(screen.getByText('已写进盒子，等它重启后报上来')).toBeVisible()
+    expect(await readsIn(30_000)).toBe(3)
+    detail = networkDetail()
+    expect(await readsIn(10_000)).toBe(1)
+    expect(screen.getByText('4G，信号好')).toBeVisible()
+    expect(await readsIn(60_000)).toBe(0)
+    detail = networkDetail({ desired: { ...boxNetwork().desired!, status: 'PENDING', via: 'USB' } })
+    await write()
+    await readsIn(10 * 60_000)
+    expect(await readsIn(60_000)).toBe(0)
+    expect(screen.getByText('等现场用 USB 写入')).toBeVisible()
   } finally { vi.useRealTimers() }
 })
 

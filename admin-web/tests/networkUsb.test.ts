@@ -54,6 +54,16 @@ it('test_try_lte_reports_no_sim_and_ok', async () => {
   expect((await d.snapshot()).network.at(-1)).toBe('lte active False')
 })
 
+it('盒子正在用 4G：模块开着就不按开机脚；其实没开时照样按', async () => {
+  const d = await device()
+  await save(d.root, stored({ current: { ...current(6), primary: 'LTE', lte: { apn: '' } } }))
+  for (const on of [true, false]) {
+    await d.set({ network: [], lte: { sim: true, signal: 22, dial: true, platform: true, on } })
+    expect(await d.driver.tryLte('')).toBe('OK')
+    expect((await d.snapshot()).network.filter(step => step.startsWith('key'))).toHaveLength(on ? 0 : 1)
+  }
+})
+
 it('4G 模块本来就开着：第一次按会关掉，再按一次能救回来', async () => {
   const d = await device()
   await d.set({ lte: { sim: true, signal: 22, dial: true, platform: true, on: true } })

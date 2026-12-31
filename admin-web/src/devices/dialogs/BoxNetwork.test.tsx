@@ -83,7 +83,7 @@ it.each([['FAILED', 'WIFI_AUTH_FAILED'], ['FAILED', 'WIFI_PASSWORD_MISSING'], ['
   open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, status, reason_code } }))
   expect(screen.getByLabelText('WiFi 密码')).not.toHaveAttribute('placeholder')
   save()
-  expect(await screen.findByRole('alert')).toHaveTextContent('上次这个 WiFi 没连上，请重新填密码')
+  expect(await screen.findByRole('alert')).toHaveTextContent(status === 'EXPIRED' ? '存的密码已过期，请重新填' : '上次这个 WiFi 没连上，请重新填密码')
   expect(request).not.toHaveBeenCalled()
   fill('WiFi 密码', SECRET)
   save()
@@ -144,6 +144,12 @@ it('盒子没在用这份设置：先填盒子现在存着的名称，不把旧�
   expect(screen.getByLabelText(/^WiFi 名称/)).toHaveValue('果园')
 })
 
+it('密码过期、从没试过：不说“上次没连上”', async () => {
+  open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, status: 'EXPIRED' } }))
+  save()
+  expect(await screen.findByRole('alert')).toHaveTextContent('存的密码已过期，请重新填')
+})
+
 describe('用 USB 改', () => {
   const SESSION = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'
   const offline = () => ({ ...networkDetail({ seal_key }), box: { ...boxInfo('OFFLINE'), gateway_id: ids.twoBusBox } })
@@ -170,6 +176,15 @@ describe('用 USB 改', () => {
     expect(screen.getByLabelText('WiFi 密码')).toBeEnabled()
   })
 
+  it('登记了还没写进去：盒子上线、能远程改，也留着这个入口', async () => {
+    await plugged()
+    const view = open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, via: 'USB', status: 'PENDING' } }))
+    expect(usb()).toBeEnabled()
+    view.unmount()
+    open(networkDetail({ seal_key, desired: { ...boxNetwork().desired!, via: 'USB', status: 'APPLIED' } }))
+    expect(screen.queryByRole('button', { name: '用 USB 改' })).toBeNull()
+  })
+
   it('浏览器不支持串口：说清楚要用什么，按钮不能点', () => {
     open(offline())
     expect(usb()).toBeDisabled()
@@ -181,7 +196,7 @@ describe('用 USB 改', () => {
     open(offline())
     fill(/^WiFi 名称/, '示例果园2'); fill('WiFi 密码', SECRET)
     fireEvent.click(usb())
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启'), { timeout: 15000 })
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启', { pending: false, usb: true }), { timeout: 15000 })
     expect(request).toHaveBeenCalledTimes(1)
     expect(body()).toMatchObject({ via: 'USB', wifi_ssid: '示例果园2', wifi_password_sealed: null, keep_wifi_password: false })
     expect(JSON.stringify([request.mock.calls, api.read.mock.calls, api.mutate.mock.calls, onDone.mock.calls, { ...localStorage }, { ...sessionStorage }])).not.toContain(SECRET)
@@ -221,6 +236,13 @@ describe('用 USB 改', () => {
     expect(await screen.findByText(/还不确定有没有保存成功/, undefined, { timeout: 15000 })).toBeVisible()
     expect((await box.snapshot()).files['network_settings.json']).toBeUndefined()
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
+    // 线已经拔了也关得掉，先提示一句
+    onClose.mockReset()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByText(/后台可能已经记下/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
     fireEvent.click(usb())
     await waitFor(() => expect(onDone).toHaveBeenCalled(), { timeout: 15000 })
     expect(body(1)).toEqual(body(0))

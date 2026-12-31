@@ -10,7 +10,8 @@ export const lteFailure: Record<Exclude<LteResult, 'OK'>, string> = {
 }
 
 // 顺序和数值照 firmware/ed1_v2/net_link.py 的 LteLink，不能随意改。
-// 先关 WiFi，否则连平台时走的可能是 WiFi；盒子没断电时 4G 模块可能开着，头一按反而把它关了，所以没读到卡再按一次。
+// 先关 WiFi，否则连平台时走的可能是 WiFi。
+// 4G 模块开着时再按开机脚反而会关机：盒子存的设置用到 4G 时，先不按、开一次看能不能读到卡；按过还没读到就再按一次。
 export const TRY_LTE = `import network, time, machine
 def _lte(apn, host):
  begin=time.ticks_ms()
@@ -45,14 +46,15 @@ def _lte(apn, host):
  quiet(w.active,False)
  try:
   found=False
-  for again in (False,True):
-   if again: stop()
+  for press in (False,True,True) if _uses_lte() else (True,True):
+   if n is not None: stop()
    machine.Pin(3,machine.Pin.OUT,value=1)
-   key=machine.Pin(48,machine.Pin.OUT,value=0)
-   key.value(1)
-   time.sleep_ms(1000)
-   key.value(0)
-   time.sleep_ms(2000)
+   if press:
+    key=machine.Pin(48,machine.Pin.OUT,value=0)
+    key.value(1)
+    time.sleep_ms(1000)
+    key.value(0)
+    time.sleep_ms(2000)
    if n is None: n=network.LTE()
    found=start()
    if found: break
@@ -123,6 +125,9 @@ def _old():
   if s is not None: os.rename(_NT,_NP)
   return s
  return _load(_NP)
+def _uses_lte():
+ s=_old()
+ return bool(s) and any(type(v) is dict and (v.get('primary')=='LTE' or v.get('backup')) for v in (s['current'],s['previous'],s['trying']))
 def _saved(ssid):
  s=_old()
  found=[_wifi()]
