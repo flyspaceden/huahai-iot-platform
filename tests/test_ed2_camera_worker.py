@@ -167,7 +167,7 @@ class Conn:
             body = jpeg(f"{camera.number}-{camera.shots}")
             top = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n"
         elif "getStatus" in path:  # 调球机读位置
-            body = b"status.Postion[0]=10\r\nstatus.Postion[1]=5\r\nstatus.Postion[2]=1\r\n"
+            body = b"status.Postion[0]=10\r\nstatus.Postion[1]=5\r\nstatus.Postion[2]=5.12\r\n"
             top = "HTTP/1.1 200 OK\r\n"
         elif camera.reject_presets and "GotoPreset" in path:
             body = b"Error\r\nBad Request!\r\n"
