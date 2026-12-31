@@ -39,7 +39,8 @@ const show = (Dialog: typeof BoxNetworkDialog, codes = ['gateway:create', 'gatew
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const wait = { timeout: 20000 }
 const resets = async () => (await box.snapshot()).events.filter(event => event.to === 'reset').length
-const SAID = '新程序已装好，盒子正在重启，可能会再重启一次。程序变成 2.5.0-ed2 才算换好'
+const SAID = '新程序已装好，盒子正在重启，可能会再重启一次。10 分钟内别断电，程序变成 2.5.0-ed2 才算换好。一直没上线，就再插 USB 点一次'
+const STALLED = /就给盒子断电再通电/
 
 it('旧程序、现场只有 4G：插一次 USB 换好程序、写好联网设置，只重启一次', async () => {
   show(BoxNetworkDialog)
@@ -80,6 +81,9 @@ it('4G 没试通：什么都没登记、没换', async () => {
   await screen.findByText(/会先换成/)
   click('用 USB 改')
   expect(await screen.findByText(/没读到 SIM 卡/, undefined, wait)).toBeVisible()
+  // 盒子的程序被 USB 停下了：没接着做就让它自己重启回去
+  await waitFor(async () => expect(await resets()).toBe(1))
+  expect(screen.queryByText(STALLED)).toBeNull()
   expect(order).toEqual(['取文件'])
   expect(boots(box.root)).toBe('2.3.0-ed2 HEALTHY')
 }, 30000)
@@ -168,4 +172,57 @@ it('插错盒子：不取文件、不登记、不写', async () => {
   expect(await screen.findByText(/插着的不是这台盒子/, undefined, wait)).toBeVisible()
   expect(order).toEqual([])
   expect(boots(box.root)).toBe('2.3.0-ed2 HEALTHY')
+}, 30000)
+
+it('传到一半拔线：说清楚不接着装要断电再通电；重新插好能接着做', async () => {
+  show(BoxProgramDialog)
+  await screen.findByText('2.3.0-ed2 → 2.5.0-ed2')
+  click('连接盒子并换程序')
+  await screen.findByText(/正在传新程序/, undefined, wait)
+  box.unplug()
+  expect(await screen.findByText(/新程序还没传完就断开了/, undefined, wait)).toBeVisible()
+  expect(screen.getByText('不接着装，就给盒子断电再通电，它才会接着工作。')).toBeVisible()
+  expect(await resets()).toBe(0)
+  click('连接盒子并换程序')
+  await waitFor(() => expect(onDone).toHaveBeenCalled(), wait)
+}, 30000)
+
+const inBox = async (version: string) => {
+  stage(box.root, release(version, { 'application.py': 'pass\n' }), 'm.install(json.loads(raw), manifest_raw=raw)')
+  firmware(box.root, 'm.trial_boot(); m.mark_healthy()')
+}
+const saved = async () => JSON.parse(unhex((await box.snapshot()).files['network_settings.json'])).current
+
+it('盒子里的程序比平台最新版还新：改成 4G 不换程序，直接写联网设置', async () => {
+  await inBox('2.6.0-ed2')
+  show(BoxNetworkDialog)
+  fireEvent.click(screen.getByRole('radio', { name: '4G' }))
+  await screen.findByText(/会先换成/)
+  click('用 USB 改')
+  await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启', { pending: false, written: 9 }), wait)
+  expect(order).toEqual(['登记联网'])
+  expect((await saved()).primary).toBe('LTE')
+  expect(boots(box.root)).toBe('2.6.0-ed2 HEALTHY')
+}, 30000)
+
+const onlyWifi = async () => {
+  await box.set({ wifi: { ssid: '示例果园2', password: SECRET } })
+  request.mockImplementation(async (_path, _method, sent) => { order.push('登记联网'); return { ...boxNetwork(), desired: { ...boxNetwork().desired!, version: 9, primary: sent.primary, backup: sent.backup, wifi_ssid_hex: 'e7a4bae4be8be69e9ce59bad32', via: 'USB', status: 'PENDING' } } })
+  show(BoxNetworkDialog)
+  fireEvent.change(screen.getByLabelText(/^WiFi 名称/), { target: { value: '示例果园2' } })
+  fireEvent.change(screen.getByLabelText('WiFi 密码'), { target: { value: SECRET } })
+  click('用 USB 改')
+  await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启', { pending: false, written: 9 }), wait)
+  expect(await saved()).toMatchObject({ version: 9, primary: 'WIFI', backup: false, wifi: { ssid: '示例果园2', password: SECRET } })
+  return unhex((await box.snapshot()).files['device_config.py']).includes(SECRET)
+}
+it('只用 WiFi，盒子里其实已经是新程序：写联网设置，不走老办法', async () => {
+  await inBox('2.5.0-ed2')
+  expect(await onlyWifi()).toBe(false)
+}, 30000)
+
+it('只用 WiFi，上次 4G 写到一半：旧程序的 WiFi 和联网设置一起改，换了新程序也不会去用 4G', async () => {
+  await box.run(`f=open('/network_settings.json','w'); f.write('{}'); f.close()`)
+  expect(await onlyWifi()).toBe(true)
+  expect(await resets()).toBe(1)
 }, 30000)

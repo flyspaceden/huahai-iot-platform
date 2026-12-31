@@ -11,7 +11,7 @@ import { devicesApi, type NetworkBody } from '../devices.api'
 import type { BoxDialogProps } from './dialogProps'
 import { DialogForm, InBoxPond, Reading } from './shared'
 import { useBoxUsb } from './useBoxUsb'
-import { programDone, useProgram } from './useProgram'
+import { NO_PROGRAM, programDone, useProgram } from './useProgram'
 import '../../deviceBoard/wifi-fields.css'
 
 const USB_ONLY = '现在不能远程改 WiFi 密码，请用 USB 改'
@@ -37,7 +37,7 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
   const { run, busy, uncertain, error } = useCommand<BoxNetwork>()
   // USB 的登记单独一份：结果不明时，“保存”不能把它当成远程的重发
   const usb = useCommand<BoxNetwork>()
-  const port = useBoxUsb(detail, '联网方式没有改'), { step } = port, [leaving, setLeaving] = useState(false)
+  const port = useBoxUsb(detail, '联网方式没有改', '改'), { step } = port, [leaving, setLeaving] = useState(false)
   const program = useProgram(org, detail, old)
   const secretId = useId(), hintId = useId()
   const change = (patch: Partial<NetworkForm>) => { setForm(old => ({ ...old, ...patch })); setInvalid(''); port.clear() }
@@ -46,6 +46,8 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
   const lte = usesLink(form, 'LTE'), wifi = usesLink(form, 'WIFI'), lost = passwordLost(network, form.wifiSsid)
   // 旧程序只会用装机时的 WiFi：只改 WiFi 照原来的写法，用到 4G 要先换程序
   const replacing = old && lte, onlyWifi = old && !lte, target = canSwitchNetwork(program.target) ? program.target : undefined
+  // 盒子报过的版本已经会用 4G：平台上有没有更新的都不用换
+  const capable = canSwitchNetwork(detail.settings.app?.active_version)
   const kept = !lost && !onlyWifi && savedSsid(form.wifiSsid, savedHex)
 
   const renew = wifi && !(kept && !form.wifiPassword), refill = lost ?? (savedSsid(form.wifiSsid, network.desired?.wifi_ssid_hex ?? savedHex) ? REFILL : RENAMED)
@@ -65,10 +67,10 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
 
   // 离线的盒子取不到、没有加密钥匙时改不了密码，都要到现场插 USB；登记了还没写进去的，盒子又上线了也要能接着写
   const offline = detail.box.state === 'OFFLINE', offerUsb = old || offline || !network.seal_key || network.desired?.via === 'USB' && network.desired.status === 'PENDING'
-  const noProgram = !replacing || target || program.loading ? '' : !program.allowed ? '要先换程序才能用 4G，你的账号不能给盒子换程序，请找公司负责人。' : program.failed ? '' : '要先换程序才能用 4G，现在没有可换的新程序。'
+  const noProgram = !replacing || capable || target || program.loading ? '' : !program.allowed ? '要先换程序才能用 4G，你的账号不能给盒子换程序，请找公司负责人。' : program.failed ? '' : NO_PROGRAM
   const usbBlocked = port.blocked || noProgram
   const byUsb = () => {
-    if (usbBlocked || replacing && !target) return
+    if (usbBlocked || replacing && !target && !capable) return
     const problem = networkProblem(form, onlyWifi ? null : savedHex, lost)
     if (problem) return setInvalid(problem)
     setInvalid('')
@@ -76,18 +78,23 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
     const settings = { primary: form.primary, backup: form.backup, lteApn: lte ? form.lteApn : '', wifi: wifi ? secret : null }
     void port.start(async (box, report) => {
       const trying = form.primary === 'LTE' ? '正在试连 4G，可能要几分钟…' : '正在试连 WiFi…'
-      if (onlyWifi) {
+      // 平台记的可能是旧的：以盒子里实际的程序为准
+      const now = old ? await box.programNow() : null
+      const oldWifi = onlyWifi && !canSwitchNetwork(now!.pending ?? now!.active), swap = replacing && !canSwitchNetwork(now!.active)
+      // 以前写过或登记过联网设置（多半是 4G 写到一半）：要一起改掉，不然换了新程序会去用那份
+      if (oldWifi && !now!.network && network.desired?.status !== 'PENDING') {
         report(trying)
         await box.rewriteWifi(secret)
         return () => onDone('WiFi 已改好，盒子正在重启')
       }
-      const found = replacing ? await program.look(box, target!) : null
+      if (swap && !target) throw new Error(NO_PROGRAM)
+      const found = swap ? await program.look(box, target!) : null
       if (found && !found.release.files.some(file => file.path === 'net_switch.py')) throw new Error(BAD_RELEASE)
       report(trying)
       // 试通了才登记：没试通的不顶掉后台上一版，也不留一条“等现场用 USB 写入”
-      await box.tryNetwork(settings)
-      // 后台还没更新、盒子里其实已经是能换网的程序时，不用再换
-      const release = found && (found.state !== 'NEED' || !canSwitchNetwork(found.active ?? undefined)) ? found.release : null
+      if (oldWifi) await box.rewriteWifi(secret, true)
+      else await box.tryNetwork(settings)
+      const release = found?.release
       if (release) {
         if (found!.state === 'NEED') await box.copyProgram(release, report)
         if (!await program.register(release.version)) return undefined
@@ -108,7 +115,7 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
   // 登记结果不明又接不上盒子时要能走开：后台多一条没写进去的设置，再写一次就对上了
   const leave = () => { if ((usb.uncertain || program.uncertain) && !leaving) setLeaving(true); else onClose() }
   const held = usb.uncertain || program.uncertain
-  return <DialogForm title="联网方式" submitLabel={old ? '用 USB 改' : '保存'} busy={busy || old && !!step} uncertain={uncertain || held || !!step} closable={!uncertain && !step} disabled={old ? !!usbBlocked || replacing && !target : held || !!step}
+  return <DialogForm title="联网方式" submitLabel={old ? '用 USB 改' : '保存'} busy={busy || old && !!step} uncertain={uncertain || held || !!step} closable={!uncertain && !step} disabled={old ? !!usbBlocked || replacing && !target && !capable : held || !!step}
     error={invalid || port.error || usb.error || program.error || error}
     actions={offerUsb && !old && <Button loading={!!step} disabled={busy || uncertain || !!usbBlocked} onClick={byUsb}>用 USB 改</Button>} onSubmit={() => { if (old) byUsb(); else void submit() }} onClose={leave}>
     {offline && !old && <p className="devices-muted">盒子离线，上线后才会取。急用请到现场用 USB 改。</p>}
@@ -126,10 +133,11 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
         </div>
       </FormRow>
     </>}
-    {replacing && target && <p>盒子现在的程序{program.state?.active_version && ` ${program.state.active_version} `}用不了 4G。会先换成 {target}，再写联网方式，一共要几分钟。</p>}
-    {replacing && program.loading && <p role="status" className="devices-muted">正在看有没有新程序…</p>}
-    {replacing && program.failed && <Reading {...program} />}
+    {replacing && target && !capable && <p>盒子现在的程序{program.state?.active_version && ` ${program.state.active_version} `}用不了 4G。会先换成 {target}，再写联网方式，一共要几分钟。</p>}
+    {replacing && !capable && program.loading && <p role="status" className="devices-muted">正在看有没有新程序…</p>}
+    {replacing && !capable && program.failed && <Reading {...program} />}
     {offerUsb && !usbBlocked && (port.portMissing ? <SerialPortTroubleshoot onRetry={byUsb} /> : <SerialPortHint />)}
+    {port.stalled && <p>{port.stalled}</p>}
     {step && <p role="status">{step}</p>}
     {leaving && !step && <p role="status">后台可能已经记下这次修改，盒子里还没写。确定要关就再点一次，以后打开这里再用 USB 改一次。</p>}
   </DialogForm>

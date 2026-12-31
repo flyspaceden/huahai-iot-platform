@@ -9,16 +9,16 @@ export type ProgramState = 'NEED' | 'READY' | 'ACTIVE'
 
 export const PROGRAM_HARDWARE = 'ED2-V1'
 /** 从这一版起盒子才会用 4G、才会自动换网。 */
-export const canSwitchNetwork = (version: string | undefined) => !!version && !newer('2.5.0', version)
+export const canSwitchNetwork = (version: string | null | undefined) => !!version && !newer('2.5.0', version)
 
 const FRESH = '盒子里还是原来的程序，能照常用。'
-export const UNFINISHED = `新程序还没传完就断开了。${FRESH}重新插好 USB 再点一次，会接着传。`
-export const INSTALL_LOST = '装新程序的时候断开了，盒子会照常启动。重新插好 USB 再点一次，会接着做完。'
+export const UNFINISHED = '新程序还没传完就断开了。重新插好 USB 再点一次，会接着传。'
+export const INSTALL_LOST = '装新程序的时候断开了。重新插好 USB 再点一次，会接着做完。'
 export const BAD_RELEASE = `下载的新程序不完整，没有装。${FRESH}请再点一次；还不行请联系平台。`
 export const NO_SPACE = `盒子里的空间不够，没有装。${FRESH}请联系平台。`
 export const programProblem: Record<string, string> = {
   UNKNOWN: `认不出这台盒子里负责换程序的文件，没有装。${FRESH}请联系平台。`,
-  BUSY: '盒子正在试另一版程序。请拔掉 USB，让它通电运行 10 分钟再来。',
+  BUSY: '盒子正在试另一版程序。请让它通电运行 10 分钟再来。',
   BROKEN: '盒子里的程序记录读不出来，这里换不了，请联系平台。',
   INSUFFICIENT_SPACE: NO_SPACE,
 }
@@ -29,6 +29,29 @@ export const KNOWN_ROOT = {
   '/app_slots.py': ['ecac56b7e3e2e236a8aef52efe6bf3a78f5b7261372d62d2ee6d31fa1d5eefda'],
   '/config_store.py': ['485a5ae0fe3eb2f94ce65136a65e5a4d043dd755ea617dbf010276d7a1a79052'],
 }
+
+/** 只读：正在用的版本、装好等重启的版本、有没有联网设置文件。读记录的办法同 probe，不挑盒子根目录是哪一版。 */
+export const PROGRAM_NOW = `import os, json, binascii, hashlib
+def _now():
+ top,body=0,{}
+ for n in ('a','b'):
+  try:
+   with open('/ed1/state/records/config.'+n,'rb') as f: raw=f.read(34000)
+   end=raw.find(b'\\n',12)
+   if raw[:12]!=b'HHCFGSTORE1\\n' or end<0: continue
+   head=json.loads(raw[12:end].decode())
+   data=raw[end+1:]
+   if len(data)!=head['length'] or binascii.hexlify(hashlib.sha256(data).digest()).decode()!=head['sha256']: continue
+   if head['generation']>top: top,body=head['generation'],json.loads(data.decode())
+  except (OSError,ValueError,KeyError,TypeError): pass
+ found=False
+ for p in ('/network_settings.json','/network_settings.json.tmp'):
+  try:
+   os.stat(p)
+   found=True
+  except OSError: pass
+ return json.dumps([body.get('active_version'),body.get('pending_version') if body.get('pending_slot') else None,found])
+`
 
 export const PROGRAM = `import os, sys, json, binascii, hashlib, gc
 _UP='/ed1/usb-app'

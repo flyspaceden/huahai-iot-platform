@@ -5,7 +5,7 @@ import { Button, Dialog } from '../design'
 import { NO_WIFI, wifiProblem, WifiRejected, type Wifi } from '../boxWifi'
 import { legacyEd1, matchModel } from '../boxModels'
 import { devicesApi, lookupQuery } from '../devices/devices.api'
-import { GatewaySerial } from '../gatewaySerial'
+import { GatewaySerial, stalledText } from '../gatewaySerial'
 import { SerialPortHint, SerialPortTroubleshoot, noPortChosen } from '../SerialPortHelp'
 import { uiError } from '../uiError'
 import { reasonOf } from '../useCommand'
@@ -47,7 +47,7 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
   const [wifi, setWifi] = useState<Wifi>(NO_WIFI)
   const [wifiError, setWifiError] = useState('')
   const [error, setError] = useState('')
-  const [portMissing, setPortMissing] = useState(false)
+  const [portMissing, setPortMissing] = useState(false), [stalled, setStalled] = useState(false)
   const [busy, setBusy] = useState(false)
   const alive = useRef(true), serial = useRef<GatewaySerial | null>(null)
   useEffect(() => { alive.current = true; return () => { alive.current = false; void serial.current?.close() } }, [])
@@ -59,7 +59,7 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
     if (busy || blocked) return
     const problem = wifiProblem(wifi)
     if (problem) { setWifiError(problem); return }
-    setBusy(true); setError(''); setWifiError(''); setPortMissing(false)
+    setBusy(true); setError(''); setWifiError(''); setPortMissing(false); setStalled(false)
     try {
       // 选串口必须紧跟点击；窗口已关掉就不再打开串口
       serial.current = await GatewaySerial.choosePort()
@@ -75,8 +75,8 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
       else if (noPortChosen(reason) && !serial.current) setPortMissing(true)
       else { setWifi(w => ({ ...w, password: '' })); setError(uiError(reason, '盒子连接已中断，请检查 USB 线后重试。')) }
     } finally {
-      await serial.current?.close(); serial.current = null
-      if (alive.current) setBusy(false)
+      const running = await serial.current?.release() ?? true; serial.current = null
+      if (alive.current) { setBusy(false); setStalled(!running) }
     }
   }
 
@@ -91,6 +91,7 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
         <WifiFields value={wifi} error={wifiError} disabled={busy} onChange={value => { setWifi(value); setWifiError('') }} />
         {portMissing && <SerialPortTroubleshoot onRetry={() => void submit()} disabled={busy} />}
         {error && <p className="board-error" role="alert">{error}</p>}
+        {stalled && <p>{stalledText('改')}</p>}
       </form>
     </Dialog>
   )

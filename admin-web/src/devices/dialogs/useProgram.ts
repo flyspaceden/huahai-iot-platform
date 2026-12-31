@@ -18,6 +18,8 @@ export const UPGRADE_TEXT: Record<string, string> = {
 }
 export const statePath = (gatewayId: string) => `/gateways/${encodeURIComponent(gatewayId)}/application-state`
 
+export const NO_PROGRAM = '要先换程序才能用 4G，现在没有可换的新程序。'
+
 export async function readProgram(api: ReturnType<typeof usePondApi>, gatewayId: string) {
   const [state, releases, bundles] = await Promise.all([api.read<AppState>(statePath(gatewayId)), adminApi.read<Release[]>('/gateway-app-releases'), devicesApi.installBundles()])
   // 最新是哪一版由后端标；登记过程序的才发得出去
@@ -38,9 +40,7 @@ export function useProgram(org: string, detail: BoxDetail, on: boolean) {
   const look = async (box: GatewaySerial, version: string) => {
     if (!state?.capability_ready) throw new Error('这台盒子还不能换程序，请联系平台。')
     const release = await adminApi.read<AppRelease>(`/gateway-app-releases/${encodeURIComponent(version)}?files=true`)
-    const found = await box.programState(release)
-    if (found.active && newer(found.active, version)) throw new Error(`盒子里已经是更新的 ${found.active}，不用换。`)
-    return { release, ...found }
+    return { release, ...await box.programState(release) }
   }
   /** 登记一次升级，后台显示的版本才对得上；已经登记过同一版就直接往下做。没登记上返回 undefined，原因在 command.error。 */
   const register = async (version: string) => {
@@ -57,4 +57,4 @@ export function useProgram(org: string, detail: BoxDetail, on: boolean) {
   return { ...loaded, loading: wanted && !loaded.data && !loaded.failed, allowed, state, latest, target, look, register, uncertain: command.uncertain, busy: command.busy, error: command.error }
 }
 /** 装好以后说的话：盒子报上来之前不算换好。 */
-export const programDone = (version: string) => `新程序已装好，盒子正在重启，可能会再重启一次。程序变成 ${version} 才算换好`
+export const programDone = (version: string) => `新程序已装好，盒子正在重启，可能会再重启一次。10 分钟内别断电，程序变成 ${version} 才算换好。一直没上线，就再插 USB 点一次`

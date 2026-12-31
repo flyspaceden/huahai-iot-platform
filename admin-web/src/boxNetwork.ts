@@ -101,6 +101,8 @@ const named = (link: Link, hex: string | null) => link === 'WIFI' && wifiName(he
 export type Written = { version: number; late: boolean }
 /** 写进去的就是后台等着的这一版。 */
 export const isWritten = ({ desired }: Pick<BoxNetwork, 'desired'>, written?: Written | null) => !!written && desired?.via === 'USB' && desired.version === written.version
+/** 旧程序不会报联网设置有没有用上：只用 WiFi 时，看它上线报的是不是这个 WiFi。 */
+export const inUseByOld = ({ support, desired }: BoxNetwork, reportedHex: string | null) => support === 'UNSUPPORTED' && desired?.via === 'USB' && desired.primary === 'WIFI' && !desired.backup && !!desired.wifi_ssid_hex && desired.wifi_ssid_hex === reportedHex
 
 export function networkLine({ desired, reported }: BoxNetwork, online: boolean, written?: Written | null): NetworkText {
   const only = (main: string, tone: NetworkText['tone']): NetworkText => ({ main, sub: null, tone })

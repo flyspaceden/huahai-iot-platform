@@ -1,4 +1,5 @@
 // 插 USB 给装过的 ED2 盒子换程序：不用等盒子联网，也不动它的身份、探头和相机设置。
+import { newer } from '../../versions'
 import { SerialPortHint, SerialPortTroubleshoot } from '../../SerialPortHelp'
 import type { BoxDialogProps } from './dialogProps'
 import { DialogForm, InBoxPond, Reading } from './shared'
@@ -8,10 +9,11 @@ import { programDone, useProgram } from './useProgram'
 export const BoxProgramDialog = (props: BoxDialogProps) => <InBoxPond detail={props.detail}><Program {...props} /></InBoxPond>
 
 function Program({ org, detail, onClose, onDone }: BoxDialogProps) {
-  const program = useProgram(org, detail, true), usb = useBoxUsb(detail, '程序没有换')
+  const program = useProgram(org, detail, true), usb = useBoxUsb(detail, '程序没有换', '装')
   const { state, target } = program, title = '用 USB 换程序'
   const replace = () => usb.start(async (box, report) => {
-    const { release, state: found } = await program.look(box, target!)
+    const { release, state: found, active } = await program.look(box, target!)
+    if (active && newer(active, release.version)) throw new Error(`盒子里已经是更新的 ${active}，不用换。`)
     if (found === 'NEED') await box.copyProgram(release, report)
     report('正在装新程序，别拔线…')
     if (!await program.register(release.version)) return undefined
@@ -27,6 +29,7 @@ function Program({ org, detail, onClose, onDone }: BoxDialogProps) {
     {!target ? <p>没有可换的新程序。</p> : <>
       <p>要几分钟，期间停止读数。没换成会照用原来的程序。</p>
       {usb.blocked ? <p className="devices-muted">{usb.blocked}</p> : usb.portMissing ? <SerialPortTroubleshoot onRetry={() => { void replace() }} /> : <SerialPortHint />}
+      {usb.stalled && <p>{usb.stalled}</p>}
       {usb.step && <p role="status">{usb.step}</p>}
     </>}
   </DialogForm>

@@ -48,8 +48,10 @@ export async function fakeBox(model: 'ED1' | 'ED2' = 'ED1') {
       if (!text.endsWith('\x04')) return
       received = []
       if (text.endsWith('\x02\x04')) return
-      commands.push(text.slice(0, -1))
-      const response = await call({ code: text.slice(0, -1) })
+      // 真盒子收到 Ctrl-C 只是打断正在跑的，不算命令内容
+      const code = text.slice(0, -1).replace(/^\x03+/, '')
+      commands.push(code)
+      const response = await call({ code })
       emit('OK' + response.out + '\x04' + response.error + '\x04>')
     } })
   }

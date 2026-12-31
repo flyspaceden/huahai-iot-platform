@@ -2,7 +2,7 @@
 import { isLegacyEd1, type BoxModel } from './boxModels'
 import { applyWifi, wifiFailure, wifiLines, wifiProblem, WifiRejected, type Wifi, type WifiResult } from './boxWifi'
 import { networkProblem, NetworkRejected, ssidHex, usesLink, type Link } from './boxNetwork'
-import { BAD_RELEASE, INSTALL_LOST, installProblem, NO_SPACE, PROGRAM, programProblem, releaseFiles, UNFINISHED, type AppRelease, type ProgramState } from './boxProgram'
+import { BAD_RELEASE, INSTALL_LOST, installProblem, NO_SPACE, PROGRAM, PROGRAM_NOW, programProblem, releaseFiles, UNFINISHED, type AppRelease, type ProgramState } from './boxProgram'
 import { lteFailure, NETWORK_FILE, TRY_LTE, type LteResult } from './networkUsb'
 import { CAMERA_SCHEMA, cameraFile, cameraProblem, CameraRejected, type CameraSettings } from './boxCamera'
 /** wifi.password 留空：沿用盒子里存着的，在盒子上取。用不到 WiFi 时 wifi 是 null。 */
@@ -20,6 +20,8 @@ const REPL_PROMPT = 'raw REPL; CTRL-B to exit'
 const NO_SAVED_PASSWORD = '盒子里没有这个 WiFi 的密码，请填上再试'
 const LOST = '和盒子断开了，请重新连接盒子。'
 const NO_REPLY = '盒子没有应答，请把盒子的电源和 USB 线都拔掉，等 10 秒再接上，然后重新连接。'
+/** 插上 USB 会停下盒子里的程序，线断了就没法替它重启。verb：没做完的事，如“装”。 */
+export const stalledText = (verb: string) => `不接着${verb}，就给盒子断电再通电，它才会接着工作。`
 const q = (s: string) => JSON.stringify(s)
 const decode = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 const sha256 = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))).map(x => x.toString(16).padStart(2, '0')).join('')
@@ -158,6 +160,8 @@ export class GatewaySerial {
   private opened = false
   private replStarted = false
   private activationStarted = false
+  /** 盒子的程序被停下了，还没让它重新跑起来。 */
+  private stopped = false
   private closeTask: Promise<void> | null = null
   private assertCurrent: () => void = () => {}
   /** 串口意外断开（拔线、断电）时通知页面；主动关闭不触发。 */
@@ -193,11 +197,16 @@ export class GatewaySerial {
       this.reader = this.port.readable.getReader(); this.writer = this.port.writable.getWriter()
       void this.receive()
       assertCurrent()
-      this.replStarted = true
+      this.replStarted = true; this.stopped = true
       await this.enterRepl()
       assertCurrent()
       return this
-    } catch (e) { await this.close(); throw e }
+    } catch (e) {
+      await this.close()
+      // 没应答的提示里已经说了断电再接上
+      if (e instanceof Error && e.message === NO_REPLY) this.stopped = false
+      throw e
+    }
   }
   /** 盒子可能还在启动：没等到提示就隔一会儿再发一次。 */
   private async enterRepl() {
@@ -362,8 +371,8 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     if (!['OK', 'NOT_FOUND', 'REJECTED', 'TIMEOUT'].includes(result)) throw new Error('盒子没能试连 WiFi，请重新连接盒子后再试。')
     return result as WifiResult
   }
-  /** 只改盒子配置里的 WiFi 两行，改完重启盒子；身份和探头配置不动。 */
-  async rewriteWifi(w: Wifi): Promise<void> {
+  /** 只改盒子配置里的 WiFi 两行，改完重启盒子；身份和探头配置不动。stay：还要接着写别的，先不重启。 */
+  async rewriteWifi(w: Wifi, stay = false): Promise<void> {
     const problem = wifiProblem(w)
     if (problem) throw new WifiRejected(problem)
     const mode = await this.ask(NETWORK_MODE + say("(m if m in ('LTE','WIFI') else 'NONE')"))
@@ -373,7 +382,7 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     if (result !== 'OK') throw new WifiRejected(wifiFailure[result])
     const lines = Object.entries(wifiLines(w)).map(([name, line]) => `${q(name)}:${q(line)}`).join(',')
     await this.ask(`${REWRITE_WIFI}_rewrite({${lines}},${q(w.ssid)},${q(w.password)})\n${say("'DONE'")}`, 'WiFi 没有确认改好，请重新连接盒子后再试。', 20000)
-    await this.close()
+    if (!stay) await this.close()
   }
   /** 把相机设置写进盒子的 /camera_settings.json，写好后重启盒子；密码只经串口，不读回浏览器。 */
   async writeCameraSettings(s: CameraSettings): Promise<void> {
@@ -418,6 +427,11 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     if (result === 'NO_PASSWORD') throw new NetworkRejected(NO_SAVED_PASSWORD)
     if (result !== 'DONE') throw new Error('联网方式没有确认写好，请重新连接盒子后再试。')
   }
+  /** 盒子里现在的程序和联网设置。只读；读不出版本时是 null。 */
+  async programNow(): Promise<{ active: string | null; pending: string | null; network: boolean }> {
+    const [active, pending, network] = JSON.parse(await this.ask(PROGRAM_NOW + say('_now()'))) as [string | null, string | null, boolean]
+    return { active, pending, network }
+  }
   /** 盒子里现在是哪一版、这一版要不要装；换不了就抛原因。只读。 */
   async programState({ version, package_sha256 }: Pick<AppRelease, 'version' | 'package_sha256'>): Promise<{ state: ProgramState; active: string | null }> {
     if (!/HaaS506-ED2/.test(await this.identify())) throw new Error('插着的不是 ED2 盒子，换不了程序。')
@@ -456,7 +470,18 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
   /** 重启盒子并断开。盒子收到就重启，等不到回话：只发出去，不等结果。 */
   async restart(): Promise<void> {
     await this.send('import machine\nmachine.reset()\x04')
+    this.stopped = false
     await this.close()
+  }
+  /** 收尾：没做完就停下时让盒子重启，接着跑它自己的程序。线断了重启不了，返回 false。 */
+  async release(): Promise<boolean> {
+    if (this.stopped && this.connected) {
+      // 窗口关了也要重启；先打断没跑完的命令
+      this.assertCurrent = () => {}
+      try { await this.send('\x03\x03import machine\nmachine.reset()\x04'); this.stopped = false } catch { /* 线断了 */ }
+    }
+    await this.close()
+    return !this.stopped
   }
   async install(payload: Installation, report: (s: string) => void, { model, wifi }: { model: BoxModel; wifi?: Wifi }) {
     if (model.network_mode === 'WIFI' && (!wifi || wifiProblem(wifi))) throw new Error('请先填好 WiFi 名称和密码。')
@@ -557,7 +582,7 @@ if hasattr(os,'sync'): os.sync()`)
     const task = Promise.resolve().then(async () => {
       const reader = this.reader, writer = this.writer, opened = this.opened, resume = this.replStarted
       this.reader = null; this.writer = null; this.opened = false; this.replStarted = false
-      try { if (resume && writer) await writer.write(new TextEncoder().encode('\x02\x04')) } catch { /* 保留现场恢复提示 */ }
+      try { if (resume && writer) { await writer.write(new TextEncoder().encode('\x02\x04')); if (!this.failure) this.stopped = false } } catch { /* 保留现场恢复提示 */ }
       try { await reader?.cancel() } catch { /* 已断开 */ }
       try { reader?.releaseLock() } catch { /* 已释放 */ }
       try { writer?.releaseLock() } catch { /* 已释放 */ }

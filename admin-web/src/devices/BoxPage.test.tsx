@@ -413,6 +413,19 @@ it('联网方式：盒子程序太旧时，能改的人也从这里进；别人�
   expect(screen.getByRole('dialog', { name: '联网方式' })).toBeVisible()
 })
 
+it('联网方式：旧程序改成只用 WiFi，盒子报上来的就是这个 WiFi 时，不再等 USB', async () => {
+  const one = twoBusDetail(), hex = 'e7a4bae4be8be69e9ce59bad'
+  const show = async (primary: 'WIFI' | 'LTE', wifi_ssid_hex: string) => {
+    detail = { ...one, settings: { ...one.settings, wifi_ssid_hex, network: boxNetwork({ support: 'UNSUPPORTED', reported: null, desired: { ...boxNetwork().desired!, primary, backup: false, wifi_ssid_hex: primary === 'WIFI' ? hex : null, via: 'USB', status: 'PENDING' } }) } }
+    const view = await open(), text = screen.getByText('联网方式').closest('.box-line')!.textContent
+    view.unmount()
+    return text
+  }
+  expect(await show('WIFI', hex)).toContain('WiFi：示例果园')
+  expect(await show('WIFI', 'e7a4ba')).toContain('等现场用 USB 写入')
+  expect(await show('LTE', hex)).toContain('等现场用 USB 写入')
+})
+
 it('用 USB 换程序：两项权限都有才给，ED1 没有', async () => {
   detail = twoBusDetail()
   const farm = ['collection.read', 'collection.deploy']

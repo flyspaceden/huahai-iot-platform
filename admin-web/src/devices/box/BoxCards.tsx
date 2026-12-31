@@ -1,7 +1,7 @@
 // 盒子页的位置、设置、记录三张卡片。
 import { useEffect, useState } from 'react'
 import type { FarmClient } from '../../api/farm'
-import { isWritten, networkLine, type BoxNetwork, type Written } from '../../boxNetwork'
+import { inUseByOld, isWritten, networkLine, type BoxNetwork, type Written } from '../../boxNetwork'
 import { wifiName } from '../../boxWifi'
 import { useUnsavedGuard } from '../../companySelection'
 import { Button } from '../../design'
@@ -59,7 +59,7 @@ export function useUpgrade(detail: BoxDetail, allowed: boolean): string {
 const IDLE: BoxState[] = ['ACCESS_STOPPED', 'NOT_INSTALLED', 'SCRAPPED']
 const unsettled = (network: BoxNetwork) => network.desired?.status === 'PENDING' || network.desired?.status === 'FETCHED'
 /** 存了新的联网方式，盒子很快会给结果；离线、停了接入、等人插 USB 的等不到，刚用 USB 写好的等得到。 */
-export const networkWaiting = ({ box, settings: { network } }: BoxDetail, written?: Written | null) => !!network && unsettled(network) && !IDLE.includes(box.state)
+export const networkWaiting = ({ box, settings: { network, wifi_ssid_hex } }: BoxDetail, written?: Written | null) => !!network && unsettled(network) && !inUseByOld(network, wifi_ssid_hex) && !IDLE.includes(box.state)
   && (isWritten(network, written) && !written!.late || network.support === 'READY' && network.desired?.via !== 'USB' && box.state !== 'OFFLINE')
 
 const RETRY_REFUSED: Record<string, string> = { NETWORK_RETRY_UNAVAILABLE: '现在不能再试，请重新填写后保存', NETWORK_SWITCH_UNSUPPORTED: '这台盒子的程序还不支持，请先升级或用 USB 改' }
@@ -102,7 +102,7 @@ export function BoxSettings({ client, org, detail, can, upgrade, placed = false,
       {network && <Line name="联网方式" action={can('CHANGE_NETWORK') && edit('network', '联网方式')}><NetworkValue client={client} org={org} detail={detail} network={network} canRetry={can('CHANGE_NETWORK')} written={written} onSaved={onSaved} /></Line>}
       {!network && hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
       {/* WiFi 名称能打开盒子页的人都能看；“改”只给有权限的人。没名称又不能改时不显示空的一行 */}
-      {old && <Line name="联网方式" action={edit('network', '联网方式')}>{unsettled(old) ? networkLine(old, false, written).main : wifi ? `WiFi：${wifi}` : 'WiFi'}</Line>}
+      {old && <Line name="联网方式" action={edit('network', '联网方式')}>{unsettled(old) && !inUseByOld(old, wifi_ssid_hex) ? networkLine(old, false, written).main : wifi ? `WiFi：${wifi}` : 'WiFi'}</Line>}
       {!network && !old && hardware?.network_mode === 'WIFI' && (wifi || can('CHANGE_WIFI')) && <Line name="WiFi" action={can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{wifi}</Line>}
       {/* 相机设置经 USB 写进盒子，只有 ED2 带相机模块 */}
       {ed2 && can('CHANGE_WIFI') && <Line name="相机设置" action={edit('camera', '相机设置')}>{''}</Line>}
