@@ -99,6 +99,12 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
       report(trying)
       // 试通了才登记：没试通的不顶掉后台上一版，也不留一条“等现场用 USB 写入”
       await box.tryNetwork(settings)
+      let backupOk = true
+      if (form.primary === 'LTE' && wifi && form.wifiPassword) {
+        report('正在试连备用 WiFi…')
+        backupOk = await box.tryBackupWifi(secret)
+      }
+      const tail = backupOk ? '' : '。备用 WiFi 没连上，请核对名称和密码。盒子重启后会自己再试'
       const release = found?.release
       if (release) {
         if (found!.state === 'NEED') await box.copyProgram(release, report)
@@ -110,11 +116,11 @@ function Network({ client, org, detail, onClose, onDone }: BoxDialogProps) {
       // 重发时回的是现在的状态：中间别人又存过，就不能拿他的版本号写这份内容
       if (wanted.via !== 'USB' || wanted.primary !== form.primary || wanted.backup !== form.backup || wifi && !savedSsid(form.wifiSsid, wanted.wifi_ssid_hex)) throw new Error('别人刚改过联网方式，请关掉这个窗口重新打开。')
       // 先写设置再装程序：旧程序不看这个文件，断在中间照旧启动；反过来，新程序会先用装机的 WiFi 去连，只有 4G 的地方连不上
-      // 填了 WiFi 密码就连装机 WiFi 一起改：旧程序只认它，新程序退回旧程序后也连得上
-      await box.writeNetworkSettings({ ...settings, version: wanted.version }, wifi && form.wifiPassword ? secret : undefined)
+      // 填了 WiFi 密码、也试通了，就连装机 WiFi 一起改：旧程序只认它，新程序退回旧程序后也连得上
+      await box.writeNetworkSettings({ ...settings, version: wanted.version }, wifi && form.wifiPassword && backupOk ? secret : undefined)
       if (release) await box.installProgram(release)
       await box.restart()
-      return () => release ? onDone(programDone(release.version), { pending: false, written: wanted.version, upgrade: true }) : onDone('已写进盒子，盒子正在重启', { pending: false, written: wanted.version })
+      return () => release ? onDone(programDone(release.version) + tail, { pending: false, written: wanted.version, upgrade: true }) : onDone('已写进盒子，盒子正在重启' + tail, { pending: false, written: wanted.version })
     })
   }
 

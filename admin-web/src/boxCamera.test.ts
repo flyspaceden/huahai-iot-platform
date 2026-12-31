@@ -72,7 +72,7 @@ it('先写临时文件，在盒子上核对后改名，最后重启；盒子读�
   const { files, events } = await device.snapshot()
   expect(JSON.parse(unhex(files['camera_settings.json']))).toEqual({ schema: 'HH-CAMERA-SETTINGS-v1', user: 'admin', password: PASSWORD, lan_address: '192.168.50.100', dome_relay: false, preset_wait_s: 8 })
   expect(files).not.toHaveProperty(['camera_settings.tmp'])
-  expect(events.map(e => e.to)).toEqual(['/camera_settings.json'])
+  expect(events.map(e => e.to)).toEqual(['/camera_settings.json', 'reset'])
   const at = (pattern: RegExp) => device.commands.findIndex(c => pattern.test(c))
   const order = [at(/open\("\/camera_settings\.tmp",'wb'\)/), at(/_camera\(/), at(/machine\.reset\(\)/)]
   expect(order.every(i => i >= 0)).toBe(true)

@@ -420,6 +420,15 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
       if (result !== 'OK') throw new NetworkRejected(wifiFailure[result])
     }
   }
+  /** 主用试通后再试一次备用 WiFi，试完把无线关掉。没试通、试不了都只回 false，不拦；线断了才抛。 */
+  async tryBackupWifi(w: Wifi): Promise<boolean> {
+    const result = await this.tryWifi(w).catch((reason: unknown) => {
+      if (!this.connected) throw reason
+      return null
+    })
+    await this.execute('import network\nnetwork.WLAN(network.STA_IF).active(False)')
+    return result === 'OK'
+  }
   /**
    * 写 /network_settings.json，不试连也不重启：先调 tryNetwork，写完再调 restart（换程序时由换程序那一步重启）。
    * alsoInstalled：这个 WiFi 也写进盒子的装机配置，旧程序只认那里。

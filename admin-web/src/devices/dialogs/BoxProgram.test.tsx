@@ -286,7 +286,31 @@ it('盒子正在换回旧程序：先停下，什么都不写', async () => {
   expect((await box.snapshot()).files).toEqual(before)
 }, 30000)
 
-it('主用 4G、备用 WiFi：填了密码的备用 WiFi 也写进装机 WiFi，断在中间不会丢掉 4G', async () => {
+const NO_BACKUP = '。备用 WiFi 没连上，请核对名称和密码。盒子重启后会自己再试'
+/** 试完 4G 和 WiFi 都关着。 */
+const radios = () => box.run('import network\nprint(network.WLAN.on, network.WLAN.linked, network.LTE.opened)')
+
+it.each([['密码不对', { wifi: { ssid: '示例果园2', password: 'test-pass-02' } }], ['扫描出错', { wifi: { ssid: '示例果园2', password: SECRET }, fault: 'scan-fails' }]])('主用 4G、备用 WiFi 没试通（%s）：不拦，设置照写，装机 WiFi 不动，最后说一句', async (_name, state) => {
+  await inBox('2.5.0-ed2')
+  await box.set(state)
+  const before = (await box.snapshot()).files['device_config.py']
+  show(BoxNetworkDialog)
+  fireEvent.click(screen.getByRole('radio', { name: '4G' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: '断了自动换到 WiFi' }))
+  fireEvent.change(screen.getByLabelText(/^WiFi 名称/), { target: { value: '示例果园2' } })
+  fireEvent.change(screen.getByLabelText('WiFi 密码'), { target: { value: SECRET } })
+  await screen.findByText(/会先换成/)
+  request.mockImplementation(async (_path, _method, sent) => { order.push(await radios()); return { ...boxNetwork(), desired: { ...boxNetwork().desired!, version: 9, primary: sent.primary, backup: sent.backup, wifi_ssid_hex: 'e7a4bae4be8be69e9ce59bad32', via: 'USB', status: 'PENDING' } } })
+  click('用 USB 改')
+  await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启' + NO_BACKUP, { pending: false, written: 9 }), wait)
+  expect(await saved()).toMatchObject({ primary: 'LTE', backup: true, wifi: { ssid: '示例果园2', password: SECRET } })
+  expect((await box.snapshot()).files['device_config.py']).toBe(before)
+  expect(order).toEqual(['False False False'])
+  expect(await resets()).toBe(1)
+}, 30000)
+
+it('主用 4G、备用 WiFi：试通了就连装机 WiFi 一起改，断在中间不会丢掉 4G', async () => {
+  await box.set({ wifi: { ssid: '示例果园2', password: SECRET } })
   await inBox('2.5.0-ed2')
   await box.run(`f=open('/network_settings.json','w'); f.write('{}'); f.close()`)
   request.mockImplementation(async (_path, _method, sent) => ({ ...boxNetwork(), desired: { ...boxNetwork().desired!, version: 9, primary: sent.primary, backup: sent.backup, wifi_ssid_hex: 'e7a4bae4be8be69e9ce59bad32', via: 'USB', status: 'PENDING' } }))
@@ -304,6 +328,7 @@ it('主用 4G、备用 WiFi：填了密码的备用 WiFi 也写进装机 WiFi，
   await waitFor(() => expect(onDone).toHaveBeenCalledWith('已写进盒子，盒子正在重启', { pending: false, written: 9 }), wait)
   expect(steps.length).toBeGreaterThan(1)
   expect(steps.every(([kept]) => kept)).toBe(true)
+  expect(await radios()).toBe('False False False')
   expect(await saved()).toMatchObject({ primary: 'LTE', backup: true, wifi: { ssid: '示例果园2', password: SECRET } })
   expect(unhex((await box.snapshot()).files['device_config.py'])).toContain(SECRET)
   expect(seenByFirmware()).toBe('True True')

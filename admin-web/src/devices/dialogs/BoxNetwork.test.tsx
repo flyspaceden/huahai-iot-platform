@@ -193,6 +193,7 @@ describe('用 USB 改', () => {
 
   it('先试通、再登记、再写进盒子并重启；密码不进请求', async () => {
     const box = await plugged()
+    await box.set({ wifi: { ssid: '示例果园2', password: SECRET } })
     open(offline())
     fill(/^WiFi 名称/, '示例果园2'); fill('WiFi 密码', SECRET)
     fireEvent.click(usb())
