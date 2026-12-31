@@ -37,6 +37,7 @@ DROP FUNCTION IF EXISTS farm.gateway_network_exchange(text, text, jsonb);
 DROP FUNCTION IF EXISTS farm._gateway_network_event(uuid, uuid, text, jsonb, uuid);
 DROP FUNCTION IF EXISTS farm._gateway_network_check(jsonb);
 DROP FUNCTION IF EXISTS farm._gateway_network_is_int(jsonb, bigint, bigint);
+DROP FUNCTION IF EXISTS farm._gateway_network_next_version(integer);
 DROP FUNCTION IF EXISTS farm._gateway_network_enter(text, text);
 DO $$
 BEGIN

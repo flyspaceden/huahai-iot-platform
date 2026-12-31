@@ -5,6 +5,7 @@
 """
 
 import base64
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -98,6 +99,15 @@ def kinds(s):
     return [event["kind"] for event in view(s)["events"]]
 
 
+def age(s, interval):
+    """把密文的存放时间往前挪。"""
+    s.c.execute(
+        "UPDATE farm.gateway_network_settings SET sealed_at=clock_timestamp()-%s::interval"
+        " WHERE gateway_id=%s",
+        (interval, s.farm.gateway),
+    )
+
+
 def b64(value):
     return base64.b64encode(value).decode()
 
@@ -111,16 +121,16 @@ def test_apply_twice_rollback_twice_apply_again(scene):
         ).fetchone()
 
     before = contract()
-    save(s, sealed=OLD)
+    first = save(s, sealed=OLD)["desired"]["version"]
     run_file(s.c, UP)  # 夹具已执行过一次：可重复执行，数据还在
-    assert row(s)["version"] == 1
+    assert row(s)["version"] == first
     with pytest.raises(psycopg.Error, match="157 回退被拒绝") as refused:  # 还有一版在路上
         run_file(s.c, DOWN)
     assert s.farm.code in refused.value.diag.message_detail
     exchange(s)
     with pytest.raises(psycopg.Error, match="157 回退被拒绝"):
         run_file(s.c, DOWN)
-    exchange(s, active_version=1)
+    exchange(s, active_version=first)
     run_file(s.c, DOWN)
     run_file(s.c, DOWN)
     left = s.c.execute(
@@ -130,6 +140,9 @@ def test_apply_twice_rollback_twice_apply_again(scene):
     assert left == 0
     run_file(s.c, UP)
     assert view(s)["desired"] is None and contract() == before
+    # 回退前盒子存着的是很早的一版；重装后盒子还没报就保存，不会和它撞号被当成已换好
+    assert save(s, sealed=NEW)["desired"]["version"] >= first > 1
+    assert exchange(s, active_version=1)["settings"] is not None and row(s)["status"] == "FETCHED"
 
 
 def test_exchange_marks_fetched_then_applied_and_wipes_sealed(scene):
@@ -138,48 +151,79 @@ def test_exchange_marks_fetched_then_applied_and_wipes_sealed(scene):
     saved = save(s, sealed=OLD, apn="cmnet")
     assert saved["desired"]["status"] == "PENDING" and saved["desired"]["updated_by_name"] == "示例管理员"
     blocked = exchange(s, blocked="APP_TRIAL")
-    assert blocked["desired_version"] == 1 and blocked["settings"] is None and row(s)["status"] == "PENDING"
+    v = saved["desired"]["version"]
+    assert blocked["desired_version"] == v and blocked["settings"] is None and row(s)["status"] == "PENDING"
     for _ in range(2):  # 回复丢了可以再取
         assert exchange(s)["settings"] == {
-            "schema": "HH-NETWORK-SETTINGS-v1", "version": 1, "primary": "LTE", "backup": True,
+            "schema": "HH-NETWORK-SETTINGS-v1", "version": v, "primary": "LTE", "backup": True,
             "lte": {"apn": "cmnet"}, "wifi": {"ssid_hex": SSID, "wifi_password_sealed": b64(OLD)},
         }  # fmt: skip
         assert row(s)["status"] == "FETCHED"
-    done = exchange(s, active_version=1, link="LTE", role="PRIMARY", signal=23, wifi_ssid_hex=SSID)
-    assert done["desired_version"] == 1 and done["settings"] is None
+    done = exchange(s, active_version=v, link="LTE", role="PRIMARY", signal=23, wifi_ssid_hex=SSID)
+    assert done["desired_version"] == v and done["settings"] is None
     assert row(s)["status"] == "APPLIED" and row(s)["wifi_password_sealed"] is None
     # 换到备用记一条；次数没变不重复记
     switch = {"at": 1798700000, "reason": "PRIMARY_DOWN", "from": "LTE", "to": "WIFI"}
     for _ in range(2):
-        exchange(s, active_version=1, role="BACKUP", switch_count=1, last_switch=switch, wifi_ssid_hex=SSID)
+        exchange(s, active_version=v, role="BACKUP", switch_count=1, last_switch=switch, wifi_ssid_hex=SSID)
     page = view(s)
     assert [e["kind"] for e in page["events"]] == ["SWITCHED", "APPLIED", "SAVED"]
     assert page["events"][0]["detail"] == switch and page["reported"]["last_switch"] == switch
     assert "sealed" not in str(page) and b64(OLD) not in str(page)
-    # 现场改过 /device_config.py：盒子不再用这一版
-    exchange(s, override="DEVICE_CONFIG", switch_count=1)
-    assert row(s)["status"] == "OVERRIDDEN"
+    # 还在用这一版：上次留下的标记不算
+    exchange(s, active_version=v, override="DEVICE_CONFIG", switch_count=1)
+    assert row(s)["status"] == "APPLIED"
+
+
+def test_applied_becomes_overridden_when_box_stops_using_it(scene):
+    s = scene
+    # 现场改过 /device_config.py；设置文件坏了或没了（只报 0）
+    for lost in ({"override": "DEVICE_CONFIG"}, {}):
+        v = save(s, backup=False, ssid=None)["desired"]["version"]
+        exchange(s, active_version=v)
+        assert row(s)["status"] == "APPLIED"
+        assert exchange(s, **lost)["settings"] is None
+        assert row(s)["status"] == "OVERRIDDEN"
+
+
+def test_version_starts_from_unix_minutes_and_ignores_box(scene):
+    s = scene
+    low = int(time.time() // 60) - 1  # 数据库和本机的钟可能差一点
+    exchange(s, active_version=10**9, rejected={"version": 10**9, "reason": "POWER_LOST"})
+    first = save(s, backup=False, ssid=None)["desired"]["version"]
+    assert low <= first <= low + 3
+    s.c.execute(
+        "UPDATE farm.gateway_network_settings SET version=version+100 WHERE gateway_id=%s", (s.farm.gateway,)
+    )
+    assert save(s, backup=False, ssid=None)["desired"]["version"] == first + 101
+    s.c.execute("UPDATE farm.gateway_network_settings SET version=5 WHERE gateway_id=%s", (s.farm.gateway,))
+    exchange(s, rejected={"version": 5, "reason": "LTE_NO_SIM"})
+    retried = call(s, RUNTIME, "gateway_network_retry", s.farm.gateway)["desired"]
+    assert low <= retried["version"] <= low + 3
+    # 没有报告时 USB 保存照样能用
+    s.c.execute("DELETE FROM farm.gateway_network_reports WHERE gateway_id=%s", (s.farm.gateway,))
+    assert save(s, via="USB")["desired"]["version"] > retried["version"]
 
 
 def test_rejected_keeps_sealed_and_retry_bumps_version(scene):
     s = scene
-    save(s, sealed=OLD)
+    v = save(s, sealed=OLD)["desired"]["version"]
     exchange(s)
-    rejected = {"version": 1, "reason": "LTE_NO_SIM"}
+    rejected = {"version": v, "reason": "LTE_NO_SIM"}
     assert exchange(s, rejected=rejected)["settings"] is None
     failed = view(s)["desired"]
     assert (failed["status"], failed["reason_code"], failed["can_retry"]) == ("FAILED", "LTE_NO_SIM", True)
     again = call(s, RUNTIME, "gateway_network_retry", s.farm.gateway)["desired"]
-    assert (again["version"], again["status"], again["reason_code"]) == (2, "PENDING", None)
+    assert again["version"] > v and (again["status"], again["reason_code"]) == ("PENDING", None)
     # 盒子还报着旧版没成：新版照常给，密文没动
     assert exchange(s, rejected=rejected)["settings"]["wifi"]["wifi_password_sealed"] == b64(OLD)
     _refused(
         s.c, REASON, "NETWORK_RETRY_UNAVAILABLE", call, s, RUNTIME, "gateway_network_retry", s.farm.gateway
     )
     # 解不开：只认还在路上的那一版，清掉密文，不能再试
-    call(s, INTAKE, "gateway_network_unreadable", s.farm.gateway, 1)
+    call(s, INTAKE, "gateway_network_unreadable", s.farm.gateway, v)
     assert row(s)["status"] == "FETCHED"
-    call(s, INTAKE, "gateway_network_unreadable", s.farm.gateway, 2)
+    call(s, INTAKE, "gateway_network_unreadable", s.farm.gateway, again["version"])
     failed = view(s)["desired"]
     assert (failed["reason_code"], failed["can_retry"]) == ("PASSWORD_UNREADABLE", False)
     assert row(s)["wifi_password_sealed"] is None
@@ -189,22 +233,22 @@ def test_rejected_keeps_sealed_and_retry_bumps_version(scene):
 
 def test_save_during_fetch_supersedes_old_version(scene):
     s = scene
-    save(s, sealed=OLD)
+    v1 = save(s, sealed=OLD)["desired"]["version"]
     exchange(s)
     # 名称换了没给新密码：不收，旧版原样
     for keep in (True, False):
         _refused(s.c, REASON, "WIFI_PASSWORD_REQUIRED", save, s, ssid=OTHER_SSID, keep=keep)
-    save(s, ssid=OTHER_SSID, sealed=NEW)
-    assert exchange(s, active_version=1, blocked="APP_TRIAL")["settings"] is None  # 旧版换好了
-    assert row(s)["version"] == 2 and row(s)["status"] == "PENDING"
-    wifi = exchange(s, active_version=1)["settings"]["wifi"]
+    v2 = save(s, ssid=OTHER_SSID, sealed=NEW)["desired"]["version"]
+    assert exchange(s, active_version=v1, blocked="APP_TRIAL")["settings"] is None  # 旧版换好了
+    assert v2 > v1 and row(s)["status"] == "PENDING"
+    wifi = exchange(s, active_version=v1)["settings"]["wifi"]
     assert wifi == {"ssid_hex": OTHER_SSID, "wifi_password_sealed": b64(NEW)}
-    exchange(s, active_version=1, rejected={"version": 1, "reason": "WIFI_AUTH_FAILED"})
+    exchange(s, active_version=v1, rejected={"version": v1, "reason": "WIFI_AUTH_FAILED"})
     assert row(s)["status"] == "FETCHED" and kinds(s) == ["SAVED", "SAVED"]
     # 名称没变、留空：带着原来的密文，存放时间不重算
     since = row(s)["sealed_at"]
     save(s, primary="WIFI", backup=False, ssid=OTHER_SSID, keep=True)
-    assert row(s)["version"] == 3 and row(s)["sealed_at"] == since
+    assert row(s)["version"] > v2 and row(s)["sealed_at"] == since
     assert bytes(row(s)["wifi_password_sealed"]) == NEW
 
 
@@ -219,11 +263,35 @@ def test_keep_password_when_box_already_has_it(scene):
     # 插 USB：密码不经过服务器，也不由平台下发；盒子报上来就算换好
     save(s, ssid=OTHER_SSID, via="USB")
     assert exchange(s)["settings"] is None and row(s)["status"] == "PENDING"
-    exchange(s, active_version=3)
+    exchange(s, active_version=row(s)["version"])
     assert row(s)["status"] == "APPLIED"
     for bad in ({"sealed": OLD[:-1]}, {"sealed": OLD, "via": "USB"}, {"ssid": None}, {"ssid": "xyz"},
                 {"sealed": OLD, "keep": True}, {"primary": "ETH"}, {"apn": "a b"}):  # fmt: skip
         _refused(s.c, REASON, "VALIDATION_FAILED", save, s, **bad)
+
+
+def test_keep_password_refused_after_password_problem(scene):
+    s = scene
+    held = {"wifi_ssid_hex": SSID}  # 盒子一直报存着同名 WiFi 的密码
+    for reason in ("WIFI_AUTH_FAILED", "WIFI_PASSWORD_MISSING", "PASSWORD_UNREADABLE", "EXPIRED"):
+        v = save(s, sealed=OLD)["desired"]["version"]
+        exchange(s, **held)
+        if reason == "PASSWORD_UNREADABLE":
+            call(s, INTAKE, "gateway_network_unreadable", s.farm.gateway, v)
+        elif reason == "EXPIRED":
+            age(s, "8 days")
+            call(s, INTAKE, "gateway_network_purge")
+        else:
+            exchange(s, rejected={"version": v, "reason": reason}, **held)
+        now = view(s)["desired"]
+        assert reason in (now["status"], now["reason_code"])
+        assert now["can_retry"] is (reason == "WIFI_AUTH_FAILED")
+        _refused(s.c, REASON, "WIFI_PASSWORD_REQUIRED", save, s, keep=True)
+    # 别的原因没成：照旧可以留空
+    v = save(s, sealed=OLD)["desired"]["version"]
+    exchange(s, rejected={"version": v, "reason": "LTE_NO_SIM"}, **held)
+    save(s, keep=True)
+    assert bytes(row(s)["wifi_password_sealed"]) == OLD
 
 
 def test_nonce_replay_refused(scene):
@@ -271,25 +339,28 @@ def test_gateway_without_camera_is_served(scene):
 
 def test_purge_expires_after_seven_days(scene):
     s = scene
-    save(s, sealed=OLD)
-    exchange(s, rejected={"version": 1, "reason": "WIFI_NOT_FOUND"})
-
-    def age(interval):
-        s.c.execute(
-            "UPDATE farm.gateway_network_settings SET sealed_at=clock_timestamp()-%s::interval"
-            " WHERE gateway_id=%s",
-            (interval, s.farm.gateway),
-        )
-
-    age("6 days 23 hours")
+    v = save(s, sealed=OLD)["desired"]["version"]
+    exchange(s, rejected={"version": v, "reason": "WIFI_NOT_FOUND"})
+    age(s, "6 days 23 hours")
     call(s, INTAKE, "gateway_network_purge")
     assert row(s)["wifi_password_sealed"] is not None
-    age("7 days 1 minute")
+    age(s, "7 days 1 minute")
     assert view(s)["desired"]["can_retry"] is False  # 还没轮到清理也不能再试
     assert call(s, INTAKE, "gateway_network_purge") >= 1
     assert row(s)["wifi_password_sealed"] is None and row(s)["status"] == "EXPIRED"
     assert kinds(s) == ["EXPIRED", "FAILED", "SAVED"]
     assert exchange(s)["settings"] is None
+
+
+def test_exchange_never_delivers_sealed_older_than_seven_days(scene):
+    s = scene
+    save(s, sealed=OLD)
+    age(s, "6 days 23 hours")
+    assert exchange(s)["settings"] is not None
+    age(s, "7 days")
+    assert exchange(s)["settings"] is None  # 还没轮到每小时的清理
+    assert row(s)["status"] == "EXPIRED" and row(s)["wifi_password_sealed"] is None
+    assert kinds(s) == ["EXPIRED", "SAVED"]
 
 
 def test_runtime_roles_cannot_select_sealed_column(scene):
@@ -324,6 +395,7 @@ def test_runtime_roles_cannot_select_sealed_column(scene):
         "_gateway_network_check": (*internal, True, path),
         "_gateway_network_is_int": (*internal, True, path),
         "_gateway_network_event": (*internal, True, path),
+        "_gateway_network_next_version": (*internal, True, path),
         "_gateway_network_can_retry": (*internal, True, path),
     }
 
@@ -338,7 +410,7 @@ def test_save_refuses_other_company_gateway(scene):
     ):
         _refused(s.c, REASON, "RESOURCE_NOT_FOUND", call, s, RUNTIME, function, other.gateway, *args)
     # 盒子转到别的公司：看不到原公司的 WiFi 名称、记录，也取不到原公司的设置；版本号接着往上加
-    save(s, sealed=OLD)
+    v = save(s, sealed=OLD)["desired"]["version"]
     exchange(s, wifi_ssid_hex=SSID)
     s.c.execute("UPDATE iot.gateways SET station_id=%s WHERE gateway_id=%s", (other.station, s.farm.gateway))
     s.farm.org = other.org
@@ -346,7 +418,7 @@ def test_save_refuses_other_company_gateway(scene):
     assert (moved["desired"], moved["reported"], moved["events"]) == (None, None, [])
     assert exchange(s) == {"gateway_id": str(s.farm.gateway), "desired_version": 0, "settings": None}
     _refused(s.c, REASON, "WIFI_PASSWORD_REQUIRED", save, s, keep=True)
-    assert save(s, backup=False, ssid=None)["desired"]["version"] == 2
+    assert save(s, backup=False, ssid=None)["desired"]["version"] > v
     assert row(s)["wifi_password_sealed"] is None and row(s)["organization_id"] == other.org
 
 

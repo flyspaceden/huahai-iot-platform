@@ -22,7 +22,7 @@
 --     farm.gateway_network_view(p_gateway uuid) RETURNS jsonb     码：RESOURCE_NOT_FOUND
 --       三个都返回 {support, desired, reported, events}；desired、reported 没有就是 null，events 是最近 20 条、新的在前。
 --     “加盒子”权限（farm.device_replacement_allowed()）由接口核对，这里只核对盒子属于本公司。
---   下划线开头的 5 个是内部函数，不授给任何人。
+--   下划线开头的 6 个是内部函数，不授给任何人。
 --
 --   并发：保存、再试一次、盒子来取，都先拿收图那把按盒子的事务锁（camera-intake:<gateway_id>），一台盒子一次只做一件。
 --   名称和密文在同一行、同一条语句里一起换，所以取到的名称和密文总是同一版的。
@@ -246,6 +246,15 @@ CREATE OR REPLACE FUNCTION farm._gateway_network_event(p_gateway uuid, p_organiz
   VALUES (p_gateway, p_organization, p_kind, p_detail, p_actor)
 $$;
 
+-- 下一个版本号：至少是当前的 Unix 分钟数。回退后重装 157 时表是空的，从 1 起会和盒子里存着的旧版本撞号，
+-- 盒子没拿到却会标成已换好。不看盒子报的号。现在约三千万，离盒子报告核对的上限 10 亿还有一千多年
+CREATE OR REPLACE FUNCTION farm._gateway_network_next_version(p_last integer) RETURNS integer
+    LANGUAGE sql VOLATILE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT greatest(p_last + 1, floor(extract(epoch FROM clock_timestamp()) / 60)::integer)
+$$;
+
 -- 能不能再试一次：没换成、7 天内、并且再试有密码可用（密码解不开、盒子里没存着密码的，只能重新填）
 CREATE OR REPLACE FUNCTION farm._gateway_network_can_retry(s farm.gateway_network_settings) RETURNS boolean
     LANGUAGE sql VOLATILE SECURITY DEFINER
@@ -307,10 +316,19 @@ BEGIN
     WHERE n.gateway_id = s.gateway_id RETURNING * INTO s;
     PERFORM farm._gateway_network_event(s.gateway_id, s.organization_id, 'FAILED',
       jsonb_build_object('version', s.version, 'reason_code', s.reason_code), NULL);
-  ELSIF r ->> 'override' = 'DEVICE_CONFIG' AND s.status = 'APPLIED' AND active <> s.version THEN
-    -- 版本号还是这一版就说明它仍在用：盒子可能还留着上次的标记
+  ELSIF s.status = 'APPLIED' AND active <> s.version AND (active = 0 OR r ->> 'override' = 'DEVICE_CONFIG') THEN
+    -- 现场改过 WiFi，或盒子的设置文件坏了、没了（报 0）。版本号还是这一版就说明它仍在用：盒子可能还留着上次的标记
     UPDATE farm.gateway_network_settings n SET status = 'OVERRIDDEN', settled_at = clock_timestamp()
     WHERE n.gateway_id = s.gateway_id RETURNING * INTO s;
+  END IF;
+
+  -- 密文满 7 天就不再下发，不等每小时的清理
+  IF s.sealed_at <= clock_timestamp() - interval '7 days' THEN
+    UPDATE farm.gateway_network_settings n SET status = 'EXPIRED', reason_code = NULL, wifi_password_sealed = NULL,
+      sealed_at = NULL, settled_at = clock_timestamp()
+    WHERE n.gateway_id = s.gateway_id RETURNING * INTO s;
+    PERFORM farm._gateway_network_event(s.gateway_id, s.organization_id, 'EXPIRED',
+      jsonb_build_object('version', s.version), NULL);
   END IF;
 
   IF s.status IN ('PENDING', 'FETCHED') AND s.via = 'REMOTE' AND s.version > active
@@ -359,7 +377,7 @@ BEGIN
   FOR gone IN
     UPDATE farm.gateway_network_settings n SET status = 'EXPIRED', reason_code = NULL, wifi_password_sealed = NULL,
       sealed_at = NULL, settled_at = clock_timestamp()
-    WHERE n.sealed_at < clock_timestamp() - interval '7 days'
+    WHERE n.sealed_at <= clock_timestamp() - interval '7 days'
     RETURNING n.gateway_id, n.organization_id, n.version
   LOOP
     PERFORM farm._gateway_network_event(gone.gateway_id, gone.organization_id, 'EXPIRED',
@@ -474,7 +492,11 @@ BEGIN
 
   IF p_wifi_ssid_hex IS NOT NULL AND p_sealed IS NULL AND p_via = 'REMOTE' THEN
     same_name := mine AND old.wifi_ssid_hex IS NOT DISTINCT FROM p_wifi_ssid_hex;
-    IF p_keep_password AND same_name AND old.sealed_at > clock_timestamp() - interval '7 days' THEN
+    IF same_name AND (old.status = 'EXPIRED' OR old.reason_code IN ('WIFI_AUTH_FAILED', 'WIFI_PASSWORD_MISSING',
+                                                                    'PASSWORD_UNREADABLE')) THEN
+      -- 上一版的密码不对、没有或已删：盒子里就算还存着同名 WiFi 的旧密码也不沿用
+      RAISE EXCEPTION 'HUAI_REASON:WIFI_PASSWORD_REQUIRED';
+    ELSIF p_keep_password AND same_name AND old.sealed_at > clock_timestamp() - interval '7 days' THEN
       sealed := old.wifi_password_sealed;
       since := old.sealed_at;
     ELSIF p_keep_password AND (box ->> 'wifi_ssid_hex' IS NOT DISTINCT FROM p_wifi_ssid_hex
@@ -485,9 +507,7 @@ BEGIN
     END IF;
   END IF;
 
-  -- 平时就是加一；盒子报过更大的版本号（例如库从备份恢复过）就从那里往上加，否则盒子永远不会取
-  next_version := greatest(old.version, (box ->> 'active_version')::integer, (box ->> 'trying_version')::integer,
-                           (box -> 'rejected' ->> 'version')::integer, 0) + 1;
+  next_version := farm._gateway_network_next_version(old.version);
   INSERT INTO farm.gateway_network_settings AS n (gateway_id, organization_id, version, primary_link, backup, lte_apn,
     wifi_ssid_hex, wifi_password_sealed, sealed_at, via, updated_by)
   VALUES (p_gateway, org, next_version, p_primary, p_backup, coalesce(p_lte_apn, ''), p_wifi_ssid_hex, sealed, since,
@@ -525,7 +545,7 @@ BEGIN
   IF NOT FOUND OR NOT farm._gateway_network_can_retry(s) THEN
     RAISE EXCEPTION 'HUAI_REASON:NETWORK_RETRY_UNAVAILABLE';
   END IF;
-  UPDATE farm.gateway_network_settings n SET version = n.version + 1, status = 'PENDING', reason_code = NULL,
+  UPDATE farm.gateway_network_settings n SET version = farm._gateway_network_next_version(n.version), status = 'PENDING', reason_code = NULL,
     updated_by = who, updated_at = clock_timestamp(), fetched_at = NULL, settled_at = NULL
   WHERE n.gateway_id = p_gateway RETURNING * INTO s;
   PERFORM farm._gateway_network_event(p_gateway, org, 'SAVED', jsonb_build_object('version', s.version,
@@ -541,7 +561,8 @@ DECLARE
 BEGIN
   FOREACH f IN ARRAY ARRAY[
     '_gateway_network_enter(text,text)', '_gateway_network_is_int(jsonb,bigint,bigint)', '_gateway_network_check(jsonb)',
-    '_gateway_network_event(uuid,uuid,text,jsonb,uuid)', '_gateway_network_can_retry(farm.gateway_network_settings)',
+    '_gateway_network_event(uuid,uuid,text,jsonb,uuid)', '_gateway_network_next_version(integer)',
+    '_gateway_network_can_retry(farm.gateway_network_settings)',
     'gateway_network_exchange(text,text,jsonb)', 'gateway_network_unreadable(uuid,integer)', 'gateway_network_purge()',
     'gateway_network_save(uuid,text,boolean,text,text,bytea,boolean,text)', 'gateway_network_retry(uuid)',
     'gateway_network_view(uuid)'] LOOP
