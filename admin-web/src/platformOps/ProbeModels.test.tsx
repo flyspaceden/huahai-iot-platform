@@ -23,7 +23,9 @@ let models: PlatformModel[], requests: ModelRequest[], drafts: object[]
 const failure = (reasonCode: string, status: number) => Object.assign(new Error('x'), { reasonCode, status })
 const own = { organization_id: ids.org, manufacturer: '某厂', model_name: 'EC-9', template: modelTemplate('ec-own', 1, '℃'), display_name: 'EC-9', use_kind: null, factory_address: null, address_profile: null, platform: false }
 
+afterEach(() => { vi.useRealTimers() })
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-20T02:00:00Z') }) // 不是今年的日期会带年份，别跟着真日历变
   vi.stubGlobal('crypto', webcrypto); forgetLists(); window.localStorage.clear()
   window.history.replaceState(null, '', '/?workspace=probe-models&company_id=' + ids.org)
   models = [platformModel()]; requests = [modelRequest()]; drafts = []
