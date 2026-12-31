@@ -7,6 +7,7 @@ WiFi 密码只在这个文件里，出错信息只带原因码。
 import binascii
 import hashlib
 import json
+import os
 
 from control_runtime import hmac_sha256
 
@@ -30,6 +31,8 @@ POLL_MS = 10 * 60000  # 平时多久报一次状态、取一次设置
 PROBE_MS = 60000  # 消息通道断着时多久探一次平台
 TRIAL_REPORT_RETRY_MS = 15000  # 试新设置时多久重报一次
 REQUEST_LIMIT_MS = 5000  # 报状态：建连接最多等这么久，握手后收发也最多这么久
+APP_PROBATION_MS = 20 * 60000  # 新程序多久没连上平台就退回
+APP_PROBATION_MAX_MS = 40 * 60000  # 还有网没试过时最多等到这么久
 RESTART_MS = 30000  # 没连上，隔多久重连同一种网
 HOLD_MS = 60000  # 网没好之前让 app 先别连平台
 
@@ -161,20 +164,7 @@ def _good_state(state):
         return False
     if not _whole(state["switch_count"], 0, 0x7FFFFFFF):
         return False
-    for names, right in (
-        (("current", "previous", "trying"), _usable),
-        (("config_mark", "app_ok"), lambda item: type(item) is str),
-    ):
-        for name in names:
-            if state[name] is not None and not right(state[name]):
-                return False
-    return True
-
-
-def _os(os_module):
-    if os_module is None:
-        import os as os_module  # noqa: PLC0415 - 测试可换
-    return os_module
+    return all(state[name] is None or _usable(state[name]) for name in ("current", "previous", "trying"))
 
 
 def _read_state(path):
@@ -185,7 +175,7 @@ def _read_state(path):
 
 def load_state(path=STATE_PATH, os_module=None):
     """不抛错；读不出来就回空状态。"""
-    os_module = _os(os_module)
+    os_module = os_module or os
     temporary = path + ".tmp"
     if _quiet(os_module.stat, path):
         _quiet(os_module.remove, temporary)  # 没换上的不能用，里面还有密码
@@ -216,7 +206,7 @@ def load_state(path=STATE_PATH, os_module=None):
 
 def save_state(state, path=STATE_PATH, os_module=None):
     """写临时文件、同步、改名；失败抛 OSError。"""
-    os_module = _os(os_module)
+    os_module = os_module or os
     sync = getattr(os_module, "sync", None)
     raw = json.dumps(state).encode()
     temporary = path + ".tmp"
@@ -263,25 +253,34 @@ class Switch:
         self.state, self.config, self.app = state, config, app
         # reason：最近一次没连上的原因码；_contact：上次连上平台；_failed：从什么时候起没连上；
         # _probe：正在试主用时，试不通要回到哪个；_queue：正在走退路时，后面还要试的；
-        # _trial：正在试新设置时，后面还要试的；_reported：上次报状态，None = 尽快报
-        self.override = self.error = self.reason = self.backup_ok = self.backup_reason = None
+        # _trial：正在试新设置时，后面还要试的；_sent：上次报状态，None = 尽快报
+        self.override = self.error = self.reason = None
+        self._backup = None, None  # 备用网通没通、没通的原因
         self._contact = self._failed = self._probe = self._queue = self._trial = None
-        self._reported = self._uplink = self._key = self._nonce = None
-        self._up = self._adopted = self._again = self._returned = self._rotated = self._unsaved = False
+        self._sent = self._uplink = self._key = self._nonce = None
+        self._up = self._kept = self._again = self._back = self._both = self._unsaved = False
         # 毫秒计数 12 天就转一圈：只取每轮的差，累加成不回头的时间，定时器都用它。
-        # _lost：从什么时候起连不上平台；_accepted：什么时候收下 trying
-        self._time = self._lost = self._left = self._accepted = 0
+        # _lost：从什么时候起连不上平台；_since：什么时候收下 trying
+        self._time = self._lost = self._left = self._since = 0
         self._tick = clock.ticks_ms()
         self._retry_ms = PRIMARY_RETRY_MS
+        # 刚升级时还在试运行，正在跑的是 pending 那个。_app：还没连上过平台的程序指纹
+        slots = _quiet(lambda: app.app_slots.state()) or {}
+        pending = slots.get("pending_package_sha256")
+        self._app = pending or slots.get("active_package_sha256")
+        self._old_app = slots.get("active_slot" if pending else "previous_slot") is not None
+        if self._app == state["app_ok"]:
+            self._app, self._old_app = None, False
+        self._tried = []
         self._signal = ()  # 这次要报的信号；空的 = 还没读
         self._mark()
-        self._set_link(links[WIFI])  # 开机时旧流程连的是装机 WiFi
+        self.link = runtime.link = links[WIFI]  # 开机时旧流程连的是装机 WiFi
         home = (LEGACY, WIFI, legacy_settings(config)["wifi"])
         own = self._own()
         self._entry = own[0] if own else home
         self.role = self._entry[0]
-        self._up = self._adopted = bool(own and own[0][1:] == home[1:] and self.link.info())
-        self._phase = _RUN if self._adopted or not own else _CLOSE
+        self._up = self._kept = bool(own and own[0][1:] == home[1:] and self.link.info())
+        self._phase = _RUN if self._kept or not own else _CLOSE
 
     def passive(self):
         """联网归 runtime 原来的办法管。"""
@@ -290,11 +289,11 @@ class Switch:
     def _own(self):
         return _entries(self.state["current"], (PRIMARY, BACKUP))
 
-    def _set_link(self, link):
-        self.link = self.runtime.link = link
+    def _ticks(self):
+        return self.clock.ticks_ms()
 
     def _advance(self, now_ms=None):
-        now = self.clock.ticks_ms() if now_ms is None else now_ms
+        now = self._ticks() if now_ms is None else now_ms
         passed = self.clock.ticks_diff(now, self._tick)
         if passed > 0:
             self._tick = now
@@ -318,12 +317,12 @@ class Switch:
         return self.app.client is not None or (
             self._contact is not None and now - self._contact < CONTACT_MS)
 
-    def _camera_busy(self):
+    def _filming(self):
         return bool(_quiet(lambda: self.app.scheduler.camera.busy()))  # 没装相机算不忙
 
     def _camera_done(self, now, since):
         """相机做完了，或已经等了够久。"""
-        return now - since >= BUSY_LIMIT_MS or not self._camera_busy()
+        return now - since >= BUSY_LIMIT_MS or not self._filming()
 
     def _app_trial(self):
         return _quiet(lambda: self.app.app_slots.state()["status"]) in ("TRIAL_READY", "TRIAL_BOOT")
@@ -332,7 +331,7 @@ class Switch:
         return self.state["trying"] is not None or self._app_trial()
 
     def busy(self):
-        return self._camera_busy() or self._in_trial()
+        return self._filming() or self._in_trial()
 
     def blocked(self):
         store = getattr(self.runtime, "credential_store", None)
@@ -362,12 +361,14 @@ class Switch:
     def _go(self, entry, reason=None):
         """改用 entry；先断消息通道，下几轮再关旧的、开新的。"""
         old, self._entry = self._entry, entry
+        if self._old_app and old[1:] not in self._tried:
+            self._tried.append(old[1:])
         self.role = entry[0]
         if self.role == PRIMARY:
-            self._returned = True
+            self._back = True
         else:
             self._left = self._time
-        self._up = self._adopted = self._again = False
+        self._up = self._kept = self._again = False
         self._failed = self._probe = None
         self._phase = _CLOSE
         self._mark()
@@ -375,7 +376,7 @@ class Switch:
             self._record(old[1], entry[1], reason)
 
     def _hold_app(self):
-        self.app.retry_due_ms = self.clock.ticks_add(self.clock.ticks_ms(), HOLD_MS)
+        self.app.retry_due_ms = self.clock.ticks_add(self._ticks(), HOLD_MS)
 
     def step(self, now_ms=None):
         """任何错都不往外抛：不能耽误读探头。"""
@@ -384,7 +385,29 @@ class Switch:
         except Exception as error:
             self.error = type(error).__name__
 
+    # ---- 新程序的观察期 ----
+
+    def _untried(self, now):
+        """开机到现在一直没连上时，还有哪些网没试过。"""
+        return [entry for entry in self._last_resort(self._own()) if entry[1:] not in self._tried
+                and not (entry[1:] == self._entry[1:] and self._gave_up(now))]
+
+    def _check_app(self, now):
+        if self._contact is not None:
+            self.state["app_ok"], self._app = self._app, None
+            self._old_app = False
+            self._save()
+        elif self._old_app and now >= APP_PROBATION_MS and (
+                now >= APP_PROBATION_MAX_MS or not self._untried(now)):
+            slots = self.app.app_slots
+            if slots.state()["status"] == "HEALTHY":
+                self._old_app = False  # 先记下：退不回去也不每轮重来
+                slots.rollback()
+                self.app.reboot_callback()
+
     def _step(self, now):
+        if self._app is not None:
+            self._check_app(now)
         if self._phase == _RUN:
             if self.role != LEGACY:
                 self._watch(now)
@@ -416,23 +439,23 @@ class Switch:
     def _start(self):
         kind, conf = self._entry[1:]
         self._failed = None
-        self._set_link(self.links[kind])
+        self.link = self.runtime.link = self.links[kind]
         self.runtime.network_mode = kind
         self.app.capabilities.pop("wifi_ssid_hex", None)
         name = _ssid_hex(conf) if kind == WIFI else None
         if name:
             self.app.capabilities["wifi_ssid_hex"] = name
         if self.role == LEGACY:
-            self._release_app()  # 下一轮由 runtime 自己连
+            self._free_app()  # 下一轮由 runtime 自己连
         else:
             self.link.start(conf)
 
     def _watch(self, now):
         """看这种网现在通不通；通了马上让 app 连平台，没通隔一会儿重连。"""
-        if self._adopted and not self.link.info():
-            self._adopted = False  # 接手的 WiFi 断了，从头连
+        if self._kept and not self.link.info():
+            self._kept = False  # 接手的 WiFi 断了，从头连
             self._phase = _START
-        result = UP if self._adopted else self.link.poll()
+        result = UP if self._kept else self.link.poll()
         runtime = self.runtime
         lte = self.link.kind == LTE
         up = result == UP
@@ -442,7 +465,7 @@ class Switch:
         if up:
             if not self._up:
                 self._route()
-                self._release_app()
+                self._free_app()
             self._up = self._was_up = True
             self._failed = None
             if self.app.client is not None:
@@ -466,10 +489,10 @@ class Switch:
         # 相机网口也开着时出口要重新指；没有这个接口就不管
         _quiet(lambda: self.runtime.network.route.set_default(self.link.iface))
 
-    def _release_app(self):
+    def _free_app(self):
         app = self.app
-        self._reported = None
-        app.retry_due_ms = app.prepare_due_ms = self.clock.ticks_ms()
+        self._sent = None
+        app.retry_due_ms = app.prepare_due_ms = self._ticks()
         app.retry_delay_ms = 1000
 
     def _gave_up(self, now):
@@ -478,13 +501,13 @@ class Switch:
     def _decide(self, now):
         got = self._got
         if got is not None:
-            self._rotated = False
+            self._both = False
             self._queue = None
             if self._probe:
                 old, self._probe = self._probe, None
                 self._record(old[1], self._entry[1], "PRIMARY_BACK")
             if self.role == BACKUP:
-                self.backup_ok, self.backup_reason = True, None
+                self._backup = True, None
         gave_up = self._gave_up(now)
         own = self._own()
         if self._probe:
@@ -502,20 +525,23 @@ class Switch:
                     self._go(own[0], "BOTH_DOWN")
             return
         # 下面几种都是连不上平台，不等相机：断网时它可能一直忙
-        if now - self._lost >= LAST_RESORT_MS:
+        queue = self._last_resort(own) if now - self._lost >= LAST_RESORT_MS else None
+        if self._old_app and now >= APP_PROBATION_MS:
+            queue = self._untried(now) or queue  # 退回旧程序之前先把没试过的试一遍
+        if queue:
             self._retry_ms = PRIMARY_RETRY_MS
-            self._queue = self._last_resort(own)
+            self._queue = queue
             self._go(self._queue.pop(0), "LAST_RESORT")
             return
         down = now - self._ok
         due = self._left + self._retry_ms
         if self.role == PRIMARY:
             if down >= DOWN_SWITCH_MS and len(own) > 1:
-                flap = self._returned and got is not None and self._ok - got < FLAP_WINDOW_MS
+                flap = self._back and got is not None and self._ok - got < FLAP_WINDOW_MS
                 self._retry_ms = PRIMARY_RETRY_FLAP_MS if flap else PRIMARY_RETRY_MS
-                self._go(own[1], "BOTH_DOWN" if self._rotated else "PRIMARY_DOWN")
+                self._go(own[1], "BOTH_DOWN" if self._both else "PRIMARY_DOWN")
         elif down >= BOTH_DOWN_ROTATE_MS:
-            self._rotated = True
+            self._both = True
             self._go(own[0], "BOTH_DOWN")
         elif (down <= 0 and now >= due and not self._in_trial()
                 and self._camera_done(now, due)):
@@ -544,8 +570,8 @@ class Switch:
             "role": self.role,
             "signal": signal if _whole(signal, -200, 100) else None,
             "wifi_ssid_hex": _ssid_hex(self._saved_wifi()),
-            "backup_ok": self.backup_ok,
-            "backup_reason": self.backup_reason,
+            "backup_ok": self._backup[0],
+            "backup_reason": self._backup[1],
             "switch_count": state["switch_count"],
             "last_switch": state["last_switch"],
             "blocked": self.blocked(),
@@ -553,8 +579,6 @@ class Switch:
         }
 
     def _new_nonce(self):
-        import os
-
         self._nonce = binascii.hexlify(os.urandom(16)).decode()
         return self._nonce
 
@@ -577,12 +601,12 @@ class Switch:
             wait = TRIAL_REPORT_RETRY_MS
         elif self.role != LEGACY and app.client is None:
             wait = PROBE_MS
-        if self._reported is not None and now - self._reported < wait:
+        if self._sent is not None and now - self._sent < wait:
             return
         if not self._signal:
             self._signal = (self.link.signal(),)  # 读信号也可能卡一下，请求放下一轮
             return
-        self._reported = now
+        self._sent = now
         if self._unsaved:
             self._save()
         try:
@@ -599,7 +623,7 @@ class Switch:
         self._signal = ()
         if self.role != LEGACY and app.client is None:
             # 这一轮已经卡过一次，连消息通道等下一轮
-            soon = self.clock.ticks_add(self.clock.ticks_ms(), 1)
+            soon = self.clock.ticks_add(self._ticks(), 1)
             if self.clock.ticks_diff(app.retry_due_ms, soon) < 0:
                 app.retry_due_ms = soon
         if signed:
@@ -619,27 +643,26 @@ class Switch:
                 raise SwitchError("SETTINGS_INVALID")
         except SwitchError as error:
             state["rejected"] = {"version": version, "reason": error.reason_code}
-            self._reported = None
+            self._sent = None
         else:
             state["trying"] = trying
-            self._accepted = now
+            self._since = now
         self._save()
 
     # ---- 试新设置：另一种网先试，最后试新主用；主用收到平台回执才算数 ----
 
     def _may_try(self, now):
         return (self._probe is None and self._queue is None and self.blocked() is None
-                and self._camera_done(now, self._accepted))
+                and self._camera_done(now, self._since))
 
     def _begin_trial(self):
         self._home = self._entry
-        self._old_backup = self.backup_ok, self.backup_reason
-        self.backup_ok = self.backup_reason = None
+        self._old_backup, self._backup = self._backup, (None, None)
         entries = _entries(self.state["trying"], (PRIMARY, BACKUP))
         self._trial = entries[:1]
         if len(entries) > 1:
             if entries[1][1:] == self._home[1:] and self.reachable():
-                self.backup_ok = True  # 正用着，不重复试
+                self._backup = True, None  # 正用着，不重复试
             else:
                 self._trial.insert(0, entries[1])
         # 试的时候不收平台指令：免得同时换凭据、换程序。读数照常存着，试完补传
@@ -657,10 +680,10 @@ class Switch:
             self._go(entry)
             return
         if old[0] == LEGACY:
-            self._adopted = True
+            self._kept = True
         self._up = True
         self._again = False
-        self._failed = self._reported = None
+        self._failed = self._sent = None
         self._entry, self.role = entry, entry[0]
         self._mark()
         self._was_up = True
@@ -677,7 +700,7 @@ class Switch:
             else:
                 reason = "WIFI_FAILED" if self.link.kind == WIFI else "LTE_CONNECT_FAILED"
         if self._trial:
-            self.backup_ok, self.backup_reason = reason is None, reason
+            self._backup = reason is None, reason
             self._take(self._trial.pop(0))
         else:
             self._end_trial(reason)
@@ -687,12 +710,12 @@ class Switch:
         trying, state["trying"] = state["trying"], None
         self._trial = None
         self.runtime.mqtt_factory = self._factory
-        self._returned = self._rotated = False
+        self._back = self._both = False
         self._lost = self._time
-        self._release_app()
+        self._free_app()
         if reason is not None:
             state["rejected"] = {"version": trying["version"], "reason": reason}
-            self.backup_ok, self.backup_reason = self._old_backup
+            self._backup = self._old_backup
             self._save()
             self._take(home)
             return
@@ -753,8 +776,6 @@ def attach(runtime, app, machine=None):
         if not syncing:  # 对时成功也会走到这里，那不算连上平台
             switch.note_contact()
 
-    def failure(_error):
-        pass  # 原来那个只管 4G 重启，ED2 的 4G 归这里管
-
-    runtime.prepare, runtime.transport_success, runtime.transport_failure = prepare, success, failure
+    runtime.prepare, runtime.transport_success = prepare, success
+    runtime.transport_failure = lambda _error: None  # 原来那个只管重启 4G，ED2 的 4G 归这里管
     return switch
