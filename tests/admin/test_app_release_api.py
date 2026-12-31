@@ -15,6 +15,7 @@ from huahai_iot_admin.app_release_api import (
     install_app_release_routes,
 )
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+from huahai_iot_admin.permission_routes import route_permission
 
 GATEWAY = uuid4()
 DEPLOYMENT = uuid4()
@@ -35,6 +36,10 @@ class FakeReleaseRepository:
     def get_release(self, version):
         self.calls.append(("release", (version,)))
         return {"version": version, "manifest_raw": "metadata-only"}
+
+    def get_release_files(self, version):
+        self.calls.append(("files", (version,)))
+        return {"version": version, "files": [{"path": "a.py", "content_b64": "eA=="}]}
 
     def create_deployment(self, *args):
         self.calls.append(("create", args))
@@ -109,6 +114,24 @@ def test_read_requires_auth_and_redacts_sensitive_values():
     assert deployment.status_code == 200
     assert "control_key" not in deployment.text
     assert repo.calls[:3] == [("list", ()), ("release", ("1.2.0",)), ("get", (str(DEPLOYMENT),))]
+
+
+def test_files_only_when_asked_and_both_permissions_are_checked():
+    client, repo = make_client()
+    path = f"{RELEASES_PATH}/1.2.0"
+    assert client.get(path + "?files=true").status_code == 401
+    got = client.get(path + "?files=true", headers=read_headers()).json()["data"]
+    assert got["files"] == [{"path": "a.py", "content_b64": "eA=="}]  # 内容没被当成敏感字段删掉
+    client.get(path + "?files=false", headers=read_headers())
+    assert repo.calls == [("files", ("1.2.0",)), ("release", ("1.2.0",))]
+
+    route = RELEASES_PATH + "/{release_version}"
+    asked = route_permission(route, "GET", query={"files": "true"})
+    assert (asked.code, asked.also) == ("gateway:create", ("gateway:update",))
+    for query in (None, {}, {"files": "false"}):
+        plain = route_permission(route, "GET", query=query)
+        assert (plain.code, plain.also) == ("gateway:read", ())
+    assert route_permission(RELEASES_PATH, "GET", query={"files": "true"}).code == "gateway:read"
 
 
 def test_write_requires_auth_csrf_and_idempotency_and_returns_pending():

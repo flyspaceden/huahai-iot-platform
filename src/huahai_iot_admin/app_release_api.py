@@ -99,6 +99,7 @@ def install_app_release_routes(
         messages = {
             "RESOURCE_NOT_FOUND": "资源不存在。",
             "SCOPE_FORBIDDEN": "资源不在当前权限范围内。",
+            "FUNCTION_FORBIDDEN": "当前人员没有该项功能权限。",
             "VERSION_CONFLICT": "部署版本已变化，请刷新后重试。",
             "IDEMPOTENCY_CONFLICT": "幂等请求与已有请求不一致。",
             "APP_RELEASE_VERSION_CONFLICT": "应用发布版本已变化。",
@@ -169,6 +170,9 @@ def install_app_release_routes(
         principal=authenticated_dependency,
     ):
         del principal
+        # ?files=true 连程序文件一起给，权限不同，见 permission_routes
+        if request.query_params.get("files") == "true":
+            return result(request, await invoke(repository.get_release_files, release_version))
         return result(request, await invoke(repository.get_release, release_version))
 
     @app.get(DEPLOYMENTS_PATH + "/{deployment_id}")

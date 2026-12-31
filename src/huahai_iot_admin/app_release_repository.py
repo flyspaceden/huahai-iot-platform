@@ -354,6 +354,13 @@ class AppReleaseRepository:
             "sensor.read", "SELECT admin_rpc.sensor_app_release_get(%s)", (checked_version,)
         )
 
+    def get_release_files(self, version: str) -> object:
+        """整包程序，给浏览器插 USB 写盒子用。另一项权限 gateway.update 由数据库函数核对。"""
+        checked_version = _release_version(version)
+        return self._admin_call(
+            "gateway.create", "SELECT admin_rpc.sensor_app_release_files(%s)", (checked_version,)
+        )
+
     def create_deployment(
         self,
         gateway_id: UUID | str,
