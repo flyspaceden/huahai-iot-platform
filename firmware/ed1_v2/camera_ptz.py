@@ -22,16 +22,13 @@ from camera_dahua import (
 )
 from camera_uplink import CONTENT, classify
 
-# 单位：大华 PositionABS 参数 = 度/倍数 × 比例（Task 1 实测脚本给出，现场值到了再改）
-PAN_SCALE = 1
-TILT_SCALE = 1
+# 2026-12-31 ED2 接 25 倍球机实测：水平、俯仰收发都是度；变倍收发都是 1–128 的刻度，不是倍数，
+# 而且两边不一样：读回 128 = ZOOM_MAX 倍，发出去 1–128 对应 1–ZOOM_MAX 倍。换镜头倍数不同的球机要重测。
 TILT_MIN = -15
 TILT_MAX = 90
-ZOOM_MODE = "RATIO"  # "RATIO" 参数就是倍数；"SCALED" 参数 = 倍数 × ZOOM_SCALE
-ZOOM_SCALE = 1
 ZOOM_MAX = 25
 PAN_SIGN = 1  # 现场看 LEFT 画面往右走，就改成 -1
-TILT_SIGN = 1  # 现场看 UP 画面往下走，就改成 -1
+TILT_SIGN = -1  # 俯仰 90 是垂直朝下，所以 UP 要减；现场看 UP 画面往下走，就改成 1
 STEPS = {"SMALL": (5, 3, 1.25), "LARGE": (20, 10, 2.0)}
 MAX_PREVIEW_BYTES = 512 * 1024
 REPORT_GRACE_MS = 5000  # 到 expires_at + 5 秒还没回报，就用手上的位置回 FAILED
@@ -192,21 +189,15 @@ def _round(value):
     return int(value + 0.5) if value >= 0 else -int(0.5 - value)
 
 
-def _zoom_scale():
-    return ZOOM_SCALE if ZOOM_MODE == "SCALED" else 1
-
-
 def to_device(pan, tilt, zoom):
-    return (
-        _round(pan * PAN_SCALE) % (360 * PAN_SCALE),
-        _round(tilt * TILT_SCALE),
-        _round(zoom * _zoom_scale()),
-    )
+    """度、度、倍数 → PositionABS 的三个整数参数。加 1.8 是照实测定的：读回的倍数再发出去，变倍不动。"""
+    zoom = _round((zoom - 1) * 127 / (ZOOM_MAX - 1) + 1.8)
+    return _round(pan) % 360, _round(tilt), _clamp(zoom, 1, 128)
 
 
 def from_device(pan, tilt, zoom):
-    """getStatus 读回的就是度和倍数（Task 1 实测约定），不除比例；只有 PositionABS 参数要乘比例。"""
-    return pan % 360, tilt, zoom
+    """getStatus 的三个数 → 度、度、倍数。"""
+    return pan % 360, tilt, zoom * ZOOM_MAX / 128
 
 
 def _captured_at(unix_ms):
@@ -399,13 +390,8 @@ class PtzJob:
         if request["action"] == "SAVE":
             self.phase = REPORT
         elif request["action"] == "STEP" and not self.moved:
-            direction = request["direction"]
-            target = list(to_device(*next_position(pan, tilt, zoom, direction, request["step"])))
-            # 变倍参数只能取整：×1.25 取整后没变就挪 1 格（没到头时）
-            if direction in ("ZOOM_IN", "ZOOM_OUT") and target[2] == _round(zoom * _zoom_scale()):
-                nudged = target[2] + (1 if direction == "ZOOM_IN" else -1)
-                target[2] = _clamp(nudged, _zoom_scale(), ZOOM_MAX * _zoom_scale())
-            self._start(MOVE, position_path(*target))
+            target = next_position(pan, tilt, zoom, request["direction"], request["step"])
+            self._start(MOVE, position_path(*to_device(*target)))
         else:
             self._start(SNAP)
 
