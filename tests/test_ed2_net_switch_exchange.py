@@ -2,6 +2,7 @@
 
 import json
 import re
+import signal
 
 import pytest
 from box_fakes import HOUR, KEY, MINUTE, snapshot
@@ -134,6 +135,19 @@ class Stream:
 
     def close(self):
         pass
+
+
+@pytest.fixture(autouse=True)
+def no_endless_wait():
+    """这里的测试一直跑到盒子换好网为止；换不成时两分钟就报错，不把整个 CI 拖到超时。"""
+    def stop(*_):
+        pytest.fail("两分钟还没等到")
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(120)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
 
 
 @pytest.fixture
