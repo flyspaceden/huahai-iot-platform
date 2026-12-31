@@ -26,7 +26,7 @@ def validate_manifest_entry(filename: str, digest: str, url: str) -> tuple[str, 
     return canonicalize_name(name), str(version), digest
 
 
-def test_report_runtime_candidate_keeps_core_pins_except_cffi():
+def test_report_runtime_candidate_keeps_core_pins():
     core = {}
     for line in (ROOT / "deploy/requirements-runtime.lock").read_text().splitlines():
         if line and not line.startswith("#"):
@@ -41,7 +41,6 @@ def test_report_runtime_candidate_keeps_core_pins_except_cffi():
         assert canonicalize_name(name) not in candidates
         candidates[canonicalize_name(name)] = (version, digest)
 
-    core["cffi"] = "2.1.1"
     assert all(candidates[name][0] == version for name, version in core.items())
     assert candidates["cryptography"][0] == "50.0.2"
     assert candidates["pillow"][0] == "13.0.0"
@@ -55,6 +54,25 @@ def test_report_runtime_candidate_keeps_core_pins_except_cffi():
         manifest[name] = (version, digest)
 
     assert manifest == candidates
+
+
+def test_core_wheelhouse_manifest_matches_runtime_lock():
+    """主机上的轮子按这份清单取：版本要和运行锁一样，同一个包和报告候选用同一个轮子。"""
+    core = dict(
+        (canonicalize_name(name), version)
+        for name, version in (
+            line.split("==")
+            for line in (ROOT / "deploy/requirements-runtime.lock").read_text().splitlines()
+            if line and not line.startswith("#")
+        )
+    )
+    candidate = set((ROOT / "deploy/farm/report-runtime-wheelhouse.candidate.tsv").read_text().splitlines())
+    manifest = {}
+    for line in (ROOT / "deploy/runtime-wheelhouse-manifest.tsv").read_text().splitlines():
+        name, version, _ = validate_manifest_entry(*line.split("\t"))
+        assert name not in manifest and line in candidate
+        manifest[name] = version
+    assert manifest == core
 
 
 def test_development_lock_contains_the_exact_deployed_runtime_wheels():

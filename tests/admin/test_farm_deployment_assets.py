@@ -79,7 +79,7 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
             pattern = re.sub(r"\{[a-z_]+_id\}", lambda _: UUID_PATTERN, pattern)
             pattern = pattern.replace("{version}", "[1-9][0-9]{0,9}")
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 409  # 2026-12-21 多了直接填写土壤化验值 3 条、摄像头整季变化和存证 3 条
+    assert len(expected) == 411  # 2026-12-31 多了盒子联网方式保存、再试一次 2 条
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
@@ -340,6 +340,7 @@ def test_camera_intake_routes_in_both_layers():
             (f"/camera-uploads/{UUID_PATTERN}/content$", "PUT", "4m"),
             ("/camera-previews$", "POST", "64k"),
             (f"/camera-previews/{UUID_PATTERN}/content$", "PUT", "4m"),
+            ("/network-settings$", "POST", "4k"),
         ]:
             found = re.findall(prefix + re.escape(suffix) + r'" \{\n.*?\n    \}', text, re.S)
             assert len(found) == 1 and text.index(found[0]) < fallback
@@ -352,6 +353,22 @@ def test_camera_intake_routes_in_both_layers():
                 for line in ["proxy_request_buffering off;", "proxy_read_timeout 120s;",
                              "proxy_send_timeout 120s;"]:
                     assert line in block
+
+
+def test_box_network_settings_routes_and_key_files():
+    """后台保存和再试一次各放行一条，别的方法不放；两份环境示例各写一个钥匙文件的位置。"""
+    base = f"/api/iot/farm/v1/organizations/{uuid4()}/collection/gateways/{uuid4()}/network-settings"
+    assert allowed("PUT", base) and allowed("POST", base + "/retries")
+    assert not any(allowed(method, base) for method in ("GET", "POST", "PATCH", "DELETE"))
+    assert not allowed("PUT", base + "/retries") and not allowed("POST", base + "/retries/x")
+    intake = (ASSETS / "camera-intake.env.example").read_text().splitlines()
+    api = (ASSETS / "farm-api.env.example").read_text().splitlines()
+    private = "HUAI_CAMERA_INTAKE_NETWORK_PRIVATE_KEY_FILE"
+    public = "HUAI_FARM_NETWORK_SETTINGS_PUBLIC_KEY_FILE"
+    assert f"{private}=/etc/huahai-camera-intake/network-settings.key" in intake
+    assert f"{public}=/etc/huahai-iot-admin/network-settings.pub" in api
+    # 私钥只给收图服务
+    assert not any(private in line for line in api)
 
 
 def test_camera_units_are_hardened():
