@@ -189,15 +189,15 @@ def load_state(path=STATE_PATH, os_module=None):
             _quiet(os_module.rename, temporary, path)  # 没改成就下次开机再改
     if state is None:
         return _empty_state()
-    if state["trying"] is not None:
-        # 不在这里存盘：下次存盘前再断电，读出来还是同样的结果
-        state["rejected"] = {"version": state["trying"]["version"], "reason": "POWER_LOST"}
-        state["trying"] = None
     # 这两样只用来报，写法不对就不要了，不能连累整份设置
     item = state["rejected"]
     if not (_keys(item, "version", "reason") and _whole(item["version"], 1, MAX_VERSION)
             and item["reason"] in REASONS):
-        state["rejected"] = None
+        state["rejected"] = item = None
+    if item and state["trying"] and item["version"] == state["trying"]["version"]:
+        # 真开始试以后才会这样存（见 Switch._save）：试到一半断电，放弃这一版。
+        # 没有这个记号就是还在等相机，留着接着等
+        state["trying"] = None
     item = state["last_switch"]
     if not (_keys(item, "at", "reason", "from", "to") and item["reason"] in SWITCH_REASONS):
         state["last_switch"] = None
@@ -340,8 +340,12 @@ class Switch:
         return "APP_TRIAL" if self._app_trial() else None
 
     def _save(self):
+        state = self.state
+        if self._trial is not None:
+            # 试的时候先把“断电了”写进文件，断电后读到的就是它；内存里不写，免得报给平台
+            state = dict(state, rejected={"version": state["trying"]["version"], "reason": "POWER_LOST"})
         try:
-            save_state(self.state, STATE_PATH)
+            save_state(state, STATE_PATH)
             self._unsaved = False
         except Exception:
             self._unsaved = True  # 存不进去也照常换网，内存里的为准，下次报状态时再存
@@ -652,8 +656,11 @@ class Switch:
     # ---- 试新设置：另一种网先试，最后试新主用；主用收到平台回执才算数 ----
 
     def _may_try(self, now):
-        return (self._probe is None and self._queue is None and self.blocked() is None
-                and self._camera_done(now, self._since))
+        if self._probe is not None or self._queue is not None or self.blocked() is not None:
+            return False
+        # 重启后接着等的，先等原来的网连上平台；等太久也开始试
+        return self._camera_done(now, self._since) and (
+            self._contact is not None or now - self._since >= BUSY_LIMIT_MS)
 
     def _begin_trial(self):
         self._home = self._entry
@@ -670,7 +677,9 @@ class Switch:
         self.runtime.mqtt_factory = _held
         self._hold_app()
         self.app._disconnect()
-        self._take(self._trial.pop(0))
+        first = self._trial.pop(0)
+        self._save()
+        self._take(first)
 
     def _take(self, entry):
         """改用 entry；和现在用的一样又连着，就不断开重连。"""

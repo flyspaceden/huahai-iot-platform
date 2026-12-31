@@ -345,11 +345,40 @@ def test_trial_waits_for_camera_to_finish(rig, platform):
     box.app.camera_busy = True
     while box.switch.state["trying"] is None:
         box.run(SECOND)
-    assert saved()["rejected"]["reason"] == "POWER_LOST"  # 已经存盘：这时断电会照实报
     box.run(14 * MINUTE)
     assert box.where == ("PRIMARY", "WIFI")
     box.run(3 * MINUTE)  # 最多等 15 分钟
     assert box.where == ("PRIMARY", "LTE") and saved()["current"]["version"] == VERSION
+
+
+def test_restart_while_waiting_for_camera_keeps_waiting(rig, platform):
+    box = rig(plan("WIFI", False, None), [ORCHARD, SIM]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    box.app.camera_busy = True
+    while box.switch.state["trying"] is None:
+        box.run(SECOND)
+    state = saved()
+    assert state["trying"]["version"] == VERSION and state["rejected"] is None
+    box = rig(state["current"], [ORCHARD, SIM], state=state)
+    box.app.camera_busy = True
+    box.run(5 * MINUTE)
+    assert box.where == ("PRIMARY", "WIFI") and platform.reports[-1]["rejected"] is None
+    box.app.camera_busy = False
+    box.run(2 * MINUTE)
+    assert box.where == ("PRIMARY", "LTE") and saved()["current"]["version"] == VERSION
+    assert saved()["trying"] is saved()["rejected"] is None
+
+
+def test_power_cut_in_the_middle_of_trial_is_reported(rig, platform):
+    box = rig(plan("WIFI", False, None), [ORCHARD]).run(MINUTE)
+    platform.desired = wire(backup=False, wifi=None)
+    while box.switch.link.kind != "LTE":
+        box.run(SECOND)
+    assert box.switch.report()["rejected"] is None  # 还在试，不能先报没成
+    state = saved()
+    box = rig(state["current"], [ORCHARD, SIM], state=state).run(3 * MINUTE)
+    assert box.where == ("PRIMARY", "WIFI") and box.starts() == [("WIFI", ORCHARD["ssid"])]
+    assert platform.reports[-1]["rejected"] == {"version": VERSION, "reason": "POWER_LOST"}
 
 
 def test_newer_version_arriving_during_trial_is_tried_next(rig, platform):

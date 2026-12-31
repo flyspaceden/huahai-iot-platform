@@ -93,7 +93,7 @@ class Rig:
     """good：能连上的网；reach 设成 False：连得上网，但到不了平台。"""
 
     def __init__(self, tmp_path, monkeypatch, current, good, previous=None, start=0, config=HOME,
-                 app_ok=None, slots=None):
+                 app_ok=None, slots=None, state=None):
         monkeypatch.setattr(net_switch, "STATE_PATH", str(tmp_path / "network_settings.json"))
         self.clock, self.good, self.reach, self.log = BoxClock(start), list(good), True, []
         self.card_misses = self.held = 0
@@ -107,8 +107,9 @@ class Rig:
             self.app.capabilities["wifi_ssid_hex"] = b"test".hex()
         if slots:
             self.app.app_slots = slots(self)
-        state = dict(net_switch.load_state(str(tmp_path / "none")), current=current, previous=previous,
-                     app_ok=app_ok)
+        if state is None:
+            state = dict(net_switch.load_state(str(tmp_path / "none")), current=current, previous=previous,
+                         app_ok=app_ok)
         self.switch = net_switch.Switch(self.runtime, self.links, self.clock, state, config, self.app)
 
     def run(self, amount):

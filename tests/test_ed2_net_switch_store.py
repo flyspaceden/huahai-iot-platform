@@ -77,9 +77,13 @@ def test_whole_temporary_file_is_used_only_when_settings_file_is_gone(path):
 
 
 def test_trying_left_over_becomes_power_lost(path):
-    net_switch.save_state(dict(EMPTY, current=CURRENT, trying=dict(CURRENT, version=4)), path)
-    state = net_switch.load_state(path)
-    assert state == dict(EMPTY, current=CURRENT, rejected={"version": 4, "reason": "POWER_LOST"})
+    lost = {"version": 4, "reason": "POWER_LOST"}
+    net_switch.save_state(dict(EMPTY, current=CURRENT, trying=dict(CURRENT, version=4), rejected=lost), path)
+    assert net_switch.load_state(path) == dict(EMPTY, current=CURRENT, rejected=lost)
+    # 还没开始试（没有这一版的记号）的留着
+    waiting = dict(EMPTY, current=CURRENT, trying=dict(CURRENT, version=5), rejected=lost)
+    net_switch.save_state(waiting, path)
+    assert net_switch.load_state(path) == waiting
 
 
 def test_save_is_atomic(path):
