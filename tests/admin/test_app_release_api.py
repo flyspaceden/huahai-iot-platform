@@ -41,8 +41,8 @@ class FakeReleaseRepository:
         self.calls.append(("files", (version,)))
         return {"version": version, "files": [{"path": "a.py", "content_b64": "eA=="}]}
 
-    def create_deployment(self, *args):
-        self.calls.append(("create", args))
+    def create_deployment(self, *args, **options):
+        self.calls.append(("create", args) if not options else ("create", args, options))
         return {
             "deployment_id": str(DEPLOYMENT),
             "status": "PENDING_RELEASE",
@@ -152,6 +152,27 @@ def test_write_requires_auth_csrf_and_idempotency_and_returns_pending():
     assert "secret" not in response.text
     assert repo.calls[-1][0] == "create"
     assert repo.calls[-1][1][0] == str(GATEWAY)
+
+
+def test_replace_pending_is_explicit_and_needs_both_permissions():
+    client, repo = make_client()
+    for body in ({}, {"replace_pending": False}):  # 不带时和原来一模一样
+        assert (
+            client.post(DEPLOYMENTS_PATH, json=deployment_body() | body, headers=write_headers()).status_code
+            == 202
+        )
+        assert len(repo.calls[-1]) == 2
+    asked = deployment_body() | {"replace_pending": True}
+    assert client.post(DEPLOYMENTS_PATH, json=asked, headers=write_headers()).status_code == 202
+    assert repo.calls[-1][2] == {"replace_pending": True}
+    loose = deployment_body() | {"replace_pending": "true"}
+    assert client.post(DEPLOYMENTS_PATH, json=loose, headers=write_headers()).status_code == 422
+
+    need = route_permission(DEPLOYMENTS_PATH, "POST", body=asked)
+    assert (need.code, need.also) == ("gateway:update", ("gateway:create",))
+    for body in (None, deployment_body(), deployment_body() | {"replace_pending": False}):
+        plain = route_permission(DEPLOYMENTS_PATH, "POST", body=body)
+        assert (plain.code, plain.also) == ("gateway:update", ())
 
 
 def test_rollback_uses_same_csrf_and_idempotency_boundary():

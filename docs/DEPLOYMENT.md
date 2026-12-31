@@ -6681,7 +6681,7 @@ bash "$S/scripts/check_admin_startup.sh" huahai_iot                     # 和第
 
 **顺序：取文件 → 备份 → 临时库演练 → 人工执行迁移 → 核对 `cryptography` → 生成钥匙、改环境文件 → 两层 nginx → 后端（带收图服务）→ 网页 → 核对。**
 
-- **157、158 都要先于新代码**：没有 158，插 USB 换程序时取不到程序文件。157 更要紧：没有它，收图服务的新地址一律回 503，每小时的清理也会记一条警告；收图不受影响。先执行这两个迁移，对线上旧代码没有影响。
+- **157、158 都要先于新代码**：没有 158，插 USB 换不了程序（取不到程序文件，也顶不掉卡住的升级）。157 更要紧：没有它，收图服务的新地址一律回 503，每小时的清理也会记一条警告；收图不受影响。先执行这两个迁移，对线上旧代码没有影响。
 - **只发平台、不换盒子程序时，盒子页不会出现可以远程改的联网方式**：盒子要装 2.5.0-ed2、并报过一次联网状态才算支持。盒子程序另外发布，要用户单独同意。
 - **发布脚本不会执行迁移、不改 nginx、不改环境文件**。`check`、`backend`、`web` 都要带下面四个参数，每个都是人工确认，没做到就不能带：
 
@@ -6702,7 +6702,10 @@ python3 scripts/release/deploy.py web --name box-network-web $F      # 同样先
 ### 38.1 迁移（在代码之前）
 
 - **157** `sql/baseline/next/157_gateway_network_settings.sql`：单个事务，可重复执行。依赖 121、149，缺哪个会拒绝并写明。新建联网设置、联网报告、联网记录三张表（强制行级安全，不授给任何运行账号）和它们的函数，分别授给农事接口账号和收图账号。不改已有的表和函数，不动历史契约。
-- **158** `sql/baseline/next/158_sensor_app_release_files.sql`：单个事务，可重复执行。依赖 130。只新加一个只读函数 `admin_rpc.sensor_app_release_files(text)`，插 USB 给盒子换程序时取程序文件用；属主 `huahai_admin_data_rpc_owner`，只授 `huahai_admin_login`。不建表、不改数据，不动历史契约。
+- **158** `sql/baseline/next/158_sensor_app_release_files.sql`：单个事务，可重复执行。依赖 130、141，缺哪个会拒绝并写明。新加两个函数，都是插 USB 给盒子换程序时用，属主 `huahai_admin_data_rpc_owner`，只授 `huahai_admin_login`：
+  - `admin_rpc.sensor_app_release_files(text)`：只读，取程序文件。
+  - `admin_rpc.sensor_app_deployment_replace(uuid,text,bigint,text,text,uuid,interval)`：盒子离线（最后联系超过 6 小时）时，把卡住的上一次升级收尾成 `RECOVERY_REQUIRED`（原因 `REPLACED_BY_USB`），再登记这一次；盒子没离线照旧拒绝。
+  - 为第二个函数给属主补一项列授权：更新 `iot.sensor_app_deployments` 的 `status`、`last_error`、`updated_at`。不建表，执行时不改数据，不动已有函数和历史契约。
 
 **第 1 步：取文件**（照 30.1 第 1 步，目录 `/data/import/box-network-<日期>`），摘要和本机算的一致才继续：
 
@@ -6720,7 +6723,8 @@ S=/data/import/box-network-<日期>
 pgdb huahai_iot -Atc "SELECT to_regclass('farm.gateway_network_settings') IS NULL"      # t；是 f 说明 157 执行过，先查清
 def158() { pgdb "$1" -Atc "SELECT p.oid::regprocedure, p.proowner::regrole, a.grantee::regrole, a.privilege_type
   FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-  WHERE p.pronamespace='admin_rpc'::regnamespace AND p.proname='sensor_app_release_files' ORDER BY 3" </dev/null; }
+  WHERE p.pronamespace='admin_rpc'::regnamespace
+    AND p.proname IN ('sensor_app_release_files','sensor_app_deployment_replace') ORDER BY 1, 3" </dev/null; }
 def158 huahai_iot                                                                       # 没有输出＝158 还没执行过
 B=/data/backups/huahai-box-network-$(date +%Y%m%d-%H%M%S)
 install -d -m 0700 "$B" \
@@ -6745,7 +6749,9 @@ pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract
 pgdb huahai_iot -Atc "SELECT has_function_privilege('huahai_camera_intake', 'farm.gateway_network_exchange(text,text,jsonb)', 'EXECUTE'),
   has_function_privilege('huahai_farm_runtime', 'farm.gateway_network_view(uuid)', 'EXECUTE'),
   has_table_privilege('huahai_camera_intake', 'farm.gateway_network_settings', 'SELECT')"       # t|t|f
-def158 huahai_iot                       # 正好两行，都是 EXECUTE：属主 huahai_admin_data_rpc_owner 自己、huahai_admin_login
+def158 huahai_iot                       # 正好四行，都是 EXECUTE：两个函数各有属主 huahai_admin_data_rpc_owner 自己、huahai_admin_login
+pgdb huahai_iot -Atc "SELECT string_agg(attname, ',' ORDER BY attname) FROM pg_attribute WHERE attrelid='iot.sensor_app_deployments'::regclass
+  AND attnum>0 AND has_column_privilege('huahai_admin_data_rpc_owner', attrelid, attnum, 'UPDATE')"    # deployment_id,last_error,status,updated_at
 bash "$S/scripts/check_admin_startup.sh" huahai_iot                                     # 和第 2 步一样
 ```
 
@@ -6843,7 +6849,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "$G/retries"                   
 先定走哪条路。**新功能有问题时，一般只退代码就够了。**
 
 - **只退代码：直接退**，不用管在路上的设置。157、158 留着对旧代码没有影响，盒子继续用已经存好的设置。在路上的那几版会停在原处，重新发布后接着走；带密码的满 7 天后过期，要用户重填。退代码后每小时的清理也停了：满 7 天还没重新发布时，手工清一次密文，`pgdb huahai_iot -Atc "SELECT farm.gateway_network_purge()"`（只清满 7 天的，打印清了几台）。
-- **还要退数据库：先处理在路上的设置，再退代码，最后退 158、157。** 次序不能反：代码退回后盒子报不了结果，在路上的设置不会自己结束，回退脚本会一直拒绝。只想撤 158 时，退完代码单独跑它的回退就行，它没有数据，不用管在路上的设置。
+- **还要退数据库：先处理在路上的设置，再退代码，最后退 158、157。** 次序不能反：代码退回后盒子报不了结果，在路上的设置不会自己结束，回退脚本会一直拒绝。只想撤 158 时，退完代码单独跑它的回退就行，不用管在路上的设置；已经顶掉的升级留着原样，用的是平台本来就有的状态，旧代码认得。
 
 已经有盒子装了 2.5.0-ed2 时，两条路都会让它们报不上联网状态，退之前先告诉用户。
 

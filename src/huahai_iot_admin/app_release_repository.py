@@ -368,7 +368,10 @@ class AppReleaseRepository:
         expected_version: int,
         idempotency_key: str,
         trace_id: UUID | str | None = None,
+        *,
+        replace_pending: bool = False,
     ) -> object:
+        """replace_pending：盒子离线时顶掉卡住的升级，另要 gateway.create，由数据库函数核对。"""
         gateway_uuid = _uuid(gateway_id, "GATEWAY_ID_INVALID")
         version = _release_version(release_version)
         expected = _expected_version(expected_version)
@@ -381,16 +384,29 @@ class AppReleaseRepository:
                     "gateway_id": str(gateway_uuid),
                     "release_version": version,
                     "expected_version": expected,
+                    **({"replace_pending": True} if replace_pending else {}),
                 },
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()
         trace = _trace(trace_id).hex
+        params = (str(gateway_uuid), version, expected, key_hash, request_hash, trace)
+        if replace_pending:
+            # 下发服务也用这个类，不让它一启动就带进整个农事包
+            from huahai_iot_farm.device_state import OFFLINE_AFTER
+
+            return self._admin_call(
+                "gateway.update",
+                "SELECT admin_rpc.sensor_app_deployment_replace(%s::uuid,%s,%s,%s,%s,%s::uuid,%s)",
+                (*params, OFFLINE_AFTER),
+                gateway_id=gateway_uuid,
+                write=True,
+            )
         return self._admin_call(
             "gateway.update",
             "SELECT admin_rpc.sensor_app_deployment_create(%s::uuid,%s,%s,%s,%s,%s::uuid)",
-            (str(gateway_uuid), version, expected, key_hash, request_hash, trace),
+            params,
             gateway_id=gateway_uuid,
             write=True,
         )

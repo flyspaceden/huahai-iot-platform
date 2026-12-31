@@ -18,7 +18,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import FastAPI, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from huahai_iot.app_release import AppReleaseError
 
@@ -50,6 +50,7 @@ class DeploymentRequest(BaseModel):
     gateway_id: UUID
     release_version: StrictStr = Field(pattern=_VERSION_RE.pattern)
     expected_version: StrictInt = Field(ge=0)
+    replace_pending: StrictBool = False  # 只给插 USB 换程序用：盒子离线时顶掉卡住的升级
 
 
 class RollbackRequest(BaseModel):
@@ -198,6 +199,7 @@ def install_app_release_routes(
             payload.expected_version,
             idempotency_key(request),
             _trace_id(request),
+            **({"replace_pending": True} if payload.replace_pending else {}),
         )
         return result(request, value, status_code=202)
 

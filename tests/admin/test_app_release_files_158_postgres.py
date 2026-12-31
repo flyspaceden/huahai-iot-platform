@@ -1,4 +1,4 @@
-"""取程序文件（迁移 158）：插 USB 换程序用。内容原样、只给可用的版本、两项权限缺一不可。
+"""插 USB 换程序（迁移 158）：取程序文件（原样、只给可用的版本），离线时顶掉卡住的升级。两项权限缺一不可。
 
 只在显式指定的本机审计库运行；全部经真实后台 HTTP 入口和线上同一登录角色。
 """
@@ -10,6 +10,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -85,8 +86,17 @@ def scene(maps_scene, monkeypatch):
     s.releases = []
     yield s
     s.client.close()
+    mine = "gateway_id IN (SELECT gateway_id FROM iot.gateways WHERE node_id LIKE 'p158-%')"
     with s.owner() as c:
         c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(f"DELETE FROM farm.pond_operation_targets WHERE {mine}")
+        c.execute(f"DELETE FROM farm.gateway_pond_targets WHERE {mine}")
+        for table in (
+            "sensor_app_acks", "sensor_app_offers", "sensor_app_deployment_writes", "sensor_app_deployments",
+            "sensor_app_gateway_state", "sensor_app_gateway_capabilities", "sensor_control_state",
+            "mqtt_device_admissions", "mqtt_identities", "gateways",
+        ):  # fmt: skip
+            c.execute(f"DELETE FROM iot.{table} WHERE {mine}")
         for table in ("gateway_install_bundles", "sensor_app_release_files", "sensor_app_releases"):
             c.execute(f"DELETE FROM iot.{table} WHERE release_id=ANY(%s::uuid[])", (s.releases,))
 
@@ -129,8 +139,8 @@ def test_both_permissions_are_required(scene):
     assert_database_refuses(scene, person(scene, "gateway:create", "gateway:update"), version)
 
 
-def assert_database_refuses(s, who, version):
-    """绕过接口那一层，数据库自己也要拒绝。"""
+def direct(s, who):
+    """绕过接口那一层，直接用这个人的会话调数据库。"""
     base = conninfo_to_dict(s.admin_dsn)
     password = base.pop("password")
     repository = PostgresAdminRepository(dsn=make_conninfo(**base), password=password)
@@ -141,8 +151,12 @@ def assert_database_refuses(s, who, version):
             if c.execute("SELECT 1 FROM iam.admin_session_tokens WHERE token_hash=%s", (h,)).fetchone()
         )  # fmt: skip
     repository.bind_session_context(hashed)
+    return AppReleaseRepository(repository)
+
+
+def assert_database_refuses(s, who, version):
     with pytest.raises(MetadataRepositoryError) as refused:
-        AppReleaseRepository(repository).get_release_files(version)
+        direct(s, who).get_release_files(version)
     assert refused.value.status_code == 403, refused.value.reason_code
 
 
@@ -186,11 +200,195 @@ def test_only_usable_versions_are_given(scene):
 
 def test_only_the_admin_login_may_call(scene):
     with scene.owner() as c:
-        assert c.execute(
+        rows = c.execute(
             "SELECT proowner::regrole::text,prosecdef,array_to_string(proconfig,';'),"
             " ARRAY(SELECT CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END"
             "  FROM aclexplode(proacl) a WHERE a.grantee<>proowner)"
-            " FROM pg_proc WHERE oid='admin_rpc.sensor_app_release_files(text)'::regprocedure"
-        ).fetchone() == (
-            "huahai_admin_data_rpc_owner", True, "search_path=pg_catalog, pg_temp", ["huahai_admin_login"],
-        )  # fmt: skip
+            " FROM pg_proc WHERE pronamespace='admin_rpc'::regnamespace"
+            " AND proname IN ('sensor_app_release_files','sensor_app_deployment_replace')"
+        ).fetchall()
+    expected = (
+        "huahai_admin_data_rpc_owner",
+        True,
+        "search_path=pg_catalog, pg_temp",
+        ["huahai_admin_login"],
+    )
+    assert rows == [expected, expected]
+
+
+def stuck_box(s, *, silent="7 hours"):
+    """一台正在升别的版本、已经下发过、最后联系在 silent 以前的盒子。"""
+    b = SimpleNamespace(id=str(uuid4()), node="p158-" + uuid4().hex, unit=str(s.ids["unit"]))
+    b.version, _, b.digest = register(s)
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "INSERT INTO iot.gateways(gateway_id,station_id,gateway_code,node_id,display_name,serial_no,"
+            "auth_status) VALUES(%s,%s,%s,%s,'示例盒子',%s,'ACTIVE')",
+            (b.id, s.ids["base"], "C-" + b.node, b.node, "S-" + b.node),
+        )
+        c.execute(
+            "INSERT INTO farm.gateway_pond_targets(organization_id,station_id,unit_id,gateway_id,"
+            "recorded_by) VALUES(%s,%s,%s,%s,%s)",
+            (s.org, s.ids["base"], b.unit, b.id, s.ids["actor"]),
+        )
+        policy = c.execute("SELECT iot.mqtt_station_source_policy(%s)", (s.ids["base"],)).fetchone()[0]
+        request = str(uuid4())
+        c.execute(
+            "INSERT INTO iot.mqtt_identities(gateway_id,node_id,username,client_id,status,sync_status,"
+            "source_policy,credential_version,expires_at,approval_id) "
+            "VALUES(%s,%s,%s,%s,'ACTIVE','SYNCED',%s,1,now()+interval '1 day',%s)",
+            (b.id, b.node, b.node, b.node, policy, request),
+        )
+        c.execute(
+            "INSERT INTO iot.mqtt_device_admissions(request_id,gateway_id,station_id,organization_id,"
+            "node_id,credential_version,approved_at,expires_at) "
+            "SELECT %s,gateway_id,%s,%s,node_id,1,now(),expires_at "
+            "FROM iot.mqtt_identities WHERE gateway_id=%s",
+            (request, s.ids["base"], s.org, b.id),
+        )
+        c.execute(
+            "INSERT INTO iot.sensor_app_gateway_capabilities(gateway_id,hardware,vendor_firmware,"
+            "config_schema,launcher_version) VALUES(%s,%s,%s,'HH-CONFIG-v1','1.0.0')",
+            (b.id, HARDWARE, FIRMWARE),
+        )
+        c.execute(
+            "INSERT INTO iot.sensor_control_state(gateway_id,node_id,control_epoch,current_boot_nonce,"
+            "boot_id,last_hello_at) VALUES(%s,%s,1,'n1','b1',now()-%s::interval)",
+            (b.id, b.node, silent),
+        )
+    b.boss = person(s)
+    b.first = data(deploy(b, b.version, 0), 202)["deployment_id"]
+    offer(s, b)
+    return b
+
+
+def deploy(b, version, expected, *, who=None, key=None, **options):
+    body = {"gateway_id": b.id, "release_version": version, "expected_version": expected, **options}
+    return (who or b.boss).send("POST", f"/gateway-app-deployments?unit_id={b.unit}", body, key)
+
+
+def service(s, statement, params):
+    """下发服务那一侧，用它自己的角色调原来的函数。"""
+    with s.owner() as c:
+        c.execute("SET LOCAL ROLE huahai_config_dispatch")
+        return c.execute(statement, params).fetchone()[0]
+
+
+def offer(s, b):
+    """照下发服务的次序：看有什么要下发 → 占号 → 存下。"""
+    due = service(s, "SELECT service_rpc.sensor_app_pending_release(%s)", (b.node,))
+    held = service(
+        s,
+        "SELECT service_rpc.sensor_app_reserve_offer(%s,%s,%s,1,'n1',%s,%s,%s)",
+        (due["deployment_id"], b.id, b.node, due["release_id"], due["version"], due["package_sha256"]),
+    )
+    manifest = {
+        "schema": "HH-APP-RELEASE-OFFER-v1", "node": b.node, "epoch": 1, "nonce": "n1", "seq": held["seq"],
+        "kind": "APP_RELEASE", "version": due["version"], "package_sha256": due["package_sha256"],
+        "signature": "a" * 64,
+        "manifest_path": f"/api/iot/control/v1/devices/{b.node}/app-releases/{due['version']}/manifest",
+    }  # fmt: skip
+    service(
+        s,
+        "SELECT service_rpc.sensor_app_store_offer(%s,%s,%s,1,'n1',%s,%s,%s,%s,%s)",
+        (due["deployment_id"], b.id, b.node, held["seq"], due["release_id"], due["version"],
+         due["package_sha256"], json.dumps(manifest)),
+    )  # fmt: skip
+    return SimpleNamespace(seq=held["seq"], version=due["version"], digest=due["package_sha256"])
+
+
+def ack(s, b, sent, number, status):
+    health = "HEALTHY" if status == "HEALTHY" else "UNKNOWN"
+    return service(
+        s,
+        "SELECT service_rpc.sensor_app_record_ack(%s,1,%s,%s,'n1','b1',%s,%s,'B',%s,%s,NULL,NULL)",
+        (b.node, sent.seq, number, sent.version, sent.digest, status, health),
+    )
+
+
+def state(b):
+    got = data(b.boss.get(f"/gateways/{b.id}/application-state", unit_id=b.unit))
+    return got["deployment_version"], got["deployment_id"], got["status"], got["active_version"]
+
+
+def deployments(s, b):
+    with s.owner() as c:
+        return c.execute(
+            "SELECT deployment_id::text,status,last_error FROM iot.sensor_app_deployments "
+            "WHERE gateway_id=%s ORDER BY created_at",
+            (b.id,),
+        ).fetchall()
+
+
+def audits(s, b):
+    with s.owner() as c:
+        return c.execute(
+            "SELECT action,context->>'reason_code' FROM iot.audit_logs WHERE object_id=%s AND action LIKE %s "
+            "ORDER BY audit_id",
+            (b.id, "gateway.app_release.%"),
+        ).fetchall()
+
+
+def test_offline_box_gets_the_stuck_upgrade_replaced(scene):
+    s, b = scene, stuck_box(scene)
+    old = SimpleNamespace(seq=1, version=b.version, digest=b.digest)
+    assert ack(s, b, old, 1, "REBOOT_PENDING")["advanced"] is True
+    newer, _, digest = register(s)
+    # 不带参数照旧冲突；版本对不上也不动
+    assert models_139.reason(deploy(b, newer, 1), 409) == "APP_RELEASE_DEPLOYMENT_CONFLICT"
+    assert models_139.reason(deploy(b, newer, 0, replace_pending=True), 409) == "VERSION_CONFLICT"
+    assert state(b) == (1, b.first, "REBOOT_PENDING", None)
+    # 新版本登记不成时，卡住的那次原样留着
+    missing = deploy(b, "no-such-version", 1, replace_pending=True)
+    assert models_139.reason(missing, 404) == "RESOURCE_NOT_FOUND"
+    assert deployments(s, b) == [(b.first, "REBOOT_PENDING", None)]
+
+    key = uuid4().hex
+    sent = data(deploy(b, newer, 1, key=key, replace_pending=True), 202)
+    second = sent["deployment_id"]
+    assert (sent["status"], sent["version"]) == ("PENDING_RELEASE", newer)
+    after = [(b.first, "RECOVERY_REQUIRED", "REPLACED_BY_USB"), (second, "PENDING_RELEASE", None)]
+    assert deployments(s, b) == after and state(b) == (2, second, "PENDING_RELEASE", None)
+    created = ("gateway.app_release.create", "APP_RELEASE_DEPLOYMENT_CREATED")
+    trail = [created, ("gateway.app_release.replace", "REPLACED_BY_USB"), created]
+    assert audits(s, b) == trail
+
+    # 重发同一条命令只回原来的结果；同一个编号换了内容要拒绝
+    again = data(deploy(b, newer, 1, key=key, replace_pending=True), 202)
+    assert again == sent | {"replayed": True}
+    assert models_139.reason(deploy(b, newer, 1, key=key), 409) == "IDEMPOTENCY_CONFLICT"
+    assert deployments(s, b) == after and audits(s, b) == trail
+
+    # 旧的那次迟到的回执只记下，不改状态
+    for number, status in enumerate(("TRIAL_BOOT", "HEALTHY", "ROLLED_BACK"), 2):
+        late = ack(s, b, old, number, status)
+        assert (late["advanced"], late["reason_code"]) == (False, "ACK_TARGET_NOT_CURRENT")
+    assert deployments(s, b) == after and state(b) == (2, second, "PENDING_RELEASE", None)
+
+    # 盒子连上来后，新的这次照常下发、收尾
+    current = offer(s, b)
+    assert (current.version, current.digest) == (newer, digest)
+    assert ack(s, b, current, 5, "HEALTHY")["advanced"] is True
+    assert state(b) == (2, second, "HEALTHY", newer)
+
+
+@pytest.mark.parametrize("silent", ["1 minute", "5 hours 59 minutes"])
+def test_box_that_is_not_offline_keeps_its_upgrade(scene, silent):
+    b = stuck_box(scene, silent=silent)
+    newer, _, _ = register(scene)
+    refused = deploy(b, newer, 1, replace_pending=True)
+    assert models_139.reason(refused, 409) == "APP_RELEASE_DEPLOYMENT_CONFLICT"
+    assert deployments(scene, b) == [(b.first, "OFFERED", None)]
+
+
+def test_replacing_needs_both_permissions(scene):
+    b = stuck_box(scene)
+    newer, _, _ = register(scene)
+    for missing in ("gateway:create", "gateway:update"):
+        who = person(scene, missing)
+        assert deploy(b, newer, 1, who=who, replace_pending=True).status_code == 403
+        with pytest.raises(MetadataRepositoryError) as refused:
+            direct(scene, who).create_deployment(b.id, newer, 1, uuid4().hex, replace_pending=True)
+        assert refused.value.status_code == 403, refused.value.reason_code
+    assert deployments(scene, b) == [(b.first, "OFFERED", None)]
