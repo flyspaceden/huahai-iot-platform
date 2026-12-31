@@ -6674,14 +6674,14 @@ bash "$S/scripts/check_admin_startup.sh" huahai_iot                     # 和第
 ( pgdb huahai_iot < "$S/sql/baseline/next/rollback/156_audit_event_page_down.sql" || exit 1 ) && echo 已回退
 ```
 
-## 38. 盒子联网方式：4G 和 WiFi 都能在后台填（迁移 157，未发布）
+## 38. 盒子联网方式：4G 和 WiFi 都能在后台填（迁移 157、158，未发布）
 
 后台盒子页可以给 ED2 盒子选主用和备用的网、填 WiFi；盒子每 10 分钟用签名请求向收图服务报一次联网状态，顺便取新设置。WiFi 密码在浏览器里用公钥加密，库里只有密文，**私钥只在收图服务手里**。
 设计 `docs/plans/BOX_NETWORK_SWITCH_DESIGN_20261226.md`，计划 `docs/plans/BOX_NETWORK_SWITCH_PLAN_20261231.md`。属 **L2**：合并、执行迁移、改 nginx、发布，每一步都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
 
 **顺序：取文件 → 备份 → 临时库演练 → 人工执行迁移 → 核对 `cryptography` → 生成钥匙、改环境文件 → 两层 nginx → 后端（带收图服务）→ 网页 → 核对。**
 
-- **157 必须先于新代码**：没有它，收图服务的新地址一律回 503，每小时的清理也会记一条警告；收图不受影响。先执行 157 对线上旧代码没有影响。
+- **157、158 都要先于新代码**：没有 158，插 USB 换程序时取不到程序文件。157 更要紧：没有它，收图服务的新地址一律回 503，每小时的清理也会记一条警告；收图不受影响。先执行这两个迁移，对线上旧代码没有影响。
 - **只发平台、不换盒子程序时，盒子页不会出现可以远程改的联网方式**：盒子要装 2.5.0-ed2、并报过一次联网状态才算支持。盒子程序另外发布，要用户单独同意。
 - **发布脚本不会执行迁移、不改 nginx、不改环境文件**。`check`、`backend`、`web` 都要带下面四个参数，每个都是人工确认，没做到就不能带：
 
@@ -6702,13 +6702,15 @@ python3 scripts/release/deploy.py web --name box-network-web $F      # 同样先
 ### 38.1 迁移（在代码之前）
 
 - **157** `sql/baseline/next/157_gateway_network_settings.sql`：单个事务，可重复执行。依赖 121、149，缺哪个会拒绝并写明。新建联网设置、联网报告、联网记录三张表（强制行级安全，不授给任何运行账号）和它们的函数，分别授给农事接口账号和收图账号。不改已有的表和函数，不动历史契约。
-- **158**：见计划任务 16（取程序文件的一个函数），由任务 16 补全。
+- **158** `sql/baseline/next/158_sensor_app_release_files.sql`：单个事务，可重复执行。依赖 130。只新加一个只读函数 `admin_rpc.sensor_app_release_files(text)`，插 USB 给盒子换程序时取程序文件用；属主 `huahai_admin_data_rpc_owner`，只授 `huahai_admin_login`。不建表、不改数据，不动历史契约。
 
 **第 1 步：取文件**（照 30.1 第 1 步，目录 `/data/import/box-network-<日期>`），摘要和本机算的一致才继续：
 
 ```bash
 git archive --format=tar <发布提交> sql/baseline/next/157_gateway_network_settings.sql \
-  sql/baseline/next/rollback/157_gateway_network_settings_down.sql scripts/network_settings_keypair.py > box-network-<日期>.tar
+  sql/baseline/next/rollback/157_gateway_network_settings_down.sql sql/baseline/next/158_sensor_app_release_files.sql \
+  sql/baseline/next/rollback/158_sensor_app_release_files_down.sql \
+  scripts/network_settings_keypair.py scripts/check_admin_startup.sh > box-network-<日期>.tar
 ```
 
 **第 2 步：核对、备份、记契约。**
@@ -6716,29 +6718,38 @@ git archive --format=tar <发布提交> sql/baseline/next/157_gateway_network_se
 ```bash
 S=/data/import/box-network-<日期>
 pgdb huahai_iot -Atc "SELECT to_regclass('farm.gateway_network_settings') IS NULL"      # t；是 f 说明 157 执行过，先查清
+def158() { pgdb "$1" -Atc "SELECT p.oid::regprocedure, p.proowner::regrole, a.grantee::regrole, a.privilege_type
+  FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+  WHERE p.pronamespace='admin_rpc'::regnamespace AND p.proname='sensor_app_release_files' ORDER BY 3" </dev/null; }
+def158 huahai_iot                                                                       # 没有输出＝158 还没执行过
 B=/data/backups/huahai-box-network-$(date +%Y%m%d-%H%M%S)
 install -d -m 0700 "$B" \
   && pgdump > "$B/huahai_iot-before-157.dump" \
   && pgtoc < "$B/huahai_iot-before-157.dump" > "$B/huahai_iot-before-157.toc" \
   && echo "备份可读：$(wc -l < "$B/huahai_iot-before-157.toc") 行目录"
 pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 第一列必须是 t，记下第二列
+bash "$S/scripts/check_admin_startup.sh" huahai_iot                                     # 记下结果
 ```
 
-把备份完整路径记进部署记录。
+把备份完整路径记进部署记录；一份备份管两个迁移。
 
-**第 3 步：临时库演练**：照 30.1 第 3 步恢复备份到 `huahai_iot_restore_test`（不加 `--no-owner --no-acl`），把文件名换成 157 的两个，依次执行、再执行、回退、再执行，契约前后相同，最后删掉这次自己建的临时库。没有打印“演练全部通过”就停。
+**第 3 步：临时库演练**：照 30.1 第 3 步恢复备份到 `huahai_iot_restore_test`（不加 `--no-owner --no-acl`），把文件名换成 157、158 的，依次：执行 157、158，两个各再执行一遍，回退 158、157，再执行 157、158；契约前后相同，最后删掉这次自己建的临时库。没有打印“演练全部通过”就停。
 
 **第 4 步：用户同意后在生产执行**：
 
 ```bash
-( pgdb huahai_iot < "$S/sql/baseline/next/157_gateway_network_settings.sql" || exit 1 ) && echo 生产执行完成
+( for f in 157_gateway_network_settings 158_sensor_app_release_files; do
+    pgdb huahai_iot < "$S/sql/baseline/next/$f.sql" || exit 1
+  done ) && echo 生产执行完成
 pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和第 2 步完全相同
 pgdb huahai_iot -Atc "SELECT has_function_privilege('huahai_camera_intake', 'farm.gateway_network_exchange(text,text,jsonb)', 'EXECUTE'),
   has_function_privilege('huahai_farm_runtime', 'farm.gateway_network_view(uuid)', 'EXECUTE'),
   has_table_privilege('huahai_camera_intake', 'farm.gateway_network_settings', 'SELECT')"       # t|t|f
+def158 huahai_iot                       # 正好两行，都是 EXECUTE：属主 huahai_admin_data_rpc_owner 自己、huahai_admin_login
+bash "$S/scripts/check_admin_startup.sh" huahai_iot                                     # 和第 2 步一样
 ```
 
-没有打印“生产执行完成”就停。锁等不到会整体回滚，什么都没改，换个没人操作的时候再执行一次。
+没有打印“生产执行完成”就停，先查清停在哪个：两个迁移各是一个事务，失败的那个整体回滚，前面做完的留着，可以从头再执行一次。锁等不到时换个没人操作的时候再执行一次。
 
 ### 38.2 核对运行环境有 `cryptography`（只读，在代码之前）
 
@@ -6831,8 +6842,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "$G/retries"                   
 
 先定走哪条路。**新功能有问题时，一般只退代码就够了。**
 
-- **只退代码：直接退**，不用管在路上的设置。157 留着对旧代码没有影响，盒子继续用已经存好的设置。在路上的那几版会停在原处，重新发布后接着走；带密码的满 7 天后过期，要用户重填。退代码后每小时的清理也停了：满 7 天还没重新发布时，手工清一次密文，`pgdb huahai_iot -Atc "SELECT farm.gateway_network_purge()"`（只清满 7 天的，打印清了几台）。
-- **还要退数据库：先处理在路上的设置，再退代码，最后退 157。** 次序不能反：代码退回后盒子报不了结果，在路上的设置不会自己结束，回退脚本会一直拒绝。
+- **只退代码：直接退**，不用管在路上的设置。157、158 留着对旧代码没有影响，盒子继续用已经存好的设置。在路上的那几版会停在原处，重新发布后接着走；带密码的满 7 天后过期，要用户重填。退代码后每小时的清理也停了：满 7 天还没重新发布时，手工清一次密文，`pgdb huahai_iot -Atc "SELECT farm.gateway_network_purge()"`（只清满 7 天的，打印清了几台）。
+- **还要退数据库：先处理在路上的设置，再退代码，最后退 158、157。** 次序不能反：代码退回后盒子报不了结果，在路上的设置不会自己结束，回退脚本会一直拒绝。只想撤 158 时，退完代码单独跑它的回退就行，它没有数据，不用管在路上的设置。
 
 已经有盒子装了 2.5.0-ed2 时，两条路都会让它们报不上联网状态，退之前先告诉用户。
 
@@ -6864,11 +6875,14 @@ nginx 多出的 1 段和 2 条可以留着（没有代码接，回 404）；要�
      ```
 
 2. 照上面退代码。
-3. 代码退回后，再查一次第 1 步，确认没有在路上的；照 38.1 第 2 步备份、记契约（文件名换成 `before-157-down`），然后：
+3. 代码退回后，再查一次第 1 步，确认没有在路上的；照 38.1 第 2 步备份、记契约（文件名换成 `before-157-down`；新开的 shell 要重新设 `S`、定义 `def158`），然后：
 
    ```bash
-   ( pgdb huahai_iot < "$S/sql/baseline/next/rollback/157_gateway_network_settings_down.sql" || exit 1 ) && echo 回退执行完成
+   ( for f in 158_sensor_app_release_files 157_gateway_network_settings; do
+       pgdb huahai_iot < "$S/sql/baseline/next/rollback/${f}_down.sql" || exit 1
+     done ) && echo 回退执行完成
+   def158 huahai_iot                    # 没有输出
    pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和刚记下的完全相同
    ```
 
-   还有在路上的设置时脚本会拒绝，写明是哪台盒子，什么都没删，回到第 1 步处理。联网记录会一起删掉，要留就靠备份。
+   还有在路上的设置时 157 的脚本会拒绝（158 这时已经退掉，不影响），写明是哪台盒子，什么都没删，回到第 1 步处理。联网记录会一起删掉，要留就靠备份。
