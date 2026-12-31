@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -115,3 +116,8 @@ def pond_packet():
 
     return create
 
+
+@pytest.fixture(autouse=True)
+def no_whole_machine_sync(monkeypatch):
+    """盒子程序存盘后调 os.sync()；在电脑上它会把整台机器没写完的数据都落盘，CI 上几百次就超时。要查落盘次序的测试自己再替换。"""
+    monkeypatch.setattr(os, "sync", lambda: None, raising=False)
