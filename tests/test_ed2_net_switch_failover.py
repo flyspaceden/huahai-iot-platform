@@ -207,6 +207,7 @@ def test_legacy_box_behaves_as_before(tmp_path, monkeypatch):
                      len(box.server.hellos), box.resets))
         capabilities, switch = dict(box.app.capabilities), box.app.scheduler.net
         assert (switch is None) == (name == "old") == (capabilities.pop("network_switch_v1", None) is None)
+        assert (capabilities.pop("network_refresh_v1", None) is None) == (name == "old")
         capabilities.pop("network_error", None)  # 旧盒子是靠导入失败装出来的，会多报这一项
         seen[-1] += (capabilities,)
     assert seen[0] == seen[1]

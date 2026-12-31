@@ -31,6 +31,10 @@ CONTACT_MS = 5 * 60000  # 收到回执后多久内算连得上平台
 # 平时多久报一次状态、取一次设置。LEGACY 盒子固定按这个报，消息通道断着也不加快：
 # 它的联网不归这里管，报勤了换不来什么
 POLL_MS = 10 * 60000
+# 后台刚存了设置时，平台在盒子报到后发来这一句，盒子就提前来取。里面什么都不带，假的也只会早问一次
+REFRESH = b'{"schema":"HH-NETWORK-REFRESH-v1"}'
+REFRESH_GAP_MS = 20000  # 两次请求至少隔这么久：每次请求都会让探头等一下
+REFRESH_WAIT_MS = 180000  # 上次没问成的话隔久一点
 PROBE_MS = 60000  # 消息通道断着时多久探一次平台
 TRIAL_REPORT_RETRY_MS = 15000  # 试新设置时多久重报一次
 REQUEST_LIMIT_MS = 5000  # 报状态：建连接最多等这么久，握手后收发也最多这么久
@@ -327,6 +331,7 @@ class Switch:
         # _clock_out：消息通道还在、只是时钟过期了；_slow：这种情形下各种网都试过，放慢再试
         self._clock_out = self._slow = False
         self._signal = ()  # 这次要报的信号；空的 = 还没读
+        self._gap = REFRESH_GAP_MS  # 平台通知来取时，离上次请求至少隔多久
         self._save_due = None  # 试成了没存进去，什么时候再存
         self._mark()
         self.link = runtime.link = links[WIFI]  # 开机时旧流程连的是装机 WiFi
@@ -685,6 +690,12 @@ class Switch:
         self._uplink = Uplink(runtime.node_id, self._key, self._utc_ms, self._new_nonce,
                               connector(runtime, limit_ms=REQUEST_LIMIT_MS))
 
+    def refresh(self):
+        """平台说有新设置：下一轮就去取。"""
+        # 正在试新程序、换凭据时平台不给设置，去了也白去；这一项要读文件，放最后
+        if self._advance() - (self._sent or 0) >= self._gap and self.blocked() is None:
+            self._sent = None
+
     def _exchange(self, now):
         """到点就报一次；没成就等下次，别的都不受影响。"""
         app = self.app
@@ -715,6 +726,7 @@ class Switch:
         except Exception as error:
             self.error = getattr(error, "code", None) or type(error).__name__
             signed = False
+        self._gap = REFRESH_GAP_MS if signed else REFRESH_WAIT_MS
         self._signal = ()
         self._sent = self._advance()  # 从请求结束算起：请求本身可能就卡了很久
         if self.role != LEGACY and app.client is None:
@@ -896,6 +908,9 @@ def attach(runtime, app, machine=None):
         if not syncing:  # 对时成功也会走到这里，那不算连上平台
             switch.note_contact()
 
+    old_desired = app._handle_desired
+    app._handle_desired = lambda raw: switch.refresh() if raw == REFRESH else old_desired(raw)
+    app.capabilities["network_refresh_v1"] = True
     runtime.prepare, runtime.transport_success = prepare, success
     runtime.transport_failure = lambda _error: None  # 原来那个只管重启 4G，ED2 的 4G 归这里管
     return switch

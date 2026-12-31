@@ -6,7 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from huahai_iot import config_control_service
-from huahai_iot.config_control_service import ControlHandler, FileControlKeyVault, create_download_app
+from huahai_iot.config_control_service import (
+    NETWORK_REFRESH,
+    ControlHandler,
+    FileControlKeyVault,
+    create_download_app,
+)
 from huahai_iot.config_dispatch import TrustedCompiledTarget
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 
@@ -251,3 +256,38 @@ def test_invalid_local_settings_exit_78_so_systemd_does_not_restart_in_a_loop(mo
     with pytest.raises(SystemExit) as stopped:
         config_control_service.main()
     assert stopped.value.code == 78
+
+
+def test_hello_tells_box_to_fetch_waiting_network_settings():
+    sent, asked = [], []
+
+    def waiting(node):
+        asked.append(node)
+        if answer is None:
+            raise MetadataRepositoryError(503, "CONFIG_DISPATCH_UNAVAILABLE", "没有这个函数")
+        return answer
+
+    service = SimpleNamespace(
+        repository=SimpleNamespace(network_settings_waiting=waiting),
+        publisher=SimpleNamespace(publish=lambda *args, **kw: sent.append((args, kw))),
+        handle_hello=lambda *_: None,
+    )
+    handler = ControlHandler(service)
+
+    def hello(**capabilities):
+        body = dict(node="node-1", epoch=1, boot_nonce="nonce-1", boot_id="boot-1", reported_revision=None,
+                    reported_hash=None, capabilities=capabilities)  # fmt: skip
+        handler.process(SimpleNamespace(topic="huahai/control/v1/devices/node-1/hello", qos=1, retain=False,
+                                        payload=json.dumps(body).encode()))  # fmt: skip
+
+    answer = True
+    hello(network_switch_v1=True)  # 旧程序不认识，不发也不查
+    assert not sent and not asked
+    hello(network_refresh_v1=True)
+    topic = "huahai/control/v1/devices/node-1/desired"
+    assert sent == [((topic, NETWORK_REFRESH), {"qos": 1, "retain": False})]
+    answer = False
+    hello(network_refresh_v1=True)
+    answer = None  # 查不了也不让服务停
+    hello(network_refresh_v1=True)
+    assert len(sent) == 1 and len(asked) == 3
