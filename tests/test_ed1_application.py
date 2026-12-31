@@ -10,6 +10,9 @@ from mqtt_outbox import Outbox
 from mqtt_session import Session
 from soil_sensor import SensorError
 
+# 二版程序也有 application、mqtt_outbox：一版的导入完就让出名字，不然二版按名字取到的是一版
+del sys.modules["application"], sys.modules["mqtt_outbox"]
+
 
 class Clock:
     def gmtime(self, seconds): return (1970,)
