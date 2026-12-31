@@ -8,11 +8,14 @@ import base64
 import hashlib
 import json
 import os
+import secrets
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
@@ -22,6 +25,9 @@ import test_sensor_platform_139_postgres as models_139  # noqa: E402
 from test_pond_maps_postgres import isolated_scene, maps_scene  # noqa: E402,F401
 from test_sensor_initialization_postgres import data, setup_sensor_initial_scene  # noqa: E402
 
+from huahai_iot.app_release import AppReleaseService  # noqa: E402
+from huahai_iot.config_control_service import ControlHandler  # noqa: E402
+from huahai_iot.config_dispatch import DownloadGrant  # noqa: E402
 from huahai_iot_admin.app_release_repository import AppReleaseRepository  # noqa: E402
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError  # noqa: E402
 from huahai_iot_admin.postgres_repository import PostgresAdminRepository  # noqa: E402
@@ -144,14 +150,17 @@ def direct(s, who):
     base = conninfo_to_dict(s.admin_dsn)
     password = base.pop("password")
     repository = PostgresAdminRepository(dsn=make_conninfo(**base), password=password)
+    repository.bind_session_context(session_hash(s, who))
+    return AppReleaseRepository(repository)
+
+
+def session_hash(s, who):
     # 会话 cookie 只有一个能对上库里的会话
     with s.owner() as c:
-        hashed = next(
+        return next(
             h for h in map(token_hash, who.http.cookies.values())
             if c.execute("SELECT 1 FROM iam.admin_session_tokens WHERE token_hash=%s", (h,)).fetchone()
         )  # fmt: skip
-    repository.bind_session_context(hashed)
-    return AppReleaseRepository(repository)
 
 
 def assert_database_refuses(s, who, version):
@@ -380,6 +389,71 @@ def test_box_that_is_not_offline_keeps_its_upgrade(scene, silent):
     refused = deploy(b, newer, 1, replace_pending=True)
     assert models_139.reason(refused, 409) == "APP_RELEASE_DEPLOYMENT_CONFLICT"
     assert deployments(scene, b) == [(b.first, "OFFERED", None)]
+
+
+@pytest.mark.parametrize("step", ["reserve_release_offer", "store_release_offer", "store_release_grant"])
+def test_box_connecting_while_replaced_does_not_stop_dispatch(scene, step):
+    """顶掉的事务先看到“离线”，盒子随后连上来；下发服务取到旧的那次，走到 step 之前才被顶掉。"""
+    s, b = scene, stuck_box(scene)
+    newer, _, _ = register(s)
+    sent = []
+
+    def connect():
+        c = s.owner()
+        c.execute("SET ROLE huahai_config_dispatch")
+        return c
+
+    # 单独一条连接，次序才定得住：先开好事务，等下面走到那一步再顶
+    admin = psycopg.connect(s.admin_dsn)
+
+    class Racing(AppReleaseRepository):
+        raced = False
+
+        def __getattribute__(self, name):
+            if name == step and not Racing.raced:
+                Racing.raced = True
+                admin.execute(
+                    "SELECT admin_rpc.sensor_app_deployment_replace(%s,%s,1,%s,%s,%s,interval '6 hours')",
+                    (b.id, newer, uuid4().hex * 2, uuid4().hex * 2, uuid4()),
+                )
+                admin.commit()
+            return super().__getattribute__(name)
+
+    repository = Racing(connect_factory=connect)
+    release_service = AppReleaseService(
+        repository,
+        key_vault=SimpleNamespace(get_control_key=lambda node: b"k" * 32),
+        publisher=SimpleNamespace(publish=lambda topic, payload, **options: sent.append(payload) or True),
+        download_grant_issuer=SimpleNamespace(
+            issue=lambda **values: DownloadGrant(
+                secrets.token_urlsafe(32), datetime.now(UTC) + timedelta(minutes=5)
+            )
+        ),
+    )
+    handler = ControlHandler(SimpleNamespace(repository=repository), release_service)
+    hello = SimpleNamespace(
+        topic=f"huahai/control/v1/devices/{b.node}/hello", qos=1, retain=False,
+        payload=json.dumps({
+            "node": b.node, "epoch": 1, "boot_nonce": "n2", "boot_id": "b2",
+            "reported_revision": None, "reported_hash": None, "capabilities": {},
+        }).encode(),
+    )  # fmt: skip
+    with admin:
+        admin.isolation_level = psycopg.IsolationLevel.SERIALIZABLE
+        admin.execute(
+            "SELECT iam.authorize_request(%s,'gateway.update',%s,%s)",
+            (session_hash(s, b.boss), s.org, s.ids["base"]),
+        )
+        handler.process(hello)  # 抛出来就等于下发服务退出
+    assert Racing.raced
+    assert [row[1:] for row in deployments(s, b)] == [
+        ("RECOVERY_REQUIRED", "REPLACED_BY_USB"), ("PENDING_RELEASE", None),
+    ]  # fmt: skip
+    before = len(sent)
+    assert before == (step == "store_release_grant")  # 已经存好的旧下发照样发出，回执不会算数
+    handler.process(hello)
+    assert len(sent) == before + 1 and newer.encode() in sent[-1]
+    assert deployments(s, b)[1][1] == "OFFERED"
 
 
 def test_replacing_needs_both_permissions(scene):
