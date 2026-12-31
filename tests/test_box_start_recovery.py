@@ -37,14 +37,7 @@ def board(monkeypatch):
 
     machine = types.SimpleNamespace(reset=reset)
     monkeypatch.setitem(sys.modules, "machine", machine)
-    # main.py 会清掉一组程序模块、装进槽里的假 application；用完照原样放回，不然后面的测试拿到的是假的。
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    names = [path.stem for path in FIRMWARE.glob("*.py")]
-    before = {name: sys.modules[name] for name in names if name in sys.modules}
-    yield value
-    for name in names:
-        sys.modules.pop(name, None)
-    sys.modules.update(before)
+    return value
 
 
 def start_main(monkeypatch, config):

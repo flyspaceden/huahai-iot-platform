@@ -119,5 +119,20 @@ def pond_packet():
 
 @pytest.fixture(autouse=True)
 def no_whole_machine_sync(monkeypatch):
-    """盒子程序存盘后调 os.sync()；在电脑上它会把整台机器没写完的数据都落盘，CI 上几百次就超时。要查落盘次序的测试自己再替换。"""
+    """盒子程序存盘后调 os.sync()，在电脑上会让整台机器都落盘，很慢。要查落盘次序的测试自己再替换。"""
     monkeypatch.setattr(os, "sync", lambda: None, raising=False)
+
+
+BOX_MODULES = [path.stem for path in (ROOT / "firmware/ed1_v2").glob("*.py")]
+
+
+@pytest.fixture(autouse=True)
+def same_box_modules():
+    """盒子的 main.py 一跑就清掉整组程序模块再重装；测完放回原样，不然后面的测试换的不是盒子用的那份。"""
+    path = list(sys.path)
+    before = {name: sys.modules[name] for name in BOX_MODULES if name in sys.modules}
+    yield
+    sys.path[:] = path
+    for name in BOX_MODULES:
+        sys.modules.pop(name, None)
+    sys.modules.update(before)
