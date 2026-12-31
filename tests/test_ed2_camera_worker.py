@@ -1114,3 +1114,46 @@ def test_round_shoots_on_lte_after_wifi_clash(orchard):
     orchard.clock.ms = at("11:00")
     orchard.run(worker, at("11:03"))
     assert worker.lan_open and len(orchard.platform.received) == 13
+
+
+def test_busy_false_when_only_waiting_for_network(orchard):
+    worker = orchard.attach()
+    orchard.run(worker, at("09:05"), stop=lambda: worker.phase == worker_module.IDLE and worker.put)
+    assert worker.put is not None and worker.busy() is True
+    orchard.runtime.network_connected = False  # 传到一半断网
+    assert worker.busy() is False
+    orchard.runtime.network_connected = True
+    assert worker.busy() is True
+
+
+def test_busy_false_while_round_waits_for_network_to_open_lan(orchard):
+    orchard.runtime.network_connected = False  # 网口没开过，又没网
+    worker = orchard.attach()
+    orchard.run(worker, at("09:01"))
+    assert worker.phase != worker_module.IDLE and worker.busy() is False
+    orchard.runtime.network_connected = True
+    orchard.run(worker, at("09:04"), stop=lambda: worker.lan_open)
+    assert worker.phase != worker_module.IDLE
+    orchard.runtime.network_connected = False  # 网口开了，断网也照拍
+    assert worker.busy() is True
+
+
+def test_link_change_checks_subnet_at_once(orchard):
+    address = [None]
+    wifi, lte = (SimpleNamespace(kind=kind, info=lambda: address[0]) for kind in ("WIFI", "LTE"))
+    orchard.runtime.link = wifi
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")
+    orchard.run(worker, at("10:00") + 5000)
+    checks = orchard.lan.checks
+    orchard.run(worker, at("10:00") + 10000)
+    assert orchard.lan.checks == checks  # 没换网：60 秒一次
+
+    orchard.runtime.link = lte
+    orchard.lan.clash = True
+    orchard.run(worker, at("10:00") + 15000)
+    assert orchard.lan.clashed_at is None  # 新的网还没地址：查不了
+    address[0] = ("192.168.50.7", "255.255.255.0", "192.168.50.1", "192.168.50.1")
+    now = orchard.clock.ms
+    orchard.run(worker, now + 1000)
+    assert orchard.lan.clashed_at == now and not worker.lan_open

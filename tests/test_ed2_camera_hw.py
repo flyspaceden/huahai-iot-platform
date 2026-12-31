@@ -1,9 +1,11 @@
 """ED2 相机硬件：打开网口、默认出口跟着在用的网、继电器、TF 卡挂载。"""
 
 import importlib.util
+import types
 from pathlib import Path
 
 import pytest
+from box_fakes import Lte
 
 FIRMWARE = Path(__file__).resolve().parents[1] / "firmware/ed1_v2"
 
@@ -144,6 +146,34 @@ def test_lan_opens_on_lte_with_public_dns(fake_board):
         ("active", True),
         ("set_default", nic),
     ]
+
+
+def test_real_lte_link_from_power_on_to_lan(fake_board):
+    """真 LteLink 一步步走到 UP，真 Lan 才开网口；断线后不动网口。"""
+    board = fake_board
+    nic = Lte(types.SimpleNamespace(clock=types.SimpleNamespace(sleep_ms=board.sleep_ms)))
+    board.network.LTE = lambda: nic
+    link = net_link.LteLink(board.network, board.machine, board)
+    lan = _lan(board)
+    link.start({"apn": ""})
+    for _ in range(600):
+        if link.poll() == net_link.UP:
+            break
+        assert lan.open(link) == "LTE_DOWN"
+        board.ms += 100
+    assert link.poll() == net_link.UP
+    assert not any(e[0] == "LAN" for e in board.events)
+
+    assert lan.open(link) == "UP"
+    assert ("ifconfig", ("192.168.50.100", "255.255.255.0", "0.0.0.0", "223.5.5.5")) in board.events
+    assert board.events[-1] == ("set_default", nic)
+
+    board.events.clear()
+    nic.up = False
+    assert lan.keep_default(link) is None and board.events == []
+    nic.up, nic.address = True, ("192.168.50.7", *nic.address[1:])
+    assert lan.keep_default(link) == "LAN_SUBNET_CLASH"
+    assert board.events == [("active", False), ("set_default", nic)]
 
 
 def test_lan_clash_with_lte_subnet(fake_board):

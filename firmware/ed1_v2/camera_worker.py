@@ -321,6 +321,7 @@ class CameraWorker:
         self.lan_open = False
         self.lan_try = None
         self.subnet_check = None
+        self.subnet_link = None  # 上次比网段时在用的网
         self.state_loaded = False
         self.max_step_ms = 0  # 这次开机 step 最长用了多少毫秒（实物上看主循环被卡多久）
         self.ptz = None  # 调球机任务 {request, report, address, job}
@@ -339,8 +340,15 @@ class CameraWorker:
         }
 
     def busy(self):
-        """正在拍、正在传一张或正在调球机：换网前先等它做完。"""
-        return self.phase != IDLE or self.put is not None or self.ptz is not None
+        """正在拍、正在传一张或正在调球机：换网前先等它做完。
+        没网时干等着的不算忙（传到一半的照片、等网来开网口的轮次），否则会拦住换网。"""
+        if self.ptz is not None:
+            return True
+        online = getattr(self.runtime, "network_connected", False)
+        if self.phase == IDLE:
+            return self.put is not None and bool(online)
+        waiting = self.phase == LAN or (self.phase == WAIT and self.round["after"] == LAN)
+        return bool(online) or self.lan_open or not waiting
 
     def ptz_submit(self, request, report):
         """收调球机指令：不连网，当场回 None（已排队）或失败码（调用方直接回报 FAILED）。"""
@@ -650,8 +658,16 @@ class CameraWorker:
 
     def _watch_subnet(self):
         """网口开着时每分钟只读比一次网段（不改默认出口，任何阶段都比）：在用的网换到网口网段就关网口，
-        进行中的轮次由 _subnet_clash 结束。"""
-        if not self.lan_open or not self._due(self.subnet_check):
+        进行中的轮次由 _subnet_clash 结束。换了网就不等这 1 分钟，新的网一有地址马上比。"""
+        link = getattr(self.runtime, "link", None)
+        if not self.lan_open:
+            self.subnet_link = link  # 开网口时自己会比
+            return
+        if link is not None and link is not self.subnet_link:
+            if link.info() is None:
+                return
+            self.subnet_link = link
+        elif not self._due(self.subnet_check):
             return
         self.subnet_check = (self._now(), SUBNET_CHECK_MS)
         if self.lan.check_subnet(self._link()) == "LAN_SUBNET_CLASH":
