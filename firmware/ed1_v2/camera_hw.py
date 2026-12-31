@@ -29,15 +29,15 @@ def _octets(text):
     return parts
 
 
-def _same_subnet(wifi, address):
-    """WiFi 和网口撞网段没有：用 WiFi 掩码和网口 /24 里较宽的那个比；拿不到 WiFi 掩码按 /24。"""
+def _same_subnet(info, address):
+    """在用的网（ifconfig 四项）和网口撞网段没有：用它的掩码和网口 /24 里较宽的那个比；拿不到掩码按 /24。"""
     lan_mask = _octets(LAN_MASK)
-    mask = _octets(wifi[1])
+    mask = _octets(info[1])
     if mask is None or mask == [0, 0, 0, 0]:
         mask = lan_mask
-    mine, theirs = _octets(address), _octets(wifi[0])
+    mine, theirs = _octets(address), _octets(info[0])
     if mine is None or theirs is None:
-        return address.rsplit(".", 1)[0] == wifi[0].rsplit(".", 1)[0]
+        return address.rsplit(".", 1)[0] == info[0].rsplit(".", 1)[0]
     for index in range(4):
         wide = mask[index] & lan_mask[index]
         if mine[index] & wide != theirs[index] & wide:
@@ -45,21 +45,18 @@ def _same_subnet(wifi, address):
     return True
 
 
-def _wifi_config(wlan):
-    """WiFi 连着且拿到地址和 DNS 时回 ifconfig()，否则回 None。"""
-    try:
-        if not wlan.isconnected():
-            return None
-        wifi = wlan.ifconfig()
-    except Exception:
-        return None
-    if wifi[0] == "0.0.0.0" or wifi[3] == "0.0.0.0":
-        return None
-    return wifi
+def _uplink(link):
+    """在用的网连着且拿到地址时回 (ifconfig 四项, 网口用的 DNS)，否则回 None。"""
+    info = link.info()
+    dns = info and link.lan_dns()
+    return (info, dns) if dns else None
 
 
 class Lan:
-    """网口：固定地址、不设网关，只用来连相机；默认出口和找地址始终是 WiFi。"""
+    """网口：固定地址、不设网关，只用来连相机；默认出口和找地址始终跟着在用的网。
+
+    各方法的 link 是 net_link 里的 WifiLink 或 LteLink。
+    """
 
     def __init__(self, network, machine, clock, address):
         self._network = network
@@ -69,14 +66,14 @@ class Lan:
         self._lan = None
         self._dns = None
         self._failed_at = None
-        self._clash = False  # 开着时 WiFi 换到同网段：关了网口，这次开机不再开
+        self._clash = False  # 开着时在用的网换到同网段：关了网口，这次开机不再开
         self.opened_ms = None
 
-    def open(self, wlan):
+    def open(self, link):
         """上电并配置网口，不等网线接通。
 
         回 UP / NO_LINK / LAN_UNAVAILABLE / LAN_SUBNET_CLASH /
-        WIFI_DOWN（WiFi 没连上：不碰硬件、不计 10 分钟，下次再开）。
+        WIFI_DOWN、LTE_DOWN（在用的网没连上：不碰硬件、不计 10 分钟，下次再开）。
         """
         if self._lan is not None:
             return "UP" if self.linked() else "NO_LINK"
@@ -86,10 +83,11 @@ class Lan:
         failed = None if self._failed_at is None else clock.ticks_diff(clock.ticks_ms(), self._failed_at)
         if failed is not None and 0 <= failed < LAN_RETRY_MS:
             return "LAN_UNAVAILABLE"  # 差值为负 = 毫秒计数转过半圈（约 6.2 天），早过了 10 分钟
-        wifi = _wifi_config(wlan)
-        if wifi is None:
-            return "WIFI_DOWN"  # 没拿到 WiFi 地址就查不了撞网段、也没有 DNS，等下次再开
-        if _same_subnet(wifi, self._address):
+        uplink = _uplink(link)
+        if uplink is None:  # 没拿到地址就查不了撞网段、也没有 DNS，等下次再开
+            return "LTE_DOWN" if link.kind == "LTE" else "WIFI_DOWN"
+        info, dns = uplink
+        if _same_subnet(info, self._address):
             return "LAN_SUBNET_CLASH"
         network = self._network
         Pin = self._machine.Pin
@@ -102,56 +100,56 @@ class Lan:
             clock.sleep_ms(50)
             lan = network.LAN(mdc=Pin(LAN_PINS["mdc"]), mdio=Pin(LAN_PINS["mdio"]), power=None,
                               phy_type=network.PHY_CH182, phy_addr=LAN_PINS["phy_addr"])
-            lan.ifconfig((self._address, LAN_MASK, "0.0.0.0", wifi[3]))
+            lan.ifconfig((self._address, LAN_MASK, "0.0.0.0", dns))
             lan.active(True)
         except Exception:
             self._failed_at = clock.ticks_ms()
             return "LAN_UNAVAILABLE"
         self._failed_at = None
         self._lan = lan
-        self._dns = wifi[3]
+        self._dns = dns
         self.opened_ms = clock.ticks_ms()
         try:  # noqa: SIM105 - MicroPython 没有 contextlib
-            network.route.set_default(wlan)
+            network.route.set_default(link.iface)
         except Exception:
-            pass  # 每次连平台前 keep_wifi_default 会再定一次
+            pass  # 每次连平台前 keep_default 会再定一次
         return "UP" if self.linked() else "NO_LINK"
 
     def linked(self):
         return self._lan is not None and bool(self._lan.isconnected())
 
-    def keep_wifi_default(self, wlan):
-        """每次连平台前调：WiFi 的 DNS 变了就重设网口，再把默认出口定到 WiFi。
+    def keep_default(self, link):
+        """每次连平台前调：DNS 变了（重连、换网）就重设网口，再把默认出口定到在用的网。
 
-        WiFi 重连到和网口同一个网段（换了路由器）时关掉网口，回 LAN_SUBNET_CLASH，
+        在用的网和网口落到同一个网段（换了路由器）时关掉网口，回 LAN_SUBNET_CLASH，
         这次开机不再开：两个口同网段时找地址、连平台都会走错口。
         """
         if self._lan is None:
             return None
-        wifi = _wifi_config(wlan)
-        if wifi is None:
-            return None  # WiFi 没连上：不把 0.0.0.0 写成 DNS，重连后再设
-        if _same_subnet(wifi, self._address):
+        uplink = _uplink(link)
+        if uplink is None:
+            return None  # 没连上：不把 0.0.0.0 写成 DNS，重连后再设
+        info, dns = uplink
+        if _same_subnet(info, self._address):
             self._close_clash()
             try:  # noqa: SIM105 - MicroPython 没有 contextlib
-                self._network.route.set_default(wlan)
+                self._network.route.set_default(link.iface)
             except Exception:
                 pass  # 出口没改成也要报撞网段：worker 靠它叫停这一轮
             return "LAN_SUBNET_CLASH"
-        dns = wifi[3]
         if dns != self._dns:
             self._lan.ifconfig((self._address, LAN_MASK, "0.0.0.0", dns))
             self._dns = dns
-        self._network.route.set_default(wlan)
+        self._network.route.set_default(link.iface)
         return None
 
-    def check_subnet(self, wlan):
-        """定期调（任何阶段，worker 按 60 秒节流）：只读 wlan.ifconfig() 比网段，不改默认出口。
+    def check_subnet(self, link):
+        """定期调（任何阶段，worker 按 60 秒节流）：只读在用的网的地址比网段，不改默认出口。
         撞了就关网口，回 LAN_SUBNET_CLASH。"""
         if self._lan is None:
             return None
-        wifi = _wifi_config(wlan)
-        if wifi is None or not _same_subnet(wifi, self._address):
+        info = link.info()
+        if info is None or not _same_subnet(info, self._address):
             return None
         self._close_clash()
         return "LAN_SUBNET_CLASH"

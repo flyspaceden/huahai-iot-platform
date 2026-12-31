@@ -1,4 +1,4 @@
-"""ED2 相机硬件：打开网口、保持 WiFi 为默认出口、继电器、TF 卡挂载。"""
+"""ED2 相机硬件：打开网口、默认出口跟着在用的网、继电器、TF 卡挂载。"""
 
 import importlib.util
 from pathlib import Path
@@ -16,6 +16,7 @@ def load(name):
 
 
 hw = load("camera_hw")
+net_link = load("net_link")
 
 
 class Board:
@@ -108,9 +109,75 @@ def _lan(board):
     return hw.Lan(board.network, board.machine, board, "192.168.50.100")
 
 
+def _wifi(wlan):
+    return net_link.WifiLink(None, None, wlan)
+
+
+class LteNic:
+    def __init__(self, address="192.168.70.100"):
+        self.address = address
+
+    def isconnected(self):
+        return True
+
+    def ifconfig(self):
+        return (self.address, "255.255.255.0", "192.168.70.1", "192.168.70.1")
+
+
+def _lte(board, nic=None):
+    link = net_link.LteLink(board.network, board.machine, board)
+    if nic is not None:
+        link.iface = nic
+        link._step = net_link.UP  # 当作 poll 已经回过 UP
+    return link
+
+
+def test_lan_opens_on_lte_with_public_dns(fake_board):
+    lan = _lan(fake_board)
+    assert lan.open(_lte(fake_board)) == "LTE_DOWN"  # 4G 还没打开：iface 是 None
+    assert fake_board.events == []
+
+    nic = LteNic()
+    assert lan.open(_lte(fake_board, nic)) == "UP"
+    assert fake_board.events[-3:] == [
+        ("ifconfig", ("192.168.50.100", "255.255.255.0", "0.0.0.0", "223.5.5.5")),
+        ("active", True),
+        ("set_default", nic),
+    ]
+
+
+def test_lan_clash_with_lte_subnet(fake_board):
+    lan = _lan(fake_board)
+    nic = LteNic("192.168.50.7")
+    assert lan.open(_lte(fake_board, nic)) == "LAN_SUBNET_CLASH"
+    assert fake_board.events == []
+
+    nic.address = "192.168.70.100"
+    assert lan.open(_lte(fake_board, nic)) == "UP"
+    nic.address = "192.168.50.7"
+    assert lan.check_subnet(_lte(fake_board, nic)) == "LAN_SUBNET_CLASH"
+
+
+def test_keep_default_follows_link_change(fake_board):
+    wlan, nic = Wlan(), LteNic()
+    lan = _lan(fake_board)
+    lan.open(_wifi(wlan))
+    fake_board.events.clear()
+
+    assert lan.keep_default(_lte(fake_board)) is None  # 4G 还没连上：什么都不改
+    assert fake_board.events == []
+    lan.keep_default(_lte(fake_board, nic))
+    lan.keep_default(_wifi(wlan))
+    address = "192.168.50.100", "255.255.255.0", "0.0.0.0"
+    assert fake_board.events == [
+        ("ifconfig", address + ("223.5.5.5",)), ("set_default", nic),
+        ("ifconfig", address + ("192.168.1.1",)), ("set_default", wlan),
+    ]
+
+
 def test_lan_open_sequence(fake_board):
     wlan = Wlan()
-    assert _lan(fake_board).open(wlan) == "UP"
+    assert _lan(fake_board).open(_wifi(wlan)) == "UP"
 
     events = fake_board.events
     assert ("pin", 40, 0) not in events
@@ -130,7 +197,7 @@ def test_lan_open_sequence(fake_board):
 def test_lan_reports_no_link_without_waiting(fake_board):
     fake_board.linked = False
     lan = _lan(fake_board)
-    assert lan.open(Wlan()) == "NO_LINK"
+    assert lan.open(_wifi(Wlan())) == "NO_LINK"
     assert not lan.linked()
     fake_board.linked = True
     assert lan.linked()
@@ -138,48 +205,48 @@ def test_lan_reports_no_link_without_waiting(fake_board):
 
 def test_lan_refuses_wifi_subnet(fake_board):
     lan = _lan(fake_board)
-    assert lan.open(Wlan(address="192.168.50.23")) == "LAN_SUBNET_CLASH"
+    assert lan.open(_wifi(Wlan(address="192.168.50.23"))) == "LAN_SUBNET_CLASH"
     assert not any(e[0] == "LAN" for e in fake_board.events)
     assert not any(e[0] == "pin" for e in fake_board.events)
 
 
-def test_keep_wifi_default_after_reconnect(fake_board):
+def test_keep_default_after_reconnect(fake_board):
     wlan = Wlan(dns="192.168.1.1")
     lan = _lan(fake_board)
-    lan.open(wlan)
+    lan.open(_wifi(wlan))
     fake_board.events.clear()
 
-    lan.keep_wifi_default(wlan)
+    lan.keep_default(_wifi(wlan))
     assert fake_board.events == [("set_default", wlan)]
 
     fake_board.events.clear()
     wlan.dns = "192.168.1.254"
-    lan.keep_wifi_default(wlan)
+    lan.keep_default(_wifi(wlan))
     assert fake_board.events == [
         ("ifconfig", ("192.168.50.100", "255.255.255.0", "0.0.0.0", "192.168.1.254")),
         ("set_default", wlan),
     ]
 
 
-def test_keep_wifi_default_ignores_dropped_wifi(fake_board):
+def test_keep_default_ignores_dropped_wifi(fake_board):
     wlan = Wlan(dns="192.168.1.1")
     lan = _lan(fake_board)
-    lan.open(wlan)
+    lan.open(_wifi(wlan))
     fake_board.events.clear()
 
     wlan.drop()
-    lan.keep_wifi_default(wlan)
+    lan.keep_default(_wifi(wlan))
     assert fake_board.events == []
 
     wlan.up, wlan.address, wlan.dns = True, "192.168.1.30", "192.168.1.1"
-    lan.keep_wifi_default(wlan)
+    lan.keep_default(_wifi(wlan))
     assert fake_board.events == [("set_default", wlan)]
 
     fake_board.events.clear()
     wlan.drop()
-    lan.keep_wifi_default(wlan)
+    lan.keep_default(_wifi(wlan))
     wlan.up, wlan.address, wlan.dns = True, "192.168.1.30", "192.168.1.254"
-    lan.keep_wifi_default(wlan)
+    lan.keep_default(_wifi(wlan))
     assert fake_board.events == [
         ("ifconfig", ("192.168.50.100", "255.255.255.0", "0.0.0.0", "192.168.1.254")),
         ("set_default", wlan),
@@ -190,28 +257,28 @@ def test_lan_waits_for_wifi_before_opening(fake_board):
     wlan = Wlan()
     wlan.drop()
     lan = _lan(fake_board)
-    assert lan.open(wlan) == "WIFI_DOWN"
+    assert lan.open(_wifi(wlan)) == "WIFI_DOWN"
     assert fake_board.events == []
 
     wlan.up, wlan.address, wlan.dns = True, "192.168.50.23", "192.168.50.1"
-    assert lan.open(wlan) == "LAN_SUBNET_CLASH"
+    assert lan.open(_wifi(wlan)) == "LAN_SUBNET_CLASH"
     wlan.address, wlan.dns = "192.168.1.23", "192.168.1.1"
-    assert lan.open(wlan) == "UP"
+    assert lan.open(_wifi(wlan)) == "UP"
 
 
 def test_lan_failure_waits_ten_minutes_before_retry(fake_board):
     fake_board.lan_error = OSError(5)
     lan = _lan(fake_board)
-    assert lan.open(Wlan()) == "LAN_UNAVAILABLE"
+    assert lan.open(_wifi(Wlan())) == "LAN_UNAVAILABLE"
     fake_board.lan_error = None
     fake_board.events.clear()
 
     fake_board.ms += hw.LAN_RETRY_MS - 1
-    assert lan.open(Wlan()) == "LAN_UNAVAILABLE"
+    assert lan.open(_wifi(Wlan())) == "LAN_UNAVAILABLE"
     assert fake_board.events == []
 
     fake_board.ms += 1
-    assert lan.open(Wlan()) == "UP"
+    assert lan.open(_wifi(Wlan())) == "UP"
 
 
 def test_relay_unknown_pin_is_inert(fake_board):
@@ -379,63 +446,66 @@ def test_mount_card_missing_when_sdcard_cannot_be_made():
 def test_lan_failure_wait_survives_tick_wrap(fake_board):
     lan = _lan(fake_board)
     fake_board.lan_error = OSError(5)
-    assert lan.open(Wlan()) == "LAN_UNAVAILABLE"
-    assert lan.open(Wlan()) == "LAN_UNAVAILABLE"  # 10 分钟内不再试
+    assert lan.open(_wifi(Wlan())) == "LAN_UNAVAILABLE"
+    assert lan.open(_wifi(Wlan())) == "LAN_UNAVAILABLE"  # 10 分钟内不再试
     fake_board.lan_error = None
     fake_board.ms += (1 << 29) + 1000  # 毫秒计数转过半圈：差值变成负的
-    assert lan.open(Wlan()) == "UP"
+    assert lan.open(_wifi(Wlan())) == "UP"
 
 
 def test_wifi_moving_onto_lan_subnet_closes_lan_until_reboot(fake_board):
     wlan = Wlan()
     lan = _lan(fake_board)
-    assert lan.open(wlan) == "UP"
+    assert lan.open(_wifi(wlan)) == "UP"
     fake_board.events.clear()
 
     wlan.address, wlan.dns = "192.168.50.23", "192.168.50.1"  # 换了个默认 192.168.50.1 的路由器
-    lan.keep_wifi_default(wlan)
+    lan.keep_default(_wifi(wlan))
     assert fake_board.events == [("active", False), ("set_default", wlan)]
     assert not lan.linked()
 
     fake_board.events.clear()
     wlan.address, wlan.dns = "192.168.1.23", "192.168.1.1"
-    assert lan.open(wlan) == "LAN_SUBNET_CLASH"  # 换回来也不再开，等重启
-    lan.keep_wifi_default(wlan)
+    assert lan.open(_wifi(wlan)) == "LAN_SUBNET_CLASH"  # 换回来也不再开，等重启
+    lan.keep_default(_wifi(wlan))
     assert fake_board.events == []
 
 
 def test_subnet_clash_survives_set_default_error(fake_board, monkeypatch):
     wlan = Wlan()
     lan = _lan(fake_board)
-    assert lan.open(wlan) == "UP"
+    assert lan.open(_wifi(wlan)) == "UP"
 
     def broken(nic):
         raise OSError(-1)
 
     monkeypatch.setattr(fake_board.network.route, "set_default", staticmethod(broken))
     wlan.address, wlan.dns = "192.168.50.23", "192.168.50.1"
-    assert lan.keep_wifi_default(wlan) == "LAN_SUBNET_CLASH"  # 改出口出错也照报撞网段
+    assert lan.keep_default(_wifi(wlan)) == "LAN_SUBNET_CLASH"  # 改出口出错也照报撞网段
     assert not lan.linked()
 
 
 def test_idle_subnet_check_never_touches_default_route(fake_board):
     wlan = Wlan()
     lan = _lan(fake_board)
-    assert lan.open(wlan) == "UP"
+    assert lan.open(_wifi(wlan)) == "UP"
     fake_board.events.clear()
-    assert lan.check_subnet(wlan) is None
+    assert lan.check_subnet(_wifi(wlan)) is None
     assert fake_board.events == []
 
     wlan.address, wlan.dns = "192.168.50.23", "192.168.50.1"
-    assert lan.check_subnet(wlan) == "LAN_SUBNET_CLASH"
+    assert lan.check_subnet(_wifi(wlan)) == "LAN_SUBNET_CLASH"
     assert fake_board.events == [("active", False)]  # 关了网口，不改默认出口
     assert not lan.linked()
     wlan.address, wlan.dns = "192.168.1.23", "192.168.1.1"
-    assert lan.open(wlan) == "LAN_SUBNET_CLASH"  # 等重启
+    assert lan.open(_wifi(wlan)) == "LAN_SUBNET_CLASH"  # 等重启
 
 
 def test_subnet_check_uses_wifi_mask(fake_board):
-    assert _lan(fake_board).open(Wlan(address="192.168.10.5", mask="255.255.0.0")) == "LAN_SUBNET_CLASH"
+    wifi = _wifi(Wlan(address="192.168.10.5", mask="255.255.0.0"))
+    assert _lan(fake_board).open(wifi) == "LAN_SUBNET_CLASH"
     assert not any(e[0] == "LAN" for e in fake_board.events)
-    assert _lan(fake_board).open(Wlan(address="192.168.50.200", mask="255.255.255.128")) == "LAN_SUBNET_CLASH"
-    assert _lan(fake_board).open(Wlan(address="192.168.10.5", mask="0.0.0.0")) == "UP"  # 拿不到掩码按 /24
+    wifi = _wifi(Wlan(address="192.168.50.200", mask="255.255.255.128"))
+    assert _lan(fake_board).open(wifi) == "LAN_SUBNET_CLASH"
+    wifi = _wifi(Wlan(address="192.168.10.5", mask="0.0.0.0"))  # 拿不到掩码按 /24
+    assert _lan(fake_board).open(wifi) == "UP"

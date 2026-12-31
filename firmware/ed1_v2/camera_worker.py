@@ -338,6 +338,10 @@ class CameraWorker:
             "ptz": self.ptz["request"]["action"] if self.ptz else None,
         }
 
+    def busy(self):
+        """正在拍、正在传一张或正在调球机：换网前先等它做完。"""
+        return self.phase != IDLE or self.put is not None or self.ptz is not None
+
     def ptz_submit(self, request, report):
         """收调球机指令：不连网，当场回 None（已排队）或失败码（调用方直接回报 FAILED）。"""
         if self.phase != IDLE or self.ptz is not None or self._round_waiting():
@@ -404,7 +408,7 @@ class CameraWorker:
                 self.ptz = None  # 排队时已过期：不动球机、不回报（平台自己记过期）
                 return
             if not self.lan_open or ptz.get("since") is not None:
-                code = self.lan.open(self.runtime.wlan)
+                code = self.lan.open(self._link())
                 if code in ("UP", "NO_LINK"):
                     self.lan_open = True
                 else:
@@ -415,7 +419,7 @@ class CameraWorker:
                     if not self._since(ptz["since"], LINK_WAIT_MS):
                         return
             if self.lan_open:
-                self._keep_wifi()  # 传预览要连平台；这里查出撞网段会关网口
+                self._keep_default()  # 传预览要连平台；这里查出撞网段会关网口
             if not self.lan_open:
                 self._ptz_done("CAMERA_UNREACHABLE")
                 return
@@ -446,6 +450,16 @@ class CameraWorker:
             ptz["report"]("FAILED", code, None, None, None)
 
     # ---- 小工具 ----
+
+    def _link(self):
+        """现在用的网。没有 net_switch 时就是 WiFi。"""
+        link = getattr(self.runtime, "link", None)
+        if link is None:
+            # 用时才导入：有 net_switch 时走不到这里
+            from net_link import WifiLink  # noqa: PLC0415
+
+            link = WifiLink(None, self.clock, self.runtime.wlan)
+        return link
 
     def _now(self):
         return self.clock.ticks_ms()
@@ -604,7 +618,7 @@ class CameraWorker:
         if not remaining:
             self.phase = NEXT
             return True
-        # 继电器等网口通了再合（见 _open_lan）：WiFi 一直不来时不让球机白白通电到 :50
+        # 继电器等网口通了再合（见 _open_lan）：网一直不来时不让球机白白通电到 :50
         self.round["need_relay"] = self.relay is not None and any(t[1] is not None for t in remaining)
         self.round["dome_ready"] = None
         self.round["dome_give_up"] = None
@@ -624,32 +638,32 @@ class CameraWorker:
         return found
 
     def _prime_lan(self):
-        """时间可信、WiFi 连着时提前把网口打开并一直开着：之后到点时 WiFi 断了也照拍。"""
+        """时间可信、网连着时提前把网口打开并一直开着：之后到点时断网了也照拍。"""
         if self.lan_open or not self._due(self.lan_try):
             return
         runtime = self.runtime
         if not getattr(runtime, "network_connected", False) or not clock_trusted(runtime, self.clock):
             return
         self.lan_try = (self._now(), LAN_RETRY_WAIT_MS)
-        if self.lan.open(self.runtime.wlan) in ("UP", "NO_LINK"):
+        if self.lan.open(self._link()) in ("UP", "NO_LINK"):
             self.lan_open = True
 
     def _watch_subnet(self):
-        """网口开着时每分钟只读比一次网段（不改默认出口，任何阶段都比）：WiFi 换到网口网段就关网口，
+        """网口开着时每分钟只读比一次网段（不改默认出口，任何阶段都比）：在用的网换到网口网段就关网口，
         进行中的轮次由 _subnet_clash 结束。"""
         if not self.lan_open or not self._due(self.subnet_check):
             return
         self.subnet_check = (self._now(), SUBNET_CHECK_MS)
-        if self.lan.check_subnet(self.runtime.wlan) == "LAN_SUBNET_CLASH":
+        if self.lan.check_subnet(self._link()) == "LAN_SUBNET_CLASH":
             self._subnet_clash()
 
-    def _keep_wifi(self):
+    def _keep_default(self):
         """连平台前定出口；这时查出撞网段（网口已被关）就叫停进行中的轮次。"""
-        if self.lan.keep_wifi_default(self.runtime.wlan) == "LAN_SUBNET_CLASH":
+        if self.lan.keep_default(self._link()) == "LAN_SUBNET_CLASH":
             self._subnet_clash()
 
     def _subnet_clash(self):
-        """网口因撞网段被关、这次开机不再开：再连 192.168.50.x 会经 WiFi 发给新网段上的别的设备。
+        """网口因撞网段被关、这次开机不再开：再连 192.168.50.x 会经在用的网发给新网段上的别的设备。
         进行中的轮次剩下的视角记 UNREACHABLE 并结束。"""
         self.lan_open = False
         self.last_error = "LAN_SUBNET_CLASH"
@@ -665,7 +679,7 @@ class CameraWorker:
         self._end_round()
 
     def _open_lan(self):
-        code = self.lan.open(self.runtime.wlan)
+        code = self.lan.open(self._link())
         round_ = self.round
         if code in ("UP", "NO_LINK"):
             self.lan_open = True
@@ -683,7 +697,7 @@ class CameraWorker:
                 round_["lan_since"] = self._now()
             self._wait(500, LAN)
             return False
-        if code == "WIFI_DOWN":  # 网口要 WiFi 的 DNS 才开：等 WiFi，不算网口坏
+        if code in ("WIFI_DOWN", "LTE_DOWN"):  # 网口要在用的网连上才开：等它，不算网口坏
             self.last_error = code
             if self._window_over():
                 for target in round_["remaining"]:  # 实在打不开：剩下的报 UNREACHABLE，不一声不响
@@ -931,7 +945,7 @@ class CameraWorker:
             return
         if self.queue:
             if self.put is None:
-                self._keep_wifi()
+                self._keep_default()
             self._put_step(start)
             return
         self._claim()
@@ -947,7 +961,7 @@ class CameraWorker:
         self.up_wait = None
 
     def _fetch_plan(self):
-        self._keep_wifi()
+        self._keep_default()
         try:
             plan = self.uplink.plan()
         except Refused as error:
@@ -975,7 +989,7 @@ class CameraWorker:
             self.split_left = 0
             return
         # 真要连平台才定出口：空闲时每圈都改默认出口会搅乱 MQTT 等别的连接
-        self._keep_wifi()
+        self._keep_default()
         items = [{key: info.get(key) for key in ITEM_FIELDS} for _photo, info in batch]
         answer = None
         for attempt in (0, 1):

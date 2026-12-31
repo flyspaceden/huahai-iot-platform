@@ -167,13 +167,13 @@ class Platform:
 
 
 class Lan:
-    def open(self, wlan):
+    def open(self, link):
         return "UP"
 
-    def keep_wifi_default(self, wlan):
+    def keep_default(self, link):
         return None
 
-    def check_subnet(self, wlan):
+    def check_subnet(self, link):
         return None
 
 
