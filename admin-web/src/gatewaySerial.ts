@@ -1,6 +1,6 @@
 // 新盒子受控安装器：固定 REPL 命令，不提供任意脚本输入。
 import { isLegacyEd1, type BoxModel } from './boxModels'
-import { applyWifi, wifiFailure, wifiLines, wifiProblem, WifiRejected, type Wifi, type WifiResult } from './boxWifi'
+import { applyWifi, WIFI_UNUSED, wifiFailure, wifiLines, wifiProblem, WifiRejected, type Wifi, type WifiResult } from './boxWifi'
 import { networkProblem, NetworkRejected, ssidHex, usesLink, type Link } from './boxNetwork'
 import { BAD_RELEASE, INSTALL_LOST, installProblem, NO_SPACE, PROGRAM, PROGRAM_NOW, programProblem, TIDY, releaseFiles, UNFINISHED, type AppRelease, type ProgramState } from './boxProgram'
 import { lteFailure, NETWORK_FILE, TRY_LTE, type LteResult } from './networkUsb'
@@ -398,10 +398,10 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     await this.ask(`${COMMIT_CAMERA}_camera(${q(await sha256(bytes))},${keys})\n${say("'DONE'")}`, failed, 20000)
     await this.restart()
   }
-  /** 让盒子用 4G 试连一次平台，试完关掉 4G。 */
-  async tryLte(apn: string): Promise<LteResult> {
+  /** 让盒子用 4G 试连一次平台，试完关掉 4G。host：新盒子里还没有配置，由调用方给。 */
+  async tryLte(apn: string, host?: string): Promise<LteResult> {
     const failed = '盒子没能试连 4G，请重新连接盒子后再试。'
-    const result = await this.ask(`${NETWORK_FILE}${TRY_LTE}${say(`_lte(${q(apn)},_config()['MQTT_HOST'])`)}`, failed, 300000)
+    const result = await this.ask(`${NETWORK_FILE}${TRY_LTE}${say(`_lte(${q(apn)},${host ? q(host) : "_config()['MQTT_HOST']"})`)}`, failed, 300000)
     if (!['OK', 'NO_SIM', 'NO_SIGNAL', 'FAILED', 'TIMEOUT'].includes(result)) throw new Error(failed)
     return result as LteResult
   }
@@ -506,8 +506,11 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     await this.close()
     return !this.stopped
   }
-  async install(payload: Installation, report: (s: string) => void, { model, wifi }: { model: BoxModel; wifi?: Wifi }) {
-    if (model.network_mode === 'WIFI' && (!wifi || wifiProblem(wifi))) throw new Error('请先填好 WiFi 名称和密码。')
+  /** lteApn：这台盒子只用 4G（可以是空接入点），不用填 WiFi。 */
+  async install(payload: Installation, report: (s: string) => void, { model, wifi, lteApn }: { model: BoxModel; wifi?: Wifi; lteApn?: string }) {
+    const onlyLte = model.network_mode === 'WIFI' && lteApn !== undefined
+    if (onlyLte && !payload.files.some(f => f.path === 'ed1/apps/candidate/net_switch.py')) throw new Error('这个安装包还不能用 4G 装，请联系平台。')
+    if (model.network_mode === 'WIFI' && !onlyLte && (!wifi || wifiProblem(wifi))) throw new Error('请先填好 WiFi 名称和密码。')
     if (!/^[0-9a-f-]{36}$/.test(payload.session_id)) throw new Error('安装记录不对，请联系平台。')
     const probe = await this.probe(model)
     if (probe.slot_recovery_required) throw new Error('盒子里的程序坏了，这里装不了，请联系平台。')
@@ -542,7 +545,7 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     }
     const delivered = decode(payload.device_config_b64)
     // 先填好 WiFi 再算指纹：读回比对的是真正写进盒子的内容
-    const config = model.network_mode === 'WIFI' && wifi ? applyWifi(delivered, wifi) : delivered, configHash = await sha256(config)
+    const config = onlyLte ? applyWifi(delivered, WIFI_UNUSED) : model.network_mode === 'WIFI' && wifi ? applyWifi(delivered, wifi) : delivered, configHash = await sha256(config)
     if (!installed.has('main.py')) needed += probe.main_size
     const configInstalled = await this.hashOf('/device_config.py') === configHash
     const configStaged = await this.hashOf(staging + '/device_config.py') === configHash
@@ -580,6 +583,14 @@ if hasattr(os,'sync'): os.sync()`)
         if (await this.hashOf(backup) !== probe.main_sha256) throw new Error('盒子原来的程序没有备份好，请重新连接盒子，再接着装。')
       }
     }
+    // 联网设置排在程序前面：断在哪一步，程序第一次启动时读到的都是这次选的。
+    // 选了 WiFi 就清掉以前留下的（比如上一次选的 4G 没装完），不然盒子会照旧的来
+    if (onlyLte) await this.commitNetwork({ version: 1, primary: 'LTE', backup: false, lteApn, wifi: null }, false)
+    else if (model.network_mode === 'WIFI') await this.execute(`import os
+for p in ('/network_settings.json','/network_settings.json.tmp'):
+ try: os.remove(p)
+ except OSError: pass
+if hasattr(os,'sync'): os.sync()`)
     // 原 main 保持在原位，所有其他文件完成后仅一次 rename 覆盖启动入口。
     for (const path of [...files.map(f => f.path).filter(p => p !== 'main.py'), 'device_config.py', 'main.py']) {
       if (installed.has(path) || (path === 'device_config.py' && configInstalled)) continue

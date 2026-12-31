@@ -5,7 +5,9 @@ import { AdminPondContext, usePondApi, type AdminPondValue } from '../../AdminPo
 import type { FarmClient } from '../../api/farm'
 import { useUnsavedGuard } from '../../companySelection'
 import WifiFields from '../../deviceBoard/WifiFields'
-import { Button, ErrorState, Loading, TextField } from '../../design'
+import { choosesLink } from '../../boxModels'
+import { linkName, type Link } from '../../boxNetwork'
+import { Button, ErrorState, FormRow, Loading, Segmented, TextField } from '../../design'
 import { companyFunctionAccess } from '../../functionPermissions'
 import { onboardingFinal, useGatewayOnboarding, type WantedBox } from '../../GatewayOnboardingWorkspace'
 import { PermissionContext } from '../../PermissionContext'
@@ -194,6 +196,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   }, [place, box])
 
   const running = action === 'install'
+  const onlyLte = !!model && choosesLink(model) && flow.link === 'LTE'
   const form = !running && !!probe && box?.verdict === 'INSTALL'
   const waiting = phase === 'WAITING_DEVICE'
   const closed = phase === 'CANCEL_PENDING' || phase === 'CANCELLED' || phase === 'EXPIRED'
@@ -253,7 +256,10 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
     {messages}
     <dl className="add-box-facts"><dt>型号</dt><dd>{box.model.display_name}</dd><dt>机身编号</dt><dd>{box.uid}</dd></dl>
     <TextField label="盒子名称" required maxLength={120} value={name} error={nameError} disabled={busy || registered !== undefined} onChange={event => setTyped({ uid: box.uid, text: event.target.value })} />
-    {model?.network_mode === 'WIFI' && <WifiFields value={flow.wifi} error={flow.wifiError} disabled={busy} onChange={flow.changeWifi} />}
+    {model && choosesLink(model) && <FormRow label="联网方式"><Segmented label="联网方式" value={flow.link} options={(['LTE', 'WIFI'] as const).map(value => ({ value, label: linkName[value], disabled: busy }))} onChange={value => flow.changeLink(value as Link)} /></FormRow>}
+    {onlyLte && <TextField label="4G 接入点" placeholder="一般不用填" autoComplete="off" spellCheck={false} maxLength={100} value={flow.lteApn} disabled={busy} onChange={event => flow.changeLteApn(event.target.value.trim())} />}
+    {onlyLte && flow.wifiError && <p className="add-box-error" role="alert">{flow.wifiError}</p>}
+    {model?.network_mode === 'WIFI' && !onlyLte && <WifiFields value={flow.wifi} error={flow.wifiError} disabled={busy} onChange={flow.changeWifi} />}
     {progress && <p role="status">{progress}</p>}
     {scrap}
     {actions(<>{cancel}<Button type="submit" variant="primary" disabled={busy}>{session || lookup?.state === 'RESTARTABLE' ? '接着装' : '安装'}</Button></>)}
@@ -304,7 +310,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
     {messages}
     <Ticks steps={DOING} done={1} />
     {portMissing && <SerialPortTroubleshoot onRetry={detect} disabled={busy} />}
-    {late && <p role="status">盒子没连上？{box?.model.network_mode === 'WIFI' ? '先看 WiFi 有没有信号。' : box?.model.network_mode === 'LTE' ? '先看 SIM 卡和 4G 天线。' : ''}</p>}
+    {late && <p role="status">盒子没连上？{!box ? '' : box.model.network_mode === 'LTE' || choosesLink(box.model) && flow.link === 'LTE' ? '先看 SIM 卡和 4G 天线。' : '先看 WiFi 有没有信号。'}</p>}
     {actions(<>{cancel}{!old && supported && <Button disabled={busy} onClick={onAnother}>再装一台</Button>}{late && supported && connect('重新连接')}</>)}
   </>
 

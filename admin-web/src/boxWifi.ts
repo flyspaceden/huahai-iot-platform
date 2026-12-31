@@ -2,6 +2,11 @@
 export type Wifi = { ssid: string; password: string }
 export type WifiResult = 'OK' | 'NOT_FOUND' | 'REJECTED' | 'TIMEOUT'
 export const NO_WIFI: Wifi = { ssid: '', password: '' }
+/**
+ * 装机时选了 4G：盒子配置里这两行不能空着，也不能是“填写…”，不然程序不启动。
+ * 名称超过 32 字节，不可能是真的 WiFi：盒子不会报这个名称，也连不上，只会接着用 4G。
+ */
+export const WIFI_UNUSED: Wifi = { ssid: 'no-wifi-installed-with-4g-only-placeholder', password: 'no-wifi-placeholder' }
 
 export const wifiFailure: Record<Exclude<WifiResult, 'OK'>, string> = {
   NOT_FOUND: '没搜到这个 WiFi（要 2.4G，且不能隐藏名称）',

@@ -1,7 +1,7 @@
 // 加盒子三步：从哪进来、认盒子的每种结果、登记 → 检测 → 写入 → 等上线的先后、断开再接、别人在装、换新。
 // 只有串口类和两头的请求是假的，中间的 useGatewayOnboarding 是真的。
 import { webcrypto } from 'node:crypto'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PermissionContext } from '../../PermissionContext'
 import { boxDetail, boxInfo, deviceAccess, ids, probeDetail } from '../../test/devicesMock'
@@ -33,7 +33,7 @@ const bases = () => [base(ids.station, '甲基地', [unit(ids.unit, '1 号塘')]
 function makeSerial(machine = ED1.uname_machine, model: { hardware: string } = ED1): Fake {
   const fake: Fake = { connected: true, onLost: null }
   Object.assign(fake, {
-    activate: vi.fn(async () => fake), identify: vi.fn(async () => machine), tryWifi: vi.fn(async () => 'OK'),
+    activate: vi.fn(async () => fake), identify: vi.fn(async () => machine), tryWifi: vi.fn(async () => 'OK'), tryLte: vi.fn(async () => 'OK'),
     probe: vi.fn(async () => ({ hardware: model.hardware, vendor_firmware: '2.1.6', uid: UID, free_bytes: 1_000_000, existing_identity: false, marker: null, identity_session: null })),
     install: vi.fn(async () => { calls.push('write') }), close: vi.fn(async () => { fake.connected = false }),
   })
@@ -214,6 +214,25 @@ it('USB 中途断开：名称还在、密码清空，接上后从原来那一步
   expect(screen.getByLabelText(/WiFi 密码/)).toHaveValue('')
   fill(); fireEvent.click(await button('接着装'))
   await waitFor(() => expect(calls).toEqual(['delivery', 'write', 'installation-report']))
+})
+it('ED2 能选 4G 或 WiFi：选 4G 不用填 WiFi，没试通写明原因、不写盒子；ED1 没有这一项', async () => {
+  serial = makeSerial(ED2.uname_machine, ED2)
+  open(); await connect()
+  expect(await screen.findByLabelText(/WiFi 名称/)).toBeVisible()
+  fireEvent.click(screen.getByRole('radio', { name: '4G' }))
+  expect(screen.queryByLabelText(/WiFi 名称/)).not.toBeInTheDocument()
+  vi.mocked(serial.tryLte as () => Promise<string>).mockResolvedValueOnce('NO_SIM')
+  fireEvent.click(await button('安装'))
+  expect(await screen.findByText(/没读到 SIM 卡/)).toBeVisible()
+  expect(calls).not.toContain('write')
+  fireEvent.click(await button('接着装'))
+  await waitFor(() => expect(calls).toContain('installation-report'))
+  expect(serial.tryWifi).not.toHaveBeenCalled()
+  expect((serial.install as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][2]).toMatchObject({ lteApn: '', wifi: undefined })
+  cleanup(); serial = makeSerial()
+  server = null; open(); await connect()
+  await button('安装')
+  expect(screen.queryByText('联网方式')).not.toBeInTheDocument()
 })
 it('等太久给“重新连接”；接上的不是那台就不写', async () => {
   open(); await connect()

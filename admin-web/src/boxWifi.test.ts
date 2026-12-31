@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { applyWifi, wifiName, wifiProblem, type Wifi } from './boxWifi'
+import { applyWifi, wifiName, WIFI_UNUSED, wifiProblem, type Wifi } from './boxWifi'
 import { GatewaySerial } from './gatewaySerial'
 import { ED1, ED2 } from './test/boxModelFixtures'
 import { fakeBox, fakeInstallation, hex, renderedConfig, unhex } from './test/gatewayDevice'
@@ -163,6 +163,19 @@ describe('在盒子上', () => {
     await serial.install(payload, vi.fn(), { model: ED2, wifi: fresh })
     expect(await readBack(device)).toEqual(fresh)
     expect((await device.snapshot()).files['main.py']).toBe(hex('new main\n'))
+  })
+  it('旧安装包不能用 4G 装；先选 4G 没装完再改选 WiFi，不留 4G 设置', async () => {
+    const { device, serial } = await box()
+    const old = await fakeInstallation({ uid: '0211223344a5', config: template }), payload = await fakeInstallation({ uid: '0211223344a5', config: template, lte: true })
+    const before = (await device.snapshot()).files
+    await expect(serial.install(old, vi.fn(), { model: ED2, lteApn: '' })).rejects.toThrow('不能用 4G 装')
+    expect((await device.snapshot()).files).toEqual(before)
+    await serial.install(payload, vi.fn(), { model: ED2, lteApn: 'cmnet' })
+    expect(await readBack(device)).toEqual(WIFI_UNUSED)
+    expect(JSON.parse(unhex((await device.snapshot()).files['network_settings.json'])).current.lte).toEqual({ apn: 'cmnet' })
+    await serial.install(payload, vi.fn(), { model: ED2, wifi: fresh })
+    expect(await readBack(device)).toEqual(fresh)
+    expect((await device.snapshot()).files['network_settings.json']).toBeUndefined()
   })
 })
 

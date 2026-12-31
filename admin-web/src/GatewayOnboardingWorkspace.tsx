@@ -5,12 +5,17 @@ import { adminApi } from './api'
 import type { Station } from './types'
 import { GatewaySerial } from './gatewaySerial'
 import type { DeviceProbe, Installation } from './gatewaySerial'
-import { UNREVIEWED_BOX, bundlesFor, legacyEd1, matchModel, type BoxModel } from './boxModels'
+import { UNREVIEWED_BOX, bundlesFor, choosesLink, legacyEd1, matchModel, type BoxModel } from './boxModels'
 import { NO_WIFI, wifiFailure, wifiProblem, type Wifi } from './boxWifi'
+import { networkProblem, type Link } from './boxNetwork'
+import { lteFailure } from './networkUsb'
 import { devicesApi, lookupQuery, type BoxLookup } from './devices/devices.api'
 import { uiError } from './uiError'
 import { noPortChosen } from './SerialPortHelp'
 import {gatewayCreateStorageKey,parseGatewayCreateRecovery,readGatewayCreateRecovery,type GatewayCreateRecovery,type GatewayCreateScope} from './gatewayOnboardingRecovery'
+
+/** 盒子只连这一个平台，盒子程序里也写死了；新盒子还没有配置，试 4G 时从这里给。 */
+const BOX_HOST = 'iot-admin.huahainongke.com'
 
 async function readWithDeadline<T>(read:(signal:AbortSignal)=>Promise<T>):Promise<T>{
  const controller=new AbortController(),timer=window.setTimeout(()=>controller.abort(),12000)
@@ -69,6 +74,13 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   // WiFi 名称和密码只在这里和串口之间走；盒子断开、停止、取消、装完都清掉
   const [wifi, setWifi] = useState<Wifi>(NO_WIFI), [wifiError, setWifiError] = useState('')
   const changeWifi = (value: Wifi) => { setWifi(value); setWifiError('') }
+  // 能选的盒子用哪种网、4G 接入点；不是秘密，断开再接上还在
+  const [link, setLink] = useState<Link>('WIFI'), [lteApn, setLteApn] = useState('')
+  const changeLink = (value: Link) => { setLink(value); setWifiError('') }
+  const changeLteApn = (value: string) => { setLteApn(value); setWifiError('') }
+  const picksLte = !!model && choosesLink(model) && link === 'LTE'
+  const linkProblem = (of: BoxModel) => of.network_mode !== 'WIFI' ? null
+    : picksLte ? networkProblem({ primary: 'LTE', backup: false, lteApn, wifiSsid: '', wifiPassword: '' }, null) : wifiProblem(wifi)
   // 先认盒子、后登记：认出来到点“安装”之间还没有会话，串口要留着
   const [box, setBox] = useState<DetectedBox | null>(null), [pick, setPick] = useState<string | null>(null), [held, setHeld] = useState(false)
   /** 这个页面里登记（或重新开始）的会话 → 当时接着的盒子。 */
@@ -268,7 +280,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   const start = (displayName: string) => void act(async () => {
     const serial = driver.current, ticket = activations.current, title = displayName.trim()
     if (!serial || !probe || !model || box?.verdict !== 'INSTALL') return
-    const problem = model.network_mode === 'WIFI' ? wifiProblem(wifi) : null
+    const problem = linkProblem(model)
     if (problem) { setWifiError(problem); return }
     const lookup = box.lookup
     const assertCurrent = () => {
@@ -323,7 +335,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   }, 'install')
   /** 从会话现在的阶段装到“等上线”。chosen：还没准备过时要装的安装包。 */
   const writeBox = async (starting: Session, serial: GatewaySerial, model: BoxModel, chosen: string | null) => {
-    const needsWifi = model.network_mode === 'WIFI', problem = needsWifi ? wifiProblem(wifi) : null
+    const needsWifi = model.network_mode === 'WIFI' && !picksLte, problem = linkProblem(model)
     if (problem) { setWifiError(problem); return }
     let keepConnection = false
     const ticket = activations.current, initial = isInitial(starting)
@@ -355,6 +367,11 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         assertCurrent(); setProgress('')
         // 连不上就停在这一步：盒子里什么都还没写，连接保留，改好就能接着装
         if (result !== 'OK') { keepConnection = true; setWifiError(wifiFailure[result]); return }
+      } else if (picksLte) {
+        setWifiError(''); setProgress('盒子正在试连 4G，可能要几分钟。')
+        const result = await serial.tryLte(lteApn, BOX_HOST)
+        assertCurrent(); setProgress('')
+        if (result !== 'OK') { keepConnection = true; setWifiError(lteFailure[result]); return }
       }
       // 从这里到开始写盒子之前只有网络请求：失败就留着串口和已填的内容，直接重试
       keepConnection = true
@@ -378,7 +395,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       // 仅确认交付回执后释放本次token；未知结果重试保持原版本、内容和key。
       delivery.current = null
       keepConnection = false
-      await serial.install(payload.installation, text=>{if(alive.current&&activations.current===ticket&&driver.current===serial)setProgress(text)}, {model,wifi:needsWifi?wifi:undefined})
+      await serial.install(payload.installation, text=>{if(alive.current&&activations.current===ticket&&driver.current===serial)setProgress(text)}, {model,wifi:needsWifi?wifi:undefined,lteApn:picksLte?lteApn:undefined})
       assertCurrent()
       await serial.close(); assertCurrent()
       await changeInstall('installation-report', {success:true})
@@ -399,5 +416,5 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   const cancel = () => void act(async () => { await driver.current?.close(); driver.current = null; setProbe(null); await change('cancel') })
   const selectSession = (s: Session | null) => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setBox(null); setHeld(false); setSession(s); state.current = s; if (s) void refresh() }
   const serialSupported = GatewaySerial.supported()
-  return { busy, action, loading, error, readError, session, sessions, recovery, probe, model, wifi, wifiError, changeWifi, progress, cancel, selectSession, serialSupported, portMissing, canDetect, detect, start, box }
+  return { busy, action, loading, error, readError, session, sessions, recovery, probe, model, wifi, wifiError, changeWifi, link, changeLink, lteApn, changeLteApn, progress, cancel, selectSession, serialSupported, portMissing, canDetect, detect, start, box }
 }
