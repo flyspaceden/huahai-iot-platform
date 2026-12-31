@@ -24,7 +24,12 @@ class Modem:
 
         self.key = []  # 48 号脚每次改电平的 (毫秒, 电平)
 
+        self.key_errors = 0  # 按开机脚时还要抛几次错
+
         def note(call):
+            if call == ("pin", 48, 1) and self.key_errors:
+                self.key_errors -= 1
+                raise OSError(5)
             self.calls.append(call)
             if call[1] == 48:
                 self.key.append((self.clock.total, call[2]))
@@ -148,6 +153,53 @@ def test_lte_lost_link_reconnects():
     assert box.count("connect_unb") == 2
 
 
+def test_lte_reopen_waits_three_seconds_after_stop():
+    box = Modem()
+    box.link.start({"apn": ""})
+    assert box.run() == "UP"
+    box.link.stop()
+    closed = box.clock.total
+    box.trace.clear()
+    box.link.start({"apn": ""})
+    assert box.clock.total == closed  # start 自己不等
+    assert box.run() == "UP"
+    assert box.trace[0] == (closed + 3000, ("active", True))
+
+
+def test_lte_lost_link_still_gets_three_full_rounds():
+    box = Modem()
+    box.link.start({"apn": ""})
+    assert box.run() == "UP"
+    box.lte.up = box.lte.works = False
+    box.calls.clear()
+    assert box.run(limit=600000) == "LTE_CONNECT_FAILED"
+    assert box.count("connect_unb") == 3
+
+
+@pytest.mark.parametrize("fault,reason", [("card", "LTE_NO_SIM"), ("works", "LTE_CONNECT_FAILED")])
+def test_lte_presses_key_again_after_failed_start(fault, reason):
+    box = Modem()
+    good = getattr(box.lte, fault)
+    setattr(box.lte, fault, None)
+    box.link.start({"apn": ""})
+    assert box.run(limit=600000) == reason
+    box.link.stop()
+    setattr(box.lte, fault, good)
+    box.key.clear()
+    box.link.start({"apn": ""})
+    assert box.run() == "UP"
+    assert [level for _at, level in box.key] == [0, 1, 0]
+    assert box.count("LTE") == 1
+
+
+def test_lte_key_error_presses_again():
+    box = Modem()
+    box.key_errors = 1
+    box.link.start({"apn": ""})
+    assert box.run() == "UP"
+    assert [level for _at, level in box.key] == [0, 0, 1, 0]
+
+
 def wifi(code=0):
     clock = BoxClock()
     wlan = Wlan(Server(clock), unused=True)
@@ -181,6 +233,27 @@ def test_wifi_times_out_then_connects_on_next_start():
     assert link.signal() == -60
     link.stop()
     assert wlan.calls[-2:] == [("disconnect",), ("active", False)]
+
+
+@pytest.mark.parametrize("code,reason", [
+    (201, "WIFI_NOT_FOUND"), (202, "WIFI_AUTH_FAILED"), (0, "WIFI_FAILED"),
+])
+def test_wifi_lost_link_waits_then_recovers_by_itself(code, reason):
+    clock, wlan, link = wifi()
+    link.start(SETTINGS)
+    wlan.unused = False
+    assert link.poll() == "UP"
+    wlan.unused = True
+    assert link.poll() == "WAIT"
+    wlan.code = code
+    clock.sleep_ms(19999)
+    assert link.poll() == "WAIT"
+    clock.sleep_ms(1)
+    assert link.poll() == link.poll() == reason
+    wlan.unused = False  # 路由器重启好了，网卡自己连回来
+    assert link.poll() == "UP"
+    link.stop()
+    assert link.poll() == "WAIT"
 
 
 def test_wifi_ignores_code_left_by_previous_attempt():

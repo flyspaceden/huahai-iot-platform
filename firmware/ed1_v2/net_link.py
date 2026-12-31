@@ -61,6 +61,7 @@ class WifiLink(_Link):
         _Link.__init__(self, clock)
         self.iface = wlan
         self._old = None
+        self._joined = False  # 这次 start 之后连上过没有
 
     def _connected(self):
         return self._quiet("isconnected") is True
@@ -72,27 +73,31 @@ class WifiLink(_Link):
         self._old = self._quiet("status")
         self._since = self._clock.ticks_ms()
         self._step = None
+        self._joined = False
         try:
             self.iface.connect(settings["ssid"], settings["password"])
         except Exception:
             self._step = "WIFI_FAILED"
 
     def poll(self):
-        if self._step not in (None, UP):
-            return self._step
+        step = self._step
+        if step == WAIT or step not in (None, UP) and not self._joined:
+            return step
         if self._connected():
+            self._joined = True
             self._step = UP
             return UP
-        if self._step == UP:  # 断了：网卡自己会重连，从现在起再等 20 秒
+        if step == UP:  # 断了：网卡自己会重连，从现在起再等 20 秒
             self._step = None
-            self._old = self._quiet("status")
             self._since = self._clock.ticks_ms()
             return WAIT
+        if step is not None:  # 路由器重启可能超过 20 秒，报过失败也接着看它连回来没有
+            return step
         code = self._quiet("status")
         late = self._passed(self._since, CONNECT_MS)
         if code != self._old:
             self._old = None
-        if late or (code in WIFI_REASONS and self._old is None):
+        if late or (code in WIFI_REASONS and self._old is None and not self._joined):
             self._step = WIFI_REASONS.get(code, "WIFI_FAILED")
             return self._step
         return WAIT
@@ -117,7 +122,8 @@ class LteLink(_Link):
         _Link.__init__(self, clock)
         self._network = network
         self._machine = machine
-        self._pressed = False
+        self._pressed = False  # 开机脚按过、不用再按
+        self._closed = None  # 上次关 4G 的时刻
         self._apn = ""
         self._round = 0
         self._at = 0
@@ -144,19 +150,20 @@ class LteLink(_Link):
     def start(self, settings):
         self._apn = settings["apn"]
         self._round = 0
-        if self.iface is not None:
-            self._go(_OPEN)
-        elif self._pressed:  # 这次开机已经按过开机脚，再按可能反而关机
-            self._go(_OPEN, BOOT_MS)
-        else:
+        if not self._pressed:
             self._go(_POWER)
+        else:
+            self._go(_OPEN, BOOT_MS if self.iface is None else 0)
 
     def poll(self):
         step = self._step
         if step == UP:
             if not self._online():  # 断了：先等它自己恢复，20 秒不行再关掉重来
-                self._round = 0
+                self._round = -1  # 断线后头一次关掉不算一轮
                 self._enter(_JOIN)
+        elif (step in (_POWER, _OPEN) and self._closed is not None
+                and not self._passed(self._closed, REOPEN_MS)):
+            pass  # 关了不到 3 秒，先不开
         elif type(step) is int and self._passed(self._at, self._wait):
             try:
                 self._advance(step)
@@ -206,16 +213,26 @@ class LteLink(_Link):
             elif self._passed(self._since, CONNECT_MS):
                 self._go(_CLOSE)
         else:
-            self._quiet("active", False)
+            self._close()
             self._round += 1
             if self._round < ROUNDS:
-                self._go(_OPEN, REOPEN_MS)
+                self._go(_OPEN if self._pressed else _POWER)
             else:
-                self._step = "LTE_CONNECT_FAILED"
+                self._fail("LTE_CONNECT_FAILED")
+
+    def _close(self):
+        self._quiet("active", False)
+        self._closed = self._clock.ticks_ms()
+
+    def _fail(self, reason):
+        self._step = reason
+        if reason != "LTE_NO_SIGNAL":
+            # 程序重启但没断电时，开机那一按可能反而把模块关了；下次再按一次救回来
+            self._pressed = False
 
     def _read_again(self, step, limit, reason):
         if self._passed(self._since, limit):
-            self._step = reason
+            self._fail(reason)
         else:
             self._go(step, READ_MS)
 
@@ -223,7 +240,7 @@ class LteLink(_Link):
         """只关 4G，不断 3 号脚的电。"""
         self._step = WAIT
         if self.iface is not None:
-            self._quiet("active", False)
+            self._close()
 
     def lan_dns(self):
         return PUBLIC_DNS
