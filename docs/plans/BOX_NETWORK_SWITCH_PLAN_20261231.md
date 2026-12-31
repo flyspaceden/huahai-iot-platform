@@ -6,9 +6,11 @@
 
 **Architecture:** 盒子端新增两个只打进 ED2 包的文件（`net_link.py` 管两种网怎么连，`net_switch.py` 管存设置、试、换、报）；共用文件只加一行。平台端照“相机取拍照计划”的路：盒子每 10 分钟用签名的 HTTPS 请求报状态、取设置，由收图服务（`huahai-camera-intake`）处理。WiFi 密码在浏览器里用公钥加密，私钥只在收图服务手里。
 
-**Tech Stack:** MicroPython（盒子）、FastAPI + PostgreSQL（`src/huahai_iot_farm`、`sql/baseline/next`）、React + TypeScript（`admin-web`）、`cryptography`（新增依赖，只用于收图服务解密）。
+**Tech Stack:** MicroPython（盒子）、FastAPI + PostgreSQL（`src/huahai_iot_farm`、`sql/baseline/next`）、React + TypeScript（`admin-web`）、`cryptography`（线上环境已有，不改依赖文件；收图服务解密、农事接口读公钥都用它）。
 
 **Spec:** `docs/plans/BOX_NETWORK_SWITCH_DESIGN_20261226.md`（用户 2026-12-31 批准，原话“批准，写计划”；WiFi 密码按做法甲，换到备用网不主动提醒）。
+
+**状态（2026-12-31）：** Task 1–16 的代码已写完并提交；Task 16 的审查修改、整分支检查和终审（Task 17）进行中。未推送、未上线，没装到任何盒子。下面各任务保留开工时的写法，后来改了的已在原处改对。
 
 **档位：L2**（动 `firmware/`、`sql/`、`deploy/`、依赖、网关直连接口）。代码基线 main `7f55a736`。
 
@@ -23,24 +25,26 @@
 
 **这次不做**
 
-- “加盒子”向导不改：新盒子仍先用 WiFi 装好，再到盒子页改成 4G。现场没有 WiFi 时，新盒子先用手机热点装。
+- “加盒子”向导不改：新盒子仍先用 WiFi 装好，再到盒子页改成 4G。现场没有 WiFi 时，新盒子先用手机热点装。用户 2026-12-31 同意平台上线后接着做“安装时直接选 4G”，另开分支。
 - 不改 ED1 盒子，不做流量统计，不发提醒消息。
 - 不做“先拍照存卡、再关网口上传”的分段做法：2026-12-31 实测 4G 和相机网口能同时用。
 
-**改哪些数据库**：只新增，不改旧表旧数据。迁移 `157`：3 张新表、7 个新函数；迁移 `158`：2 个新函数（取程序文件、离线时顶掉卡住的升级）。回退脚本删掉它们；发布前照常整库备份。
+**改哪些数据库**：只新增，不改旧表旧数据。迁移 `157`：3 张新表、12 个新函数（6 个给服务用，6 个内部用）；迁移 `158`：2 个新函数（取程序文件、离线时顶掉卡住的升级）。回退脚本删掉它们；发布前照常整库备份。
 
 **改不改 nginx 和服务配置**：改。两层 nginx 各加 1 条给盒子的地址，农事接口放行表加 2 行；收图服务和农事接口各加 1 个环境变量（钥匙文件位置）；生成 1 对钥匙。加密库线上已经装着（2026-12-31 只读核对），不用装新依赖。
 
 **怎么发布**：备份 → 迁移 157、158 → 生成钥匙、改环境变量 → 两层 nginx → 后端 → 网页 → 验收。平台先上线，旧盒子不受影响。之后登记并安装盒子程序 2.5.0-ed2，**这一步单独问你**。
 
-**怎么退回**：平台代码退回上一版；要退数据库时先处理在路上的设置，再跑回退脚本。盒子程序可在后台退回上一版；退回后盒子只认装机时的 WiFi，现场没有那个 WiFi 就会离线，要开手机热点才能再连上。
+**怎么退回**：平台代码退回上一版；要退数据库时先处理在路上的设置，再跑回退脚本。盒子程序在线时可在后台退回上一版；退回后盒子只认装机时的 WiFi，现场没有那个 WiFi 就会离线，要开手机热点才能再连上。
 
 **和方案不同的小地方（都是更稳妥的做法）**
 
 1. WiFi 密码在浏览器里就加密，后台服务全程看不到明文（方案写的是后台收到后马上加密）。
 2. 盒子“报状态”和“取设置”合成一个地址，一次来回。
 3. 用 4G 时也查和相机网口的网段冲突：实测 4G 模块自己占着 `192.168.0.x`。
-4. “20 分钟连不上平台就退回旧程序”只在新程序第一次连上平台之前生效，以后平时断网不会触发。
+4. “20 分钟连不上平台就退回旧程序”只在新程序第一次连上平台之前生效，以后平时断网不会触发；还有网没试过时先试完，最长等到 40 分钟。
+
+开发中又改了一些，全部列在设计稿 9.1。
 
 ## Global Constraints
 
@@ -139,7 +143,7 @@
 | `FLAP_WINDOW_MS` / `PRIMARY_RETRY_FLAP_MS` | 30 分钟 / 6 小时 | 换回主用后很快又断，下次隔多久再试 |
 | `BOTH_DOWN_ROTATE_MS` | 5 分钟 | 两个都不通时多久轮换 |
 | `LAST_RESORT_MS` | 30 分钟 | 连不上平台多久走退路 |
-| `APP_PROBATION_MS` | 20 分钟 | 新程序多久没连上平台就退回 |
+| `APP_PROBATION_MS` / `APP_PROBATION_MAX_MS` | 20 分钟 / 40 分钟 | 新程序多久没连上平台就退回；还有网没试过时最多等到后一个 |
 
 ## 文件结构
 
@@ -235,7 +239,7 @@ def save_state(state, path=STATE_PATH, os_module=None): ...   # 写临时文件 
 状态文件的键固定为：`schema`、`current`、`previous`、`trying`、`rejected`（`{"version","reason"}`）、`config_mark`、`switch_count`、`last_switch`、`app_ok`。
 
 - `check_settings`：`wifi.password` 为 `None` 时，只有 `saved_wifi` 的名称和它相同才沿用，否则 `WIFI_PASSWORD_MISSING`；主用或备用用到的那种网必须有对应的一段；名称 1–32 字节，接入点最多 100 个可见 ASCII 字符；其余一律 `SETTINGS_INVALID`。
-- `load_state`：文件不存在、为空、不是 JSON、schema 或键不对，都回空状态（各键为 `None`，`switch_count` 为 0），不抛错。读到 `trying` 不为空：清掉它，写 `rejected = {"version": 那一版, "reason": "POWER_LOST"}`。
+- `load_state`：文件不存在、为空、不是 JSON、schema 或键不对，都回空状态（各键为 `None`，`switch_count` 为 0），不抛错。正式文件不在、只剩完整有效的 `.tmp` 时用 `.tmp`。读到 `trying` 不为空：已经开始试的，清掉它，写 `rejected = {"version": 那一版, "reason": "POWER_LOST"}`；还在等相机、没开始试的，开机后接着试。
 
 - [ ] **Step 1：写失败的测试**
   - `test_missing_or_broken_file_gives_empty_state`：不存在、空文件、半截 JSON、只剩 `.tmp` 四种。
@@ -329,10 +333,10 @@ def attach(runtime, app, machine=None) -> Switch: ...
 - Modify: `firmware/ed1_v2/net_switch.py`
 - Test: `tests/test_ed2_net_switch_probation.py`
 
-`Switch` 启动时读 `app.app_slots.state()`：`active_package_sha256` 和状态文件的 `app_ok` 不同、并且 `previous_slot` 不为空，就进入观察期。观察期内第一次 `note_contact`：把 `app_ok` 记成现在的指纹并存盘，观察期结束。满 `APP_PROBATION_MS` 还没有：等状态是 `HEALTHY` 后调用 `app.app_slots.rollback()`，再调用 `app.reboot_callback()`。没有 `previous_slot`（USB 新装的盒子）不观察。
+`Switch` 启动时读 `app.app_slots.state()`：`active_package_sha256` 和状态文件的 `app_ok` 不同、并且 `previous_slot` 不为空，就进入观察期。观察期内第一次 `note_contact`：把 `app_ok` 记成现在的指纹并存盘，观察期结束。满 `APP_PROBATION_MS` 还没有：还有网没试过就先都试一遍（最长到 `APP_PROBATION_MAX_MS`），等状态不是试运行后调用 `multi_bus` 调度器的 `roll_back()`：状态写成 `ROLLED_BACK` 再重启，旧程序会告诉平台这一版已退回，平台不再重发。不用 `AppSlots.rollback()`，它看不出新版失败过。没有 `previous_slot`（USB 新装的盒子）不观察。
 
 - [ ] **Step 1：写失败的测试**
-  - `test_new_app_without_contact_rolls_back_after_20_minutes`：断言调用了 `rollback()` 和重启。
+  - `test_new_app_without_contact_rolls_back_after_20_minutes`：断言调用了 `roll_back()`。
   - `test_contact_ends_probation_and_persists`：之后断网 1 小时也不退回。
   - `test_no_previous_slot_never_rolls_back`。
   - `test_power_cycle_during_probation_restarts_timer`。
@@ -369,7 +373,7 @@ def attach(runtime, app, machine=None) -> Switch: ...
 - Test: `tests/test_ed2_multi_bus.py`、`tests/test_ed2_application.py`、`tests/test_ed1_v2_bundle.py`
 
 - `application.py` 的 `run()` 里，`app = Application(...)` 之后加一行：`if multi_port: scheduler.app = app`。这是共用文件唯一的改动。
-- `multi_bus.SerialGroup`：加 `self.app = None`、`self.net = None`、`self.net_error = None`。`step()` 读完探头后、相机那一步之前调用 `_net_step(now_ms)`：`self.app` 有了且还没建过，就 `import net_switch`、`self.net = net_switch.attach(self._runtime, self.app)`、`self.app.capabilities["network_switch_v1"] = True`；之后每轮 `self.net.step(now_ms)`。出任何错只记在 `net_error`，不往外抛，不影响读探头。
+- `multi_bus.SerialGroup`：加 `self.app = None`、`self.net = None`、`self.net_error = None`。`step()` 读完探头后、相机那一步之前调用 `_net_step(now_ms)`：`self.app` 有了且还没建过，就 `import net_switch`、`self.net = net_switch.attach(self._runtime, self.app)`、`self.app.capabilities["network_switch_v1"] = True`；之后每轮 `self.net.step(now_ms)`。出任何错只记在 `net_error`，不往外抛，不影响读探头。接入失败每 5 分钟再试；3 次还不行，没连上过平台的新程序退回，其余隔 1 小时以上重启；没有联网设置、或只用装机 WiFi 的盒子只重试。
 - `main.py` 的 `_clear_slot_module_cache` 名单加 `"net_link"`、`"net_switch"`（根文件，只对以后新装的盒子生效）。
 - 核对身份号：`grep -n device_uid firmware/ed1_v2/*.py`，确认只在开机时读一次；用测试钉住“WiFi 关着、在用 4G 时凭据和 hello 照常”。
 
@@ -426,8 +430,8 @@ Task 9、10 可并行；Task 11、12 在它们之后，互相不冲突可并行�
 | `farm.gateway_network_exchange(p_node text, p_nonce text, p_report jsonb) RETURNS jsonb` | `huahai_camera_intake` | 校验并存报告；`switch_count` 变大就记一条 `SWITCHED`；按报告结算（见下）；返回 `{gateway_id, desired_version, settings}`，其中密码是 `wifi_password_sealed`（base64 或 null） |
 | `farm.gateway_network_unreadable(p_gateway uuid, p_version integer) RETURNS void` | `huahai_camera_intake` | 那一版还在路上就标 `FAILED` / `PASSWORD_UNREADABLE`，清掉密文 |
 | `farm.gateway_network_purge() RETURNS integer` | `huahai_camera_intake` | 密文存了超过 7 天且没换好的：清密文，标 `EXPIRED`，记事件 |
-| `farm.gateway_network_save(p_gateway uuid, p_primary text, p_backup boolean, p_lte_apn text, p_wifi_ssid_hex text, p_sealed bytea, p_keep_password boolean, p_via text) RETURNS jsonb` | `huahai_farm_runtime` | 核对盒子属于 `farm.company()`；`version + 1`，状态 `PENDING`，顶掉旧版；记 `SAVED` 事件和操作人 |
-| `farm.gateway_network_retry(p_gateway uuid) RETURNS jsonb` | `huahai_farm_runtime` | 只在 `FAILED` 且 7 天内可用：`version + 1`、状态 `PENDING`，密文不动 |
+| `farm.gateway_network_save(p_gateway uuid, p_primary text, p_backup boolean, p_lte_apn text, p_wifi_ssid_hex text, p_sealed bytea, p_keep_password boolean, p_via text) RETURNS jsonb` | `huahai_farm_runtime` | 核对盒子属于 `farm.company()`；版本号取“上一版加 1”和“当前 Unix 分钟数”里大的那个（退库重装后不撞号），状态 `PENDING`，顶掉旧版；记 `SAVED` 事件和操作人 |
+| `farm.gateway_network_retry(p_gateway uuid) RETURNS jsonb` | `huahai_farm_runtime` | 只在 `FAILED` 且 7 天内可用：版本号同 `save` 往上走、状态 `PENDING`，密文不动 |
 | `farm.gateway_network_view(p_gateway uuid) RETURNS jsonb` | `huahai_farm_runtime` | 返回“接口约定”里的 `desired`、`reported`、`support`（能力的查法照迁移 149 的 `farm.camera_ptz_box_state`），另带最近 20 条事件；永远不返回密文 |
 
 结算规则（`exchange` 里）：报告的 `active_version` 等于在路上的那一版 → `APPLIED`、清密文、记事件；`rejected.version` 等于它 → `FAILED` 加原因，密文保留；`override = "DEVICE_CONFIG"` 且那一版已 `APPLIED` → `OVERRIDDEN`；给出 `settings` 时把 `PENDING` 改成 `FETCHED`。报告里的版本比在路上的小，不动状态。
@@ -476,7 +480,7 @@ def ack(key: bytes, node: str, nonce: str, version: int) -> str
 - Test: `tests/farm/test_network_settings_intake.py`
 
 - 新路由 `@app.post(DEVICE_PATH + "/network-settings")`：读请求体（上限 2 KB，超了回 413）→ `authenticate` → 用 pydantic 模型校验（`extra="forbid"`，照 `_Preview`）→ `repository.network_exchange(node, nonce, report)` → 有 `wifi_password_sealed` 就 `open_sealed`；解不开、或解出来不是 8–63 个可见 ASCII 字符（和 `boxWifi.ts` 的 `wifiProblem` 同一条规则），就调 `repository.network_unreadable(...)`，这次 `settings` 给 `null` → 加上 `ack` 返回。不调用 `require_free_space()`。
-- 私钥从环境变量 `HUAI_CAMERA_INTAKE_NETWORK_PRIVATE_KEY_FILE` 指的文件读，服务启动时读一次；没配置时，带密码的设置按解不开处理，别的照常。
+- 私钥从环境变量 `HUAI_CAMERA_INTAKE_NETWORK_PRIVATE_KEY_FILE` 指的文件读，服务启动时读一次；没配置、钥匙不对或缺加密库时，带密码的设置这次给 `null`，不标失败，日志写 `SEAL_*` 原因码，修好后盒子下次来取就能拿到；别的照常。
 - `lifespan` 里加每小时一次的 `repository.network_purge()`，照 `_purge_previews_forever`。
 - 日志只记盒子号和原因码，不记请求体和回复。
 
@@ -495,7 +499,7 @@ def ack(key: bytes, node: str, nonce: str, version: int) -> str
 - Modify: `src/huahai_iot_farm/collection_api.py`、`src/huahai_iot_farm/permissions.py`（照 `"configuration-syncs": "transfer"` 加 `"network-settings": "deploy"`）、`src/huahai_iot_farm/device_detail.py`
 - Test: `tests/farm/test_network_settings_api_postgres.py`、`tests/farm/test_collection_api_contract.py`
 
-- 两个写接口照“接口约定”；写操作走 `tx.command(route, payload, callback)`，照 `device_replacements.py` 的 `_authorize`：`repo.authorize(tx, "deploy", write=True)`，再查 `farm.device_replacement_allowed()`，不过回 403 `SCOPE_FORBIDDEN`。
+- 两个写接口照“接口约定”；写操作走 `tx.command(route, payload, callback)`，照 `device_replacements.py` 的 `_authorize`：`repo.authorize(tx, "deploy", write=True)`，再查 `farm.device_replacement_allowed()`，不过回 403 `SCOPE_FORBIDDEN`。盒子程序不支持时，远程保存和再试一次回 409 `NETWORK_SWITCH_UNSUPPORTED`；报废的盒子回 409 `GATEWAY_REVOKED_IMMUTABLE`。
 - 请求体校验：`wifi_ssid` 1–32 字节（UTF-8），`lte_apn` 最多 100 个字符、只许字母数字和 `._-`；主用或备用用到 WiFi 时必须有名称；`wifi_password_sealed` 解 base64 后 384 字节。存库前把名称转成小写 hex。
 - 公钥从环境变量 `HUAI_FARM_NETWORK_SETTINGS_PUBLIC_KEY_FILE` 读；没配置时 `seal_key` 为 `null`，带新密码的远程保存回 503 `DEPENDENCY_NOT_READY`，只改 4G 的照常。
 - `device_detail.detail`：`settings["network"] = network_settings.view(tx, gateway_id)`；迁移还没执行时（函数不存在）给 `None`，不让盒子页报错。
@@ -517,7 +521,7 @@ def ack(key: bytes, node: str, nonce: str, version: int) -> str
 - Modify: `deploy/farm/nginx-admin-edge-farm-vhost.conf.example`、`deploy/farm/nginx-admin-relay-farm-vhost.conf.example`（各加一条 `network-settings` 的 `location`，照 `camera-plan` 那一条，请求体上限 4k）
 - Modify: `deploy/farm/nginx-farm-route-map.conf.example`（加 `PUT …/collection/gateways/{id}/network-settings` 和 `POST …/network-settings/retries` 两行，照第 315 行）
 - Modify: `deploy/farm/camera-intake.env.example`、`deploy/farm/farm-api.env.example`（各加一个钥匙文件变量，值用占位路径）
-- Modify: `docs/DEPLOYMENT.md`（新章节：装依赖、生成钥匙、环境变量、迁移 157 的备份和回退、nginx 两层、验证办法、没装相机的盒子要先跑 `scripts/camera_upload_key.py`）
+- Modify: `docs/DEPLOYMENT.md`（第 38 章：核对加密库、生成钥匙、环境变量、迁移 157 和 158 的备份和回退、nginx 两层、验证办法、没装相机的盒子要先跑 `scripts/camera_upload_key.py`）
 - Test: `tests/admin/test_farm_deployment_assets.py`（`test_camera_intake_routes_in_both_layers` 加新地址；放行表两行各一条断言）
 
 - [ ] **Step 1：写失败的测试 → Step 2：改文件 → Step 3：测试通过**
@@ -556,7 +560,7 @@ export async function sealPassword(spkiB64: string, gatewayId: string, password:
   - `EXPIRED`：`密码已删除，请重新填写`。`OVERRIDDEN`：`现场改过 WiFi，请重新保存`。
   - 在用备用：`主用 4G 断了，正在用备用 WiFi，12:31 换的`。在用退路：`在用退路：WiFi`。备用没通：副行 `备用 WiFi 没连上：密码不对`。
 - `NETWORK_REASON` 覆盖“接口约定”的全部原因码，文字用大白话（没搜到这个 WiFi、密码不对、没读到 SIM 卡、4G 没有信号、连上了网但连不上平台、试到一半断电了、和相机网口的网段冲突……）。
-- 弹窗用 `DialogForm`、`Segmented`、`Checkbox`、`FormRow`、`TextField`；密码框沿用 `WifiFields` 的遮挡写法。没选中也没当备用的那种网不显示输入框。`reported.wifi_ssid_hex` 和填的名称相同时，密码框占位“已保存，不改就留空”，留空提交 `keep_wifi_password: true`。有新密码时先 `sealPassword` 再提交；`seal_key` 为空时提示“现在不能远程改 WiFi 密码，请用 USB 改”。提交用 `useCommand`；有待处理的版本时用 `useAutoRefresh` 每 10 秒刷新盒子页。权限沿用 `can('CHANGE_WIFI')`。
+- 弹窗用 `DialogForm`、`Segmented`、`Checkbox`、`FormRow`、`TextField`；密码框沿用 `WifiFields` 的遮挡写法。没选中也没当备用的那种网不显示输入框。`reported.wifi_ssid_hex` 和填的名称相同时，密码框占位“已保存，不改就留空”，留空提交 `keep_wifi_password: true`。有新密码时先 `sealPassword` 再提交；`seal_key` 为空时提示“现在不能远程改 WiFi 密码，请用 USB 改”。提交用 `useCommand`；有待处理的版本时用 `useAutoRefresh` 每 10 秒刷新盒子页。权限用 `can('CHANGE_NETWORK')`：“装盒子”和“加盒子”两项都要。上次因为密码没连上的 WiFi，必须重新填密码。
 - `networkProblem` 的 WiFi 规则复用 `boxWifi.ts` 的 `wifiProblem`。
 
 - [ ] **Step 1：写失败的测试**
@@ -583,7 +587,7 @@ writeNetworkSettings(settings: { version: number; primary: 'LTE' | 'WIFI'; backu
 
 - `tryLte` 在盒子上跑的脚本照 `net_link.LteLink` 的顺序，最后解析平台域名并连 443 端口，通了才算 `OK`。
 - `writeNetworkSettings` 照 `writeCameraSettings`：主用那种网先试通（WiFi 用现成的 `tryWifi`）；在盒子上读旧的 `/network_settings.json`，把旧 `current` 放进 `previous`，新设置放进 `current`，`trying` 清空，`config_mark` 重算；写临时文件 → 盒子上核对指纹和 schema → 改名 → 重启。密码只经串口，不读回浏览器。
-- 弹窗里“用 USB 改”的流程：核对插着的是不是这台盒子（沿用 `deviceBoard/BoxWifiDialog.tsx` 的 `isSameBox`、`recognize`，写法照 `BoxCamera.tsx`）→ `saveNetwork(..., via: 'USB')` 拿到版本号 → `writeNetworkSettings`。盒子离线时弹窗直接给这个入口。盒子程序不支持时（`UNSUPPORTED`），仍用原来的 `rewriteWifi`。
+- 弹窗里“用 USB 改”的流程：核对插着的是不是这台盒子（沿用 `deviceBoard/BoxWifiDialog.tsx` 的 `isSameBox`、`recognize`，写法照 `BoxCamera.tsx`）→ `tryNetwork` 在盒子上试通 → `saveNetwork(..., via: 'USB')` 拿到版本号 → `writeNetworkSettings` → 重启。先试通再登记，没试通不顶掉后台上一版。盒子离线时弹窗直接给这个入口。盒子程序不支持时（`UNSUPPORTED`），只改 WiFi 仍用原来的 `rewriteWifi`；要用 4G 就先换程序，见 Task 16。
 
 - [ ] **Step 1：写失败的测试**
   - `test_try_lte_reports_no_sim_and_ok`。
@@ -602,11 +606,11 @@ writeNetworkSettings(settings: { version: number; primary: 'LTE' | 'WIFI'; backu
 - Modify: `src/huahai_iot_admin/app_release_repository.py`、`app_release_api.py`、`permission_routes.py`、`admin-web/src/gatewaySerial.ts`、`admin-web/src/devices/dialogs/BoxNetwork.tsx`、`admin-web/src/test/gatewayDevice.py`
 - Test: 对应的接口、数据库、`gatewaySerial`、弹窗测试
 
-- 数据库只加函数 `admin_rpc.sensor_app_release_files(p_version text) RETURNS jsonb`，返回清单原样字节和全部文件。接口用原地址加 `?files=true`，nginx 不改。内容字段不叫 `body_b64`（会被 `_redact` 删掉）。
+- 数据库加两个函数，不建表：`admin_rpc.sensor_app_release_files(p_version text) RETURNS jsonb` 返回清单原样字节和全部文件；`admin_rpc.sensor_app_deployment_replace(...)` 在盒子离线满 6 小时时顶掉卡住的上一次升级（登记升级的接口带 `replace_pending: true` 才用它），另给函数属主补一项列授权。接口用原地址加 `?files=true`，nginx 不改。内容字段不叫 `body_b64`（会被 `_redact` 删掉）。
 - 权限：同时要 `gateway:create` 和 `gateway:update`，因为写之前要先登记一次升级，后台显示的版本才对得上。
-- `replaceApp(release: { version: string; manifest_raw: string; package_sha256: string; files: ReleaseFile[] }, report: (text: string) => void): Promise<void>`：核对指纹 → 写 `/ed1/usb-app/<指纹>/`，逐个校验、可续传 → 在盒子上用它自己的 `AppSlots.install` 装进备用槽，`fetch` 从临时目录读，时限 180 秒 → 确认 `TRIAL_READY` → `machine.reset()`。构造参数从 `/device_config.py` 取，照 `main.py`。
+- 分成 `copyProgram(release, report)`、`installProgram(release)`、`restart()` 三步：核对指纹 → 写 `/ed1/usb-app/<指纹>/`，逐个校验、可续传 → 在盒子上用它自己的 `AppSlots.install` 装进备用槽，`fetch` 从临时目录读，时限 180 秒 → 确认 `TRIAL_READY` → `machine.reset()`。构造参数从 `/device_config.py` 取，照 `main.py`。
 - 写之前：核对是这台盒子；`/app_slots.py` 指纹不认识就停；已有别的待试版本就停；只清备用槽留下的临时目录，不碰在用的槽。
-- 弹窗：盒子程序不支持联网切换时，“联网方式”的 USB 流程先换程序、再写联网设置，一次重启；有新版可装时也能单独换。
+- 弹窗：盒子程序不支持联网切换时，“联网方式”的 USB 流程依次是：试通 → 传新程序文件 → 后台登记 → 写联网设置 → 装程序 → 只重启一次。先写设置是因为旧程序不看这个文件，新程序第一次开机就能用 4G；有新版可装时也能单独换。
 - 断电：写临时文件或装到一半，旧程序照跑，重连接着做；装好后新程序起不来，盒子自己退回。
 - 测试：换完状态是 `TRIAL_READY` 且身份、凭据、相机设置文件不变；写到一半断电能续；装到一半断电旧程序仍在；插错盒子拒绝；只有一项权限的人拿不到文件（403）。
 
@@ -637,8 +641,8 @@ writeNetworkSettings(settings: { version: number; primary: 'LTE' | 'WIFI'; backu
 ### 盒子程序 2.5.0-ed2（单独问用户后才做）
 
 1. 打包并登记 2.5.0-ed2（`scripts/register_sensor_app_release.py`），调球机的开关继续关着。
-2. 现场那台盒子离线、没有 WiFi。首选：电脑插 USB，打开后台盒子页，在“联网方式”里选 4G；网页先换程序、再写设置，盒子重启后走 4G 上线。
+2. 现场那台盒子离线、没有 WiFi。首选：电脑插 USB，打开后台盒子页，在“联网方式”里选 4G；网页试通 4G、传程序、写设置、装程序，盒子重启后走 4G 上线。步骤见验收文档第 2 节。
 3. 备选：手机开一个和盒子里存的名称、密码都相同的 2.4G 热点，上线后远程升级，再改成 4G。
-4. 装之前先在一台真 ED2 上试一次，含中途断电。
+4. 装之前先在一台真 ED2 上把 `BOX_NETWORK_SWITCH_ACCEPTANCE_20261231.md` 第 1 节过一遍，含中途断电。
 
 **现场验收**（设计稿第 7 节）：改成 4G 后读数和照片正常；故意填错 WiFi 密码能自己退回并显示原因；关掉热点约 5 分钟换到 4G，再打开能换回；试到一半断电能回到原来的网；用 4G 连着平台放一天。4G 和 WiFi 互换因为现场没有 WiFi，用热点来验。
