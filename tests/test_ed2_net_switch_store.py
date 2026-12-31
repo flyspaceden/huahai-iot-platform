@@ -1,10 +1,11 @@
 """ED2 联网设置文件：断电、坏文件、平台给的设置怎么校验。用临时目录当盒子的根目录。"""
 
+import importlib
 import os
 import types
 
 import pytest
-from test_ed2_application import load
+from test_ed2_application import FIRMWARE, load
 
 net_switch = load("net_switch")
 SSID = "示例果园"
@@ -101,6 +102,28 @@ def test_read_error_is_told_apart_from_missing_file(path):
     assert net_switch.load_checked(path) == (EMPTY, True)
     net_switch.save_state(dict(EMPTY, current=CURRENT), path)
     assert net_switch.load_checked(path) == (dict(EMPTY, current=CURRENT), False)
+
+
+@pytest.mark.parametrize("args, broken", [
+    ((2,), False), (("ENOENT",), False),
+    (("No such file or directory",), False), ((), True), (("EIO",), True),
+])
+def test_missing_file_is_known_by_code_or_text(path, args, broken):
+    """盒子的固件有时只给文字，有时什么都不给；和程序槽认的一样。"""
+    def failing(_path):
+        error = OSError()
+        error.args = args
+        raise error
+
+    disk = types.SimpleNamespace(stat=failing, remove=os.remove, rename=os.rename)
+    assert net_switch.load_checked(path, disk) == (EMPTY, broken)
+
+
+def test_compacted_size_stays_within_21_kb(monkeypatch):
+    monkeypatch.syspath_prepend(str(FIRMWARE.parents[1] / "scripts"))
+    builder = importlib.import_module("build_ed1_v2_bundle")
+    raw = (FIRMWARE / "net_switch.py").read_bytes()
+    assert len(builder.compact_application_source(raw)[0]) <= 21504
 
 
 def test_trying_left_over_becomes_power_lost(path):

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 
+from app_slots import _missing
 from control_runtime import hmac_sha256
 
 STATE_PATH = "/network_settings.json"
@@ -184,11 +185,11 @@ def _read_twice(path):
     return _quiet(_read_state, path) or _quiet(_read_state, path)
 
 
-def _missing(path, os_module):
+def _absent(path, os_module):
     try:
         os_module.stat(path)
     except OSError as error:
-        return error.args[0] == 2  # ENOENT；别的错说明不了文件不在
+        return _missing(error)  # 别的错说明不了文件不在
     return False
 
 
@@ -212,7 +213,7 @@ def load_checked(path, os_module=None):
         _quiet(os_module.remove, temporary)  # 没换上的不能用，里面还有密码
     if state is None:
         _quiet(os_module.remove, temporary)
-        return _empty_state(), not _missing(path, os_module)
+        return _empty_state(), not _absent(path, os_module)
     # 这两样只用来报，写法不对就不要了，不能连累整份设置
     item = state["rejected"]
     if not (_keys(item, "version", "reason") and _whole(item["version"], 1, MAX_VERSION)
