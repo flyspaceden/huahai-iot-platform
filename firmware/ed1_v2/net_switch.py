@@ -179,14 +179,32 @@ def _read_state(path):
     return state if _good_state(state) else None
 
 
+def _read_twice(path):
+    """偶尔一次读错不算数。"""
+    return _quiet(_read_state, path) or _quiet(_read_state, path)
+
+
+def _missing(path, os_module):
+    try:
+        os_module.stat(path)
+    except OSError as error:
+        return error.args[0] == 2  # ENOENT；别的错说明不了文件不在
+    return False
+
+
 def load_state(path=STATE_PATH, os_module=None):
     """不抛错；读不出来就回空状态。"""
+    return load_checked(path, os_module)[0]
+
+
+def load_checked(path, os_module=None):
+    """回 (状态, 坏没坏)；坏 = 文件在却读不出，这时状态是空的，不能拿它盖掉文件。"""
     os_module = os_module or os
     temporary = path + ".tmp"
-    state = _quiet(_read_state, path)
+    state = _read_twice(path)
     if state is None:
         # 改名时断电，正式文件可能没了或坏了，内容都在临时文件里
-        state = _quiet(_read_state, temporary)
+        state = _read_twice(temporary)
         if state is not None:
             _quiet(os_module.remove, path)
             _quiet(os_module.rename, temporary, path)  # 没改成就下次开机再改
@@ -194,7 +212,7 @@ def load_state(path=STATE_PATH, os_module=None):
         _quiet(os_module.remove, temporary)  # 没换上的不能用，里面还有密码
     if state is None:
         _quiet(os_module.remove, temporary)
-        return _empty_state()
+        return _empty_state(), not _missing(path, os_module)
     # 这两样只用来报，写法不对就不要了，不能连累整份设置
     item = state["rejected"]
     if not (_keys(item, "version", "reason") and _whole(item["version"], 1, MAX_VERSION)
@@ -207,7 +225,7 @@ def load_state(path=STATE_PATH, os_module=None):
     item = state["last_switch"]
     if not (_keys(item, "at", "reason", "from", "to") and item["reason"] in SWITCH_REASONS):
         state["last_switch"] = None
-    return state
+    return state, False
 
 
 def save_state(state, path=STATE_PATH, os_module=None):
@@ -231,7 +249,7 @@ def save_state(state, path=STATE_PATH, os_module=None):
         raise
 
 
-def _entries(settings, roles):
+def _entries(settings, roles=(PRIMARY, BACKUP)):
     """一份设置 -> [(角色, 哪种网, 连接参数)]，主用在前；没填的跳过。"""
     if settings is None:
         return []
@@ -276,7 +294,8 @@ class Switch:
         slots = _quiet(lambda: app.app_slots.state()) or {}
         pending = slots.get("pending_package_sha256")
         self._app = pending or slots.get("active_package_sha256")
-        self._old_app = slots.get("active_slot" if pending else "previous_slot") is not None
+        # 设置文件坏了就读不到 app_ok，分不清是不是新程序：不退回，只轮流试网
+        self._old_app = not broken and slots.get("active_slot" if pending else "previous_slot") is not None
         self._roll_due, self._rolls = APP_PROBATION_MS, 0  # 下次什么时候退、退过几次
         if self._app == state["app_ok"]:
             self._app, self._old_app = None, False
@@ -288,7 +307,7 @@ class Switch:
         self._mark()
         self.link = runtime.link = links[WIFI]  # 开机时旧流程连的是装机 WiFi
         home = (LEGACY, WIFI, legacy_settings(config)["wifi"])
-        own = _entries(state["current"], (PRIMARY, BACKUP))
+        own = _entries(state["current"])
         self._broken = None if own or not broken else home  # 文件坏了时原来的装机 WiFi
         self._entry = own[0] if own else home
         self.role = self._entry[0]
@@ -300,7 +319,7 @@ class Switch:
         return self.role == LEGACY and self._phase == _RUN
 
     def _own(self):
-        own = _entries(self.state["current"], (PRIMARY, BACKUP))
+        own = _entries(self.state["current"])
         return own or ([self._broken] if self._broken else [])
 
     def _ticks(self):
@@ -367,11 +386,16 @@ class Switch:
         if self._trial is not None:
             # 试的时候先把“断电了”写进文件，断电后读到的就是它；内存里不写，免得报给平台
             state = dict(state, rejected={"version": state["trying"]["version"], "reason": "POWER_LOST"})
+        self._write(state)  # 存不进去也照常换网，内存里的为准，下次报状态时再存
+
+    def _write(self, state):
         try:
             save_state(state, STATE_PATH)
             self._unsaved = False
-        except Exception:
-            self._unsaved = True  # 存不进去也照常换网，内存里的为准，下次报状态时再存
+        except Exception as error:
+            self.error = type(error).__name__
+            self._unsaved = True
+        return not self._unsaved
 
     def _utc_ms(self):
         from application import utc_ms
@@ -710,7 +734,7 @@ class Switch:
     def _begin_trial(self):
         self._home = self._entry
         self._old_backup, self._backup = self._backup, (None, None)
-        entries = _entries(self.state["trying"], (PRIMARY, BACKUP))
+        entries = _entries(self.state["trying"])
         self._trial = entries[:1]
         if len(entries) > 1:
             if entries[1][1:] == self._home[1:] and self.reachable():
@@ -773,13 +797,9 @@ class Switch:
                      rejected=None, config_mark=config_wifi_mark(self.config))
         if self._home[1:] != self._entry[1:]:
             self._count(state, self._home[1], self._entry[1], "SETTINGS_APPLIED")
-        try:
-            save_state(state, STATE_PATH)
-        except Exception as error:
-            self.error = type(error).__name__
+        if not self._write(state):
             return False
         self.state.update(state)
-        self._unsaved = False
         self._broken = self.override = None
         return True
 
@@ -802,8 +822,8 @@ class Switch:
     def _last_resort(self, own):
         """主用、备用、上一版、装机 WiFi；一样的只试一次。设置文件坏了时加一个空接入点的 4G。"""
         result = list(own)
-        others = (_entries(self.state["previous"], (FALLBACK, FALLBACK))
-                  + _entries(legacy_settings(self.config), (FALLBACK,)))
+        roles = FALLBACK, FALLBACK
+        others = _entries(self.state["previous"], roles) + _entries(legacy_settings(self.config), roles)
         if self._broken:
             others.append((FALLBACK, LTE, {"apn": ""}))
         for entry in others:
@@ -819,9 +839,7 @@ def attach(runtime, app, machine=None):
     if machine is None:
         import machine  # noqa: PLC0415 - 只在盒子上
     clock, config = runtime.clock, runtime.config
-    state = load_state(STATE_PATH)
-    # 读完再看：能用的临时文件这时已经换上去了
-    broken = bool(_quiet(os.stat, STATE_PATH)) and _quiet(_read_state, STATE_PATH) is None
+    state, broken = load_checked(STATE_PATH)
     override = None
     mark = config_wifi_mark(config)
     if state["current"] is not None and state["config_mark"] not in (None, mark):

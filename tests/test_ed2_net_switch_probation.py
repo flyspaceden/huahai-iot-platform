@@ -41,8 +41,8 @@ class Slots:
 
 @pytest.fixture
 def upgraded(tmp_path, monkeypatch):
-    def build(current, good, app_ok=OLD_APP, previous=None, **slots):
-        box = Rig(tmp_path, monkeypatch, current, good, previous, app_ok=app_ok,
+    def build(current, good, app_ok=OLD_APP, previous=None, broken=False, **slots):
+        box = Rig(tmp_path, monkeypatch, current, good, previous, app_ok=app_ok, broken=broken,
                   slots=lambda box: Slots(box, **slots))
         box.app.scheduler.roll_back = box.app.app_slots.roll_back
         return box
@@ -131,6 +131,16 @@ def test_contact_between_rollback_tries_keeps_new_app(upgraded):
     box.good.append(SIM)
     box.run(2 * HOUR)
     assert names(box) == ["roll_back"] and box.switch.state["app_ok"] == NEW_APP
+
+
+def test_unreadable_settings_file_never_rolls_back(upgraded):
+    """读不到 app_ok，分不清是不是新程序；退回只认 WiFi 的旧程序，只有 4G 的现场就再也连不上。"""
+    box = upgraded(None, [], app_ok=None, broken=True).run(3 * HOUR)
+    assert names(box) == [] and ("LTE", "") in box.starts()
+    box.good.append(SIM)
+    box.run(35 * MINUTE)
+    # 连上过就记着，等新设置存盘时一起写进去
+    assert box.app.client is not None and box.switch.state["app_ok"] == NEW_APP
 
 
 def test_power_cycle_during_probation_restarts_timer(upgraded):

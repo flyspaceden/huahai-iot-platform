@@ -88,6 +88,21 @@ def test_whole_temporary_file_is_used_when_settings_file_is_broken(path):
     assert net_switch.load_state(path) == EMPTY and not os.path.exists(path + ".tmp")
 
 
+def test_read_error_is_told_apart_from_missing_file(path):
+    assert net_switch.load_checked(path) == (EMPTY, False)
+
+    def failing(_path):
+        raise OSError(5)
+
+    # 文件在不在都看不出来时，不能当成没有
+    disk = types.SimpleNamespace(stat=failing, remove=os.remove, rename=os.rename)
+    assert net_switch.load_checked(path, disk) == (EMPTY, True)
+    write(path, "{")
+    assert net_switch.load_checked(path) == (EMPTY, True)
+    net_switch.save_state(dict(EMPTY, current=CURRENT), path)
+    assert net_switch.load_checked(path) == (dict(EMPTY, current=CURRENT), False)
+
+
 def test_trying_left_over_becomes_power_lost(path):
     lost = {"version": 4, "reason": "POWER_LOST"}
     net_switch.save_state(dict(EMPTY, current=CURRENT, trying=dict(CURRENT, version=4), rejected=lost), path)

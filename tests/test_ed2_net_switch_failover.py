@@ -510,6 +510,31 @@ def test_whole_box_with_unreadable_file_reaches_platform_by_lte(tmp_path, monkey
         assert handle.read() == "{"  # 换成空的，重启后就不知道要试 4G 了
 
 
+@pytest.mark.parametrize("failures", [1, 2])
+def test_read_error_at_boot_never_overwrites_good_file(tmp_path, monkeypatch, path, failures):
+    store(path, current=plan("WIFI", wifi=HOME))
+    with open(path, "rb") as handle:
+        before = handle.read()
+    box, real, calls = make_box(tmp_path, monkeypatch), net_switch._read_state, []
+
+    def read(name):
+        calls.append(name)
+        if len(calls) <= failures:
+            raise OSError(5)
+        return real(name)
+
+    monkeypatch.setattr(net_switch, "_read_state", read)
+    box.boot().run_until(15 * MINUTE)
+    switch = box.app.scheduler.net
+    assert switch.role == ("PRIMARY" if failures == 1 else "LEGACY") and box.app.client is not None
+    if failures == 1:
+        assert net_switch.load_state(path)["current"] == plan("WIFI", wifi=HOME)
+    else:  # 这次按装机 WiFi 连，好文件留给下次开机
+        switch._save()
+        with open(path, "rb") as handle:
+            assert handle.read() == before
+
+
 def test_waits_at_most_15_minutes_for_camera(rig):
     box = on_backup(rig)
     box.good.append(SIM)
