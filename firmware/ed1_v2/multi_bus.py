@@ -13,6 +13,7 @@ NET_RETRY_MS = 5 * 60000
 NET_ROLL_BACK_AT = 3  # 离线时连着几次接不上就退回上一版
 NET_REBOOT_AT = 13  # 第 13 次离第 1 次正好 1 小时；次数重启后从头数，所以两次重启至少隔 1 小时
 NET_SLOW_MS = 300  # 联网这一步花得比这久，这一轮就不拍照，探头少等
+NET_SKIPS = 3  # 最多连着几轮不拍照
 _PORT_FAILED = "UART_CONFIGURATION_FAILED"
 
 
@@ -44,6 +45,7 @@ class SerialGroup:
         self.app = None  # Application；主程序建好后填进来
         self._net_due = None  # 下次再接的时刻；None = 马上接
         self._net_failures = 0  # 离线期间连着几次没接上
+        self._net_skips = 0  # 连着几轮没走相机了
         self._net_online = False  # 这次开机连上过平台
         self.net = None  # net_switch.Switch；接不上时是 None，联网照旧由 runtime 管
         self.net_error = None
@@ -171,7 +173,10 @@ class SerialGroup:
             started = self._clock.ticks_ms()
             self._net_step(now_ms)  # 读探头出错也照样管联网
             slow = self._clock.ticks_diff(self._clock.ticks_ms(), started) > NET_SLOW_MS
-        if not slow:
+        if slow and self._net_skips < NET_SKIPS:
+            self._net_skips += 1
+        else:
+            self._net_skips = 0
             self._camera_step(now_ms)
         return events
 
@@ -203,7 +208,8 @@ class SerialGroup:
 
             # 上次导入到一半内存不够，可能留下半个模块，不清掉再试也没用
             for name, last in (("net_link", "LteLink"), ("net_switch", "attach")):
-                if not hasattr(sys.modules.get(name), last):
+                module = sys.modules.get(name)
+                if module is not None and not hasattr(module, last):
                     sys.modules.pop(name, None)
             gc.collect()
         try:
@@ -223,13 +229,20 @@ class SerialGroup:
     def _net_give_up(self):
         """改用别的网的盒子，接不上就一直离线：没连上过的新程序退回，别的整机重启。
 
-        设置文件没有或坏了，联网本来就归原来的程序管，只重试。
+        设置文件没有或坏了，或者用的就是装机 WiFi：联网本来就归原来的程序管，连不上多半是路由器断网，
+        退回、重启都没用，只重试。连上过平台的盒子都有这个文件，不能只看文件在不在。
         """
         if self._net_failures != NET_ROLL_BACK_AT and self._net_failures < NET_REBOOT_AT:
             return
         saved = self._net_saved()
-        if saved is None:
+        current = saved and saved.get("current")
+        if not current:
             return
+        config = getattr(self._runtime, "config", None)
+        home = {"ssid": getattr(config, "WIFI_SSID", None),
+                "password": getattr(config, "WIFI_PASSWORD", None)}
+        if current["primary"] == "WIFI" and not current["backup"] and current["wifi"] == home:
+            return  # 密码也要比：平台改过密码的，原来的程序连不上
         if self._net_failures == NET_ROLL_BACK_AT:
             state = self.app.app_slots.state()
             running = state["pending_package_sha256"] or state["active_package_sha256"]

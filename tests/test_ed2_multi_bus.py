@@ -478,14 +478,20 @@ def test_net_switch_steps_even_when_port_read_fails(monkeypatch):
     assert steps == [0]
 
 
+HOME = {"ssid": "示例果园", "password": "example-pass"}  # 装机时写进 /device_config.py 的
+ON_LTE = {"version": 3, "primary": "LTE", "backup": False, "lte": {"apn": ""}, "wifi": None}
+ON_HOME = {"version": 3, "primary": "WIFI", "backup": False, "lte": None, "wifi": HOME}
+
+
 class NetBox:
     """接不上联网切换的盒子；run(分钟) 按每半分钟一步往前走。"""
 
-    def __init__(self, monkeypatch, tmp_path, state=None, app_ok=None, previous="A", healthy=True):
+    def __init__(self, monkeypatch, tmp_path, state=None, app_ok=None, previous="A", healthy=True,
+                 current=ON_LTE):
         self.path = tmp_path / "network_settings.json"
         monkeypatch.setattr(multi_bus, "NET_STATE", str(self.path))
         if state is None:
-            state = json.dumps({"schema": "HH-NETWORK-STATE-v1", "app_ok": app_ok})
+            state = json.dumps({"schema": "HH-NETWORK-STATE-v1", "current": current, "app_ok": app_ok})
         if state:
             self.path.write_text(state)
         self.attempts, self.reboots, self.broken = [], [], True
@@ -493,6 +499,7 @@ class NetBox:
             "status": "HEALTHY" if healthy else "TRIAL_BOOT", "active_package_sha256": "new",
             "pending_package_sha256": None, "previous_slot": previous})
         self.group, self.runtime, _order = net_rig(monkeypatch, self.attach)
+        self.runtime.config = types.SimpleNamespace(WIFI_SSID=HOME["ssid"], WIFI_PASSWORD=HOME["password"])
         self.clock = self.group._clock
         self.rolled = []
         monkeypatch.setattr(self.group, "roll_back", self.roll_back)
@@ -554,6 +561,25 @@ def test_box_without_usable_net_settings_only_retries(monkeypatch, tmp_path, sta
     assert len(box.attempts) == 26 and box.rolled == [] and box.reboots == []
 
 
+@pytest.mark.parametrize("current", [None, ON_HOME])
+@pytest.mark.parametrize("app_ok", ["old", "new"])
+def test_box_on_its_installed_wifi_only_retries(monkeypatch, tmp_path, current, app_ok):
+    box = NetBox(monkeypatch, tmp_path, app_ok=app_ok, current=current)
+    box.run(130)  # 路由器断网：退回或重启都救不了，还会丢时钟
+    assert len(box.attempts) == 26 and box.rolled == [] and box.reboots == []
+
+
+@pytest.mark.parametrize("change", [
+    {"primary": "LTE", "backup": True, "lte": {"apn": ""}}, {"backup": True, "lte": {"apn": ""}},
+    {"wifi": {"ssid": "example-2", "password": "example-pass"}},
+    {"wifi": {"ssid": HOME["ssid"], "password": "example-new"}},
+])
+def test_box_with_other_network_settings_is_rolled_back(monkeypatch, tmp_path, change):
+    box = NetBox(monkeypatch, tmp_path, app_ok="old", current=dict(ON_HOME, **change))
+    box.run(11)
+    assert box.rolled == [10]
+
+
 def test_settings_left_in_temporary_file_still_count(monkeypatch, tmp_path):
     box = NetBox(monkeypatch, tmp_path, app_ok="old")
     box.path.rename(str(box.path) + ".tmp")
@@ -582,6 +608,15 @@ def test_camera_waits_when_net_step_was_slow(monkeypatch):
     assert order == []
     group.step(6000)
     assert order == ["camera"]
+
+
+def test_camera_skips_at_most_three_rounds(monkeypatch):
+    group, _runtime, order = net_rig(monkeypatch, lambda *_: types.SimpleNamespace(
+        step=lambda _now: order.append("net") or group._clock.sleep_ms(6000)))
+    group.app = types.SimpleNamespace(capabilities={}, client=None)
+    for _ in range(8):
+        group.step(group._clock.tick)
+    assert order == (["net"] * 4 + ["camera"]) * 2
 
 
 def test_half_imported_net_switch_is_imported_again(monkeypatch, tmp_path):
