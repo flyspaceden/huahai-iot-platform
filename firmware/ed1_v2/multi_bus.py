@@ -8,6 +8,11 @@ net_error、camera_error，不往外抛。
 
 REOPEN_INTERVAL_MS = 30000
 CAMERA_SETTINGS = "/camera_settings.json"  # 没有这个文件 = 没装相机，连相机模块都不导入
+NET_STATE = "/network_settings.json"  # 和 net_switch.STATE_PATH 一样；那边导入不了时也要能读
+NET_RETRY_MS = 5 * 60000
+NET_ROLL_BACK_AT = 3  # 离线时连着几次接不上就退回上一版
+NET_REBOOT_AT = 13  # 第 13 次离第 1 次正好 1 小时；次数重启后从头数，所以两次重启至少隔 1 小时
+NET_SLOW_MS = 300  # 联网这一步花得比这久，这一轮就不拍照，探头少等
 _PORT_FAILED = "UART_CONFIGURATION_FAILED"
 
 
@@ -37,7 +42,9 @@ class SerialGroup:
         self.camera = None  # CameraWorker；没有设置文件、没装相机模块或建不起来时是 None
         self.camera_error = None
         self.app = None  # Application；主程序建好后填进来
-        self._net_tried = False
+        self._net_due = None  # 下次再接的时刻；None = 马上接
+        self._net_failures = 0  # 离线期间连着几次没接上
+        self._net_online = False  # 这次开机连上过平台
         self.net = None  # net_switch.Switch；接不上时是 None，联网照旧由 runtime 管
         self.net_error = None
         self._names = [name for name, _uart in ports]
@@ -161,24 +168,89 @@ class SerialGroup:
             else:
                 events = self._schedulers[index].step(now_ms)
         finally:
+            started = self._clock.ticks_ms()
             self._net_step(now_ms)  # 读探头出错也照样管联网
-        self._camera_step(now_ms)
+            slow = self._clock.ticks_diff(self._clock.ticks_ms(), started) > NET_SLOW_MS
+        if not slow:
+            self._camera_step(now_ms)
         return events
 
     def _net_step(self, now_ms):
-        """联网切换走一小步。第一次才接；接不上就不再试。任何错都不往外抛。"""
+        """联网切换走一小步；没接上就先接。任何错都不往外抛。"""
         try:
-            if self.app is not None and not self._net_tried:
-                self._net_tried = True
-                import net_switch
-
-                self.net = net_switch.attach(self._runtime, self.app)
-                self.app.capabilities["network_switch_v1"] = True
+            if self.net is None and self.app is not None:
+                self._net_attach()
             if self.net is not None:
                 self.net.step(now_ms)
         except Exception as error:
-            # 不用 str(error)：不能把 WiFi 密码带进状态
-            self.net_error = type(error).__name__
+            self._net_failed(error)
+
+    def _net_failed(self, error):
+        # 不用 str(error)：不能把 WiFi 密码带进状态
+        self.net_error = type(error).__name__
+        self.app.capabilities["network_error"] = self.net_error
+
+    def _net_attach(self):
+        app, clock = self.app, self._clock
+        if getattr(app, "client", None) is not None and app.clock_trusted:
+            self._net_online = True
+            self._net_failures = 0  # 原来的办法连得上，不用退也不用重启
+        if self._net_due is not None:
+            if clock.ticks_diff(clock.ticks_ms(), self._net_due) < 0:
+                return
+            import gc
+            import sys
+
+            # 上次导入到一半内存不够，可能留下半个模块，不清掉再试也没用
+            for name, last in (("net_link", "LteLink"), ("net_switch", "attach")):
+                if not hasattr(sys.modules.get(name), last):
+                    sys.modules.pop(name, None)
+            gc.collect()
+        try:
+            import net_switch
+
+            self.net = net_switch.attach(self._runtime, app)
+        except Exception as error:
+            self._net_failed(error)
+            self._net_due = self._schedulers[0]._later(clock.ticks_ms(), NET_RETRY_MS)
+            self._net_failures += 1
+            self._net_give_up()
+            return
+        self.net_error = None
+        app.capabilities.pop("network_error", None)
+        app.capabilities["network_switch_v1"] = True
+
+    def _net_give_up(self):
+        """改用别的网的盒子，接不上就一直离线：没连上过的新程序退回，别的整机重启。
+
+        设置文件没有或坏了，联网本来就归原来的程序管，只重试。
+        """
+        if self._net_failures != NET_ROLL_BACK_AT and self._net_failures < NET_REBOOT_AT:
+            return
+        saved = self._net_saved()
+        if saved is None:
+            return
+        if self._net_failures == NET_ROLL_BACK_AT:
+            state = self.app.app_slots.state()
+            running = state["pending_package_sha256"] or state["active_package_sha256"]
+            if not self._net_online and saved.get("app_ok") != running:
+                self.roll_back()
+        else:
+            self._net_failures = 1  # 万一没重启成，也再等 1 小时
+            self.app.reboot_callback()
+
+    def _net_saved(self):
+        import json
+
+        for path in (NET_STATE, NET_STATE + ".tmp"):  # 改名时断电，内容可能只在临时文件里
+            try:
+                with open(path, "rb") as handle:
+                    saved = json.loads(handle.read().decode())
+                if saved["schema"] == "HH-NETWORK-STATE-v1":
+                    return saved
+            except Exception:
+                pass
+        return None
 
     def roll_back(self):
         """退回上一版程序并重启。退不了回 False，状态不动。

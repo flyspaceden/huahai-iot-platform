@@ -1,6 +1,7 @@
 """ED2 两路 485 管理：用真的 SerialScheduler 和假串口。"""
 
 import importlib.util
+import json
 import sys
 import types
 from pathlib import Path
@@ -446,11 +447,12 @@ def test_net_switch_error_does_not_stop_sensors(monkeypatch):
         raise OSError(5)
 
     group, _runtime, order = net_rig(monkeypatch, broken_attach)
-    group.app = types.SimpleNamespace(capabilities={})
+    group.app = types.SimpleNamespace(capabilities={}, client=None)
     for tick in (0, 0, 5000, 5000):
         assert len(group.step(tick)) == 1
     assert calls == [1] and group.net is None and group.net_error == "OSError"
-    assert group.app.capabilities == {} and order == ["camera"] * 4  # 没接上就不说支持
+    # 没接上就不说支持，只报是哪种错
+    assert group.app.capabilities == {"network_error": "OSError"} and order == ["camera"] * 4
 
     def broken_step(_now):
         raise ValueError
@@ -474,3 +476,122 @@ def test_net_switch_steps_even_when_port_read_fails(monkeypatch):
     with pytest.raises(OSError):
         group.step(0)
     assert steps == [0]
+
+
+class NetBox:
+    """接不上联网切换的盒子；run(分钟) 按每半分钟一步往前走。"""
+
+    def __init__(self, monkeypatch, tmp_path, state=None, app_ok=None, previous="A", healthy=True):
+        self.path = tmp_path / "network_settings.json"
+        monkeypatch.setattr(multi_bus, "NET_STATE", str(self.path))
+        if state is None:
+            state = json.dumps({"schema": "HH-NETWORK-STATE-v1", "app_ok": app_ok})
+        if state:
+            self.path.write_text(state)
+        self.attempts, self.reboots, self.broken = [], [], True
+        self.slots = types.SimpleNamespace(state=lambda: {
+            "status": "HEALTHY" if healthy else "TRIAL_BOOT", "active_package_sha256": "new",
+            "pending_package_sha256": None, "previous_slot": previous})
+        self.group, self.runtime, _order = net_rig(monkeypatch, self.attach)
+        self.clock = self.group._clock
+        self.rolled = []
+        monkeypatch.setattr(self.group, "roll_back", self.roll_back)
+        self.group.app = self.app = types.SimpleNamespace(
+            capabilities={}, client=None, clock_trusted=True, app_slots=self.slots,
+            reboot_callback=lambda: self.reboots.append(self.minutes()))
+
+    def minutes(self):
+        return round(self.clock.tick / 60000)  # 读探头也要花几毫秒
+
+    def attach(self, _runtime, _app):
+        self.attempts.append(self.minutes())
+        if self.broken:
+            raise MemoryError
+        return types.SimpleNamespace(step=lambda _now: None)
+
+    def roll_back(self):
+        self.rolled.append(self.minutes())
+        return self.slots.state()["previous_slot"] is not None
+
+    def run(self, minutes):
+        for _ in range(minutes * 2):
+            self.group.step(self.clock.tick)
+            self.clock.tick += 30000
+
+
+def test_net_switch_attach_is_retried_every_five_minutes(monkeypatch, tmp_path):
+    box = NetBox(monkeypatch, tmp_path, state="")
+    box.run(9)
+    assert box.attempts == [0, 5] and box.app.capabilities == {"network_error": "MemoryError"}
+    box.broken = False
+    box.run(10)
+    assert box.attempts == [0, 5, 10] and box.group.net is not None and box.group.net_error is None
+    assert box.app.capabilities == {"network_switch_v1": True}
+
+
+def test_new_program_that_never_got_online_is_rolled_back(monkeypatch, tmp_path):
+    box = NetBox(monkeypatch, tmp_path, app_ok="old")
+    box.run(11)
+    assert box.rolled == [10] and box.reboots == []
+
+
+def test_proven_or_only_program_reboots_at_most_once_an_hour(monkeypatch, tmp_path):
+    proven = NetBox(monkeypatch, tmp_path, app_ok="new")
+    proven.run(59)
+    assert proven.rolled == [] and proven.reboots == []
+    proven.run(3)
+    assert proven.reboots == [60]  # 重启后从头计时，所以两次至少隔 1 小时
+
+    only = NetBox(monkeypatch, tmp_path, app_ok="old", previous=None)
+    only.run(62)
+    assert only.rolled == [10] and only.reboots == [60]
+
+
+@pytest.mark.parametrize("state", ["", "{torn", "[]", '{"schema": "other"}'])
+def test_box_without_usable_net_settings_only_retries(monkeypatch, tmp_path, state):
+    box = NetBox(monkeypatch, tmp_path, state=state)
+    box.run(130)
+    assert len(box.attempts) == 26 and box.rolled == [] and box.reboots == []
+
+
+def test_settings_left_in_temporary_file_still_count(monkeypatch, tmp_path):
+    box = NetBox(monkeypatch, tmp_path, app_ok="old")
+    box.path.rename(str(box.path) + ".tmp")
+    box.run(11)
+    assert box.rolled == [10]
+
+
+def test_online_box_is_not_rolled_back_or_rebooted(monkeypatch, tmp_path):
+    box = NetBox(monkeypatch, tmp_path, app_ok="old")
+    box.app.client = object()
+    box.run(130)
+    assert len(box.attempts) == 26 and box.rolled == [] and box.reboots == []
+    box.app.client = None  # 断了：这版连上过，不退；断满 1 小时才重启
+    box.run(50)
+    assert box.reboots == []
+    box.run(20)
+    assert box.rolled == [] and len(box.reboots) == 1
+
+
+def test_camera_waits_when_net_step_was_slow(monkeypatch):
+    spent = [6000, 5]
+    group, _runtime, order = net_rig(monkeypatch, lambda *_: types.SimpleNamespace(
+        step=lambda _now: group._clock.sleep_ms(spent.pop(0))))
+    group.app = types.SimpleNamespace(capabilities={}, client=None)
+    group.step(0)
+    assert order == []
+    group.step(6000)
+    assert order == ["camera"]
+
+
+def test_half_imported_net_switch_is_imported_again(monkeypatch, tmp_path):
+    box = NetBox(monkeypatch, tmp_path, state="")
+    box.broken = False
+    whole = sys.modules["net_switch"]
+    monkeypatch.setitem(sys.modules, "net_switch", types.ModuleType("net_switch"))
+    box.run(1)
+    assert box.group.net_error == "AttributeError"
+    (tmp_path / "net_switch.py").write_text("attach = None")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    box.run(5)
+    assert sys.modules["net_switch"].attach is None and sys.modules["net_switch"] is not whole
