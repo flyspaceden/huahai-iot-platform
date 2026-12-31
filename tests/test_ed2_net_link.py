@@ -176,11 +176,19 @@ def test_lte_lost_link_still_gets_three_full_rounds():
     assert box.count("connect_unb") == 3
 
 
-@pytest.mark.parametrize("fault,reason", [("card", "LTE_NO_SIM"), ("works", "LTE_CONNECT_FAILED")])
-def test_lte_presses_key_again_after_failed_start(fault, reason):
+def broken(*_args):
+    raise OSError(5)
+
+
+@pytest.mark.parametrize("fault,bad,reason,levels", [
+    ("card", None, "LTE_NO_SIM", [0, 1, 0]),
+    ("active", broken, "LTE_CONNECT_FAILED", [0, 1, 0]),
+    ("works", False, "LTE_CONNECT_FAILED", []),  # 读到过卡号，模块开着，再按会把它关掉
+])
+def test_lte_presses_key_again_only_if_card_never_read(fault, bad, reason, levels):
     box = Modem()
     good = getattr(box.lte, fault)
-    setattr(box.lte, fault, None)
+    setattr(box.lte, fault, bad)
     box.link.start({"apn": ""})
     assert box.run(limit=600000) == reason
     box.link.stop()
@@ -188,7 +196,7 @@ def test_lte_presses_key_again_after_failed_start(fault, reason):
     box.key.clear()
     box.link.start({"apn": ""})
     assert box.run() == "UP"
-    assert [level for _at, level in box.key] == [0, 1, 0]
+    assert [level for _at, level in box.key] == levels
     assert box.count("LTE") == 1
 
 

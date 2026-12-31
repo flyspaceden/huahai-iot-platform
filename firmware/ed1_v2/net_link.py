@@ -123,6 +123,7 @@ class LteLink(_Link):
         self._network = network
         self._machine = machine
         self._pressed = False  # 开机脚按过、不用再按
+        self._read = False  # 这次 start 后读到过卡号，说明模块开着
         self._closed = None  # 上次关 4G 的时刻
         self._apn = ""
         self._round = 0
@@ -150,6 +151,7 @@ class LteLink(_Link):
     def start(self, settings):
         self._apn = settings["apn"]
         self._round = 0
+        self._read = False
         if not self._pressed:
             self._go(_POWER)
         else:
@@ -196,6 +198,7 @@ class LteLink(_Link):
         elif step == _SIM:
             card = self._quiet("iccid")
             if card and len(str(card)) > 8:
+                self._read = True
                 self._enter(_SIGNAL)
             else:
                 self._read_again(_SIM, SIM_MS, "LTE_NO_SIM")
@@ -226,9 +229,8 @@ class LteLink(_Link):
 
     def _fail(self, reason):
         self._step = reason
-        if reason != "LTE_NO_SIGNAL":
-            # 程序重启但没断电时，开机那一按可能反而把模块关了；下次再按一次救回来
-            self._pressed = False
+        # 程序重启但没断电时，开机那一按可能反而把模块关了：一直没读到卡号，下次再按一次救回来
+        self._pressed = self._read
 
     def _read_again(self, step, limit, reason):
         if self._passed(self._since, limit):
