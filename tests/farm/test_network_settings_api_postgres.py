@@ -86,6 +86,21 @@ def box_reports(b, gateway, **values):
         ).fetchone()[0]
 
 
+def ready(b):
+    """能远程改联网方式的盒子：ED2，最近一次开机报过这个能力，也来报过状态。"""
+    gateway = b.add(hardware="ED2-V1")
+    node = "g143-" + gateway
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("INSERT INTO iot.sensor_control_hello_events(gateway_id,node_id,control_epoch,boot_nonce,"
+                  "boot_id,capabilities,received_at) VALUES(%s,%s,1,'boot','boot',%s,clock_timestamp())",
+                  (gateway, node, Jsonb({"network_switch_v1": True})))
+        c.execute("INSERT INTO iot.sensor_control_state(gateway_id,node_id,control_epoch,current_boot_nonce,"
+                  "boot_id,last_hello_at) VALUES(%s,%s,1,'boot','boot',now())", (gateway, node))
+    box_reports(b, gateway)
+    return gateway
+
+
 def refused(response, code, status):
     assert response.status_code == status, response.text
     assert response.json()["error"]["reason_code"] == code
@@ -96,14 +111,14 @@ def stored(b, gateway):
 
 
 def test_save_then_view_shows_pending(b, keys):
-    gateway, key = b.add(), str(uuid4())
+    gateway, key = ready(b), str(uuid4())
     body = {"wifi_password_sealed": sealed(keys, gateway), "lte_apn": "cmnet"}
     saved = data(save(b, gateway, key=key, **body))
     assert set(saved) == {"support", "seal_key", "desired", "reported"}
     desired = saved["desired"]
     assert (desired["status"], desired["primary"], desired["backup"]) == ("PENDING", "LTE", True)
     assert desired["version"] == stored(b, gateway)["version"] and desired["lte_apn"] == "cmnet"
-    assert desired["updated_by_name"] and saved["reported"] is None
+    assert saved["support"] == "READY" and desired["updated_by_name"] and saved["reported"]["link"] == "WIFI"
     assert page(b, gateway)["settings"]["network"] == saved
     # 同一条命令重发：不再存一版；内容换了不收
     assert data(save(b, gateway, key=key, **body)) == saved
@@ -113,21 +128,34 @@ def test_save_then_view_shows_pending(b, keys):
     assert open_sealed(keys[0], UUID(gateway), base64.b64decode(wifi["wifi_password_sealed"])) == PASSWORD
 
 
-def test_usb_save_works_on_a_box_that_does_not_support_it_yet(b, monkeypatch):
-    monkeypatch.delenv(network_settings.KEY_FILE, raising=False)
-    gateway = b.add()
+def test_unsupported_box_only_takes_usb_save(b, keys):
+    gateway, key = b.add(), str(uuid4())
+    for response in (
+        save(b, gateway, key=key, wifi_password_sealed=sealed(keys, gateway)),
+        save(b, gateway, backup=False, wifi_ssid=None),
+        retry(b, gateway),
+    ):
+        refused(response, "NETWORK_SWITCH_UNSUPPORTED", 409)
+        assert response.json()["error"]["message"] == "这台盒子的程序还不支持，请先升级或用 USB 改"
+    for table in ("gateway_network_settings", "gateway_network_events"):
+        assert b.sql(f"SELECT 1 FROM farm.{table} WHERE gateway_id=%s", (gateway,)) == []
+    assert b.sql("SELECT 1 FROM farm.command_receipts WHERE client_command_id=%s", (key,)) == []
     saved = data(save(b, gateway, via="USB"))
-    assert saved["support"] == "UNSUPPORTED" and saved["seal_key"] is None
+    assert saved["support"] == "UNSUPPORTED"
     assert (saved["desired"]["via"], saved["desired"]["status"]) == ("USB", "PENDING")
-    # 没配钥匙：带新密码的远程保存不收，只用 4G 的照常
+
+
+def test_without_key_only_lte_can_be_saved(b, monkeypatch):
+    monkeypatch.delenv(network_settings.KEY_FILE, raising=False)
+    gateway = ready(b)
     refused(save(b, gateway, wifi_password_sealed=base64.b64encode(b"\x01" * 384).decode()),
             "DEPENDENCY_NOT_READY", 503)
-    lte_only = data(save(b, gateway, backup=False, wifi_ssid=None))["desired"]
-    assert lte_only["status"] == "PENDING" and lte_only["version"] > saved["desired"]["version"]
+    saved = data(save(b, gateway, backup=False, wifi_ssid=None))
+    assert saved["seal_key"] is None and saved["desired"]["status"] == "PENDING"
 
 
 def test_retry_after_failure(b, keys):
-    gateway = b.add()
+    gateway = ready(b)
     refused(retry(b, gateway), "NETWORK_RETRY_UNAVAILABLE", 409)
     first = data(save(b, gateway, wifi_password_sealed=sealed(keys, gateway)))["desired"]["version"]
     box_reports(b, gateway)
@@ -139,7 +167,7 @@ def test_retry_after_failure(b, keys):
 
 
 def test_requires_gateway_create_permission(b, keys):
-    gateway = b.add()
+    gateway = ready(b)
     refused_people = [
         Person(b, unit=b.ua, codes=[c for c in CODES if c != missing], shadow=True)
         for missing in ("gateway:create", "collection.deploy")
@@ -186,7 +214,7 @@ def test_insurer_is_refused(places, ins):
 
 
 def test_receipt_and_response_hold_no_plain_password(b, keys):
-    gateway, key = b.add(), str(uuid4())
+    gateway, key = ready(b), str(uuid4())
     secret = sealed(keys, gateway)
     response = save(b, gateway, key=key, wifi_password_sealed=secret)
     data(response)
@@ -204,7 +232,7 @@ def test_receipt_and_response_hold_no_plain_password(b, keys):
 
 
 def test_chinese_ssid_stored_as_hex(b, keys):
-    gateway = b.add()
+    gateway = ready(b)
     for name in ("示例果园", " 示例 果园 ", "a" * 32):  # 头尾的空格也是名称的一部分
         saved = data(save(b, gateway, wifi_ssid=name, wifi_password_sealed=sealed(keys, gateway)))
         assert stored(b, gateway)["wifi_ssid_hex"] == name.encode().hex() == saved["desired"]["wifi_ssid_hex"]
@@ -214,7 +242,7 @@ def test_chinese_ssid_stored_as_hex(b, keys):
 
 
 def test_name_changed_without_password_409(b, keys):
-    gateway = b.add()
+    gateway = ready(b)
     data(save(b, gateway, wifi_password_sealed=sealed(keys, gateway)))
     kept = data(save(b, gateway, primary="WIFI", keep_wifi_password=True))  # 名称没变，沿用
     refused(save(b, gateway, wifi_ssid="示例果园二", keep_wifi_password=True), "WIFI_PASSWORD_REQUIRED", 409)
@@ -222,7 +250,7 @@ def test_name_changed_without_password_409(b, keys):
 
 
 def test_box_detail_has_network_and_records(b, keys):
-    gateway = b.add()
+    gateway = ready(b)
     assert page(b, gateway)["settings"]["network"]["desired"] is None
     first = data(save(b, gateway, wifi_password_sealed=sealed(keys, gateway)))["desired"]["version"]
     box_reports(b, gateway)
@@ -251,7 +279,7 @@ def test_box_detail_has_network_and_records(b, keys):
 
 
 def test_box_detail_works_before_migration(b):
-    gateway = b.add()
+    gateway = ready(b)
     online(b, gateway)
     name = "ALTER FUNCTION farm.{}(uuid) RENAME TO {}"
     with b.owner() as c:

@@ -144,6 +144,12 @@ def _not_ready():
     fail("DEPENDENCY_NOT_READY", "平台还没准备好，现在不能远程改", 503)
 
 
+def _supported(tx, gateway_id):
+    """远程改要盒子自己来取：程序不支持就取不到，存了密文只会白放着。"""
+    if _call(tx, "gateway_network_view", (gateway_id,))["support"] != "READY":
+        fail("NETWORK_SWITCH_UNSUPPORTED", "这台盒子的程序还不支持，请先升级或用 USB 改", 409)
+
+
 def _version(found) -> dict:
     return {"version": found["desired"]["version"]}
 
@@ -152,6 +158,8 @@ def save(tx, gateway_id, body: NetworkSettings) -> dict:
     _authorize(tx, gateway_id)
 
     def apply():
+        if body.via == "REMOTE":
+            _supported(tx, gateway_id)
         sealed = body.wifi_password_sealed
         if sealed and seal_key() is None:
             _not_ready()
@@ -167,8 +175,12 @@ def save(tx, gateway_id, body: NetworkSettings) -> dict:
 
 def retry(tx, gateway_id, body: Command) -> dict:
     _authorize(tx, gateway_id)
-    tx.command(f"network-settings-retry:{gateway_id}", body,
-               lambda: _version(_call(tx, "gateway_network_retry", (gateway_id,))))
+
+    def apply():
+        _supported(tx, gateway_id)
+        return _version(_call(tx, "gateway_network_retry", (gateway_id,)))
+
+    tx.command(f"network-settings-retry:{gateway_id}", body, apply)
     return view(tx, gateway_id)
 
 
