@@ -544,3 +544,22 @@ def test_each_direction_moves_the_right_way(direction, args, position):
     moves = [r[1] for r in rig.dome.authorized() if "PositionABS" in r[1]]
     assert moves == [dahua.position_path(*args)]
     assert rig.reports == [("OK", None) + position]
+
+
+def test_dome_reporting_old_position_is_not_taken_as_stopped():
+    """球机慢半拍才报新位置：不能把挪动前的位置当停稳。"""
+    rig = Rig("STEP", "LEFT", "LARGE")
+    answer, old, moved = rig.dome.answer, list(rig.dome.position), []
+
+    def late(path):
+        if "PositionABS" in path:
+            moved.append(rig.dome.clock.ms)
+        if "getStatus" in path and moved and rig.dome.clock.ms < moved[0] + 2500:
+            pan, tilt, zoom = old
+            return "200 OK", f"status.Postion[0]={pan}\r\nstatus.Postion[1]={tilt}\r\nstatus.Postion[2]={zoom}\r\n".encode()
+        return answer(path)
+
+    rig.dome.answer = late
+    rig.run()
+    shot = rig.dome.authorized()[-1]
+    assert shot[1].startswith(dahua.SNAPSHOT_PATH) and moved[0] + 3000 < shot[0] <= moved[0] + 5500

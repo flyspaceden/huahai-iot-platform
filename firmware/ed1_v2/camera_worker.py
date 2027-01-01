@@ -703,10 +703,10 @@ class CameraWorker:
         """q/ 里已有这一轮的照片（断在改名之后、记进度之前），也算拍过，不重拍。"""
         found = set()
         store = self.store
-        days = [beijing(self.round[key]) for key in ("start", "end")]  # 可能跨零点
-        days = ["{:04d}{:02d}{:02d}".format(*day) for day in days]
+        # 文件名开头是拍摄时刻：只读这一轮开始以后的，积压再多也不用全读
+        since = "{:04d}{:02d}{:02d}{:02d}{:02d}".format(*beijing(self.round["start"]))
         for name in store._list(store._path("q")):
-            if name[:8] in days and name.endswith(".json"):
+            if name[:len(since)] >= since and name.endswith(".json"):
                 info = store._read_json(store._path("q", name))
                 if info is not None and info.get("round_at") == round_at:
                     found.add((info.get("camera_no"), info.get("preset")))

@@ -63,7 +63,7 @@ function CaptureNow({ api, box, onRefresh, checkMs = CAPTURE_CHECK_MS }: { api: 
       setMessage(cameraError(reason))
     } finally { setBusy(false) }
   }
-  const text = blocked || message || (!asked ? '' : waiting ? (round?.received ? `正在拍，已收到 ${round.received}/${round.expected}` : '已通知盒子，约 1 分钟内开始拍') : round && round.state !== 'WAITING' ? `${minuteText(asked).slice(-5)} 这次${roundLabel(round)}` : '还没收到照片，请稍后刷新')
+  const text = blocked || message || (!asked ? '' : waiting ? (round?.received ? `正在拍，已收到 ${round.received}/${round.expected}` : '已通知盒子，约 1 分钟内开始拍') : round && round.state !== 'WAITING' ? `${minuteText(asked).slice(-5)} 这次${roundLabel(round)}` : round?.received ? `已收到 ${round.received}/${round.expected}` : '还没收到照片，请稍后刷新')
   return <div className="field-cameras-capture"><Button size="sm" loading={busy} disabled={!!blocked || waiting} onClick={() => { void shoot() }}>马上拍一次</Button><span role="status">{text}</span></div>
 }
 

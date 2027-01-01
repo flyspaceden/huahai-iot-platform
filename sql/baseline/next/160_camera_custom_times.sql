@@ -57,9 +57,11 @@ BEGIN
       NEW.capture_minutes IS NOT DISTINCT FROM OLD.capture_minutes AND NEW.ai_minutes IS NOT DISTINCT FROM OLD.ai_minutes
       AND (NEW.capture_hours IS DISTINCT FROM OLD.capture_hours OR NEW.ai_hours IS DISTINCT FROM OLD.ai_hours));
   END IF;
-  IF from_hours THEN   -- 旧版后端只写整点
-    NEW.capture_minutes := ARRAY(SELECT h * 60 FROM unnest(NEW.capture_hours) h);
-    NEW.ai_minutes := ARRAY(SELECT h * 60 FROM unnest(NEW.ai_hours) h);
+  IF from_hours THEN   -- 旧版后端只写整点：整点照它的，已有的非整点留着
+    NEW.capture_minutes := ARRAY(SELECT h * 60 FROM unnest(NEW.capture_hours) h
+                                 UNION ALL SELECT m FROM unnest(NEW.capture_minutes) m WHERE m % 60 <> 0);
+    NEW.ai_minutes := ARRAY(SELECT h * 60 FROM unnest(NEW.ai_hours) h
+                            UNION ALL SELECT m FROM unnest(NEW.ai_minutes) m WHERE m % 60 <> 0);
   END IF;
   NEW.ai_minutes := coalesce(NEW.ai_minutes, '{}');
   IF array_position(NEW.capture_minutes, NULL) IS NOT NULL OR array_position(NEW.ai_minutes, NULL) IS NOT NULL
@@ -325,7 +327,7 @@ DECLARE
   canonical text;
 BEGIN
   SELECT * INTO box FROM farm._camera_intake_enter(p_node, p_nonce);
-  -- 先记来取的时间再读计划：读完之后才存的改动，时间一定更晚，不会被当成取过了
+  -- 先记来取的时间再读计划。正好和保存撞在同一瞬间时可能少催一次，盒子 10 分钟内自己会再来取
   INSERT INTO farm.camera_plan_fetches(gateway_id, fetched_at) VALUES (box.gateway_id, clock_timestamp())
   ON CONFLICT (gateway_id) DO UPDATE SET fetched_at = EXCLUDED.fetched_at;
   -- 没有启用视角的相机不进清单；枪机没有预置位，presets 是空数组

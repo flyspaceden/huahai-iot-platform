@@ -34,6 +34,7 @@ MAX_PREVIEW_BYTES = 512 * 1024
 # 挪完不死等 wait_ms：隔一会儿读一次位置，两次一样就是停稳了；再留一点时间对焦就拍预览。
 # 最多还是等到 wait_ms。定时拍照不走这里，照旧等满。
 POLL_MS = 1000
+GOTO_MS = 3000
 FOCUS_MS = {"PAN": 1000, "ZOOM": 3000}  # 只转方向时焦距基本不变；变倍、转预置位要重新对焦
 REPORT_GRACE_MS = 5000  # 到 expires_at + 5 秒还没回报，就用手上的位置回 FAILED
 PREVIEW_GRACE_MS = 110000  # 预览传到 expires_at + 110 秒还没完就放弃
@@ -274,7 +275,7 @@ class PtzJob:
         self.moved = False
         self.moved_at = 0
         self.settled = False
-        self.last = None
+        self.last = self.before = None
         self.position = None
         self.job = None
         self.wait_until = 0
@@ -377,7 +378,8 @@ class PtzJob:
                 self._start(READ)
             else:
                 self.moved_at = self._since_start()
-                self._wait(POLL_MS)
+                # 转预置位不知道原来在哪，多等一会儿再读，免得还没动就当停稳
+                self._wait(GOTO_MS if self.request["action"] == "GOTO" else POLL_MS)
         elif phase == READ:
             self._read(value)
         elif phase == SNAP:
@@ -398,8 +400,9 @@ class PtzJob:
             self.phase = REPORT
         elif request["action"] == "STEP" and not self.moved:
             target = next_position(pan, tilt, zoom, request["direction"], request["step"])
+            self.before = device
             self._start(MOVE, position_path(*to_device(*target)))
-        elif device != self.last:
+        elif device != self.last or device == self.before:  # 还报着挪动前的位置，不算停稳
             self.last = device
             self._wait(POLL_MS)
             if self.wait_until >= self.moved_at + self.camera["wait_ms"]:

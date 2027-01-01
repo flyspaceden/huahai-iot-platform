@@ -48,6 +48,8 @@ def test_old_backend_writing_hours_keeps_minutes_in_step(s):
     s.c.execute("UPDATE farm.camera_schedules SET capture_hours='{8}',night_start='20:00' WHERE gateway_id=%s",
                 (s.gateway,))
     assert row(s)["capture_minutes"] == [480, 495] and row(s)["capture_hours"] == [8]
+    s.c.execute("UPDATE farm.camera_schedules SET capture_hours='{8,10}' WHERE gateway_id=%s", (s.gateway,))
+    assert row(s)["capture_minutes"] == [480, 495, 600]
     for bad in ("{480,489}", "{1435,0}", "{}", "{1440}", "{NULL}"):
         with pytest.raises(psycopg.errors.CheckViolation), s.c.transaction():
             s.c.execute("UPDATE farm.camera_schedules SET capture_minutes=%s WHERE gateway_id=%s", (bad, s.gateway))

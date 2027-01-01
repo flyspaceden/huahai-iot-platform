@@ -247,8 +247,11 @@ def test_minute_times_need_a_box_that_supports_them(s):
     for bad in ([495, 504], [1435, 0], [1440], [], [n * 20 for n in range(49)]):
         refused = m.put(plan, json=minutes(1, capture_minutes=bad, ai_minutes=[]))
         assert error(refused, 422) == "VALIDATION_FAILED", bad
-    # 旧网页只给整点，照样能存
-    assert data(m.put(plan, json=schedule(expected_version=1)))["capture_minutes"] == [420, 540, 660]
+    # 旧网页：改的是整点，分钟原样带回；整点照它的，8:15 和 14:40 留着
+    old_page = {**saved, "capture_hours": [7, 9], "ai_hours": [7]}
+    del old_page["version"]
+    assert data(m.put(plan, json=command(expected_version=1, **old_page)))["capture_minutes"] == [420, 495, 540, 880]
+    assert data(m.put(plan, json=schedule(expected_version=2)))["capture_minutes"] == [420, 540, 660]
 
 
 def test_capture_now_reaches_the_box_once(s):

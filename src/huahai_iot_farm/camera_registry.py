@@ -72,10 +72,10 @@ class TreeUpdate(m.Command):
 
 class ScheduleSave(m.Command):
     expected_version: int = Field(strict=True, ge=0)
-    # 当天第几分钟（8:15 = 495）；旧版网页只给整点 capture_hours、ai_hours，两套都给时以分钟为准
+    # 当天第几分钟（8:15 = 495）；旧版网页改的是 capture_hours、ai_hours，分钟原样带回
     capture_minutes: list[Minute] | None = Field(default=None, min_length=1, max_length=48)
     ai_minutes: list[Minute] = Field(default=[], max_length=48)
-    capture_hours: list[Hour] = Field(default=[], max_length=24)
+    capture_hours: list[Hour] | None = Field(default=None, max_length=24)
     ai_hours: list[Hour] = Field(default=[], max_length=24)
     night_start: ClockTime
     night_end: ClockTime
@@ -93,9 +93,11 @@ class ScheduleSave(m.Command):
 
     def times(self) -> tuple[list[int], list[int]]:
         """(拍照时间, 交给 AI 的时间)，去重、从早到晚。"""
-        if self.capture_minutes is None:
-            return [h * 60 for h in sorted(set(self.capture_hours))], [h * 60 for h in sorted(set(self.ai_hours))]
-        return sorted(set(self.capture_minutes)), sorted(set(self.ai_minutes))
+        times, ai = set(self.capture_minutes or []), set(self.ai_minutes)
+        if self.capture_hours is not None:  # 旧版网页：整点照它改的，非整点的留着
+            times = {m for m in times if m % 60} | {h * 60 for h in self.capture_hours}
+            ai = {m for m in ai if m % 60} | {h * 60 for h in self.ai_hours}
+        return sorted(times), sorted(ai)
 
 
 class CaptureNow(m.Command):
