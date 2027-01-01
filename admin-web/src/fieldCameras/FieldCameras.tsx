@@ -5,7 +5,7 @@ import { QueuedPhoto } from '../api/queuedMedia'
 import { Button, Dialog, EmptyState, ErrorState, ListFrame, Loading, Pill, Table, useServerList, type TableColumn } from '../design'
 import { activeCameras, cameraApi, cameraError, cameraMediaQueue, isRejected, KIND_LABEL, minuteText, useCameraMediaLoad, type Camera, type CameraApi, type CameraBox, type CameraPhoto, type CameraSection, type CameraView, type PhotoAdjustment, type PtzPosition, type Round, type RoundState } from './api'
 import { AiConclusion } from './AiConclusion'
-import { CameraSettings } from './CameraForms'
+import { CameraSettings, RemoveCamera } from './CameraForms'
 import { DayJump, nextDay, useJumpable } from './DayJump'
 import { PtzPanel, ptzBlockedText } from './PtzPanel'
 import { SeasonLine } from './SeasonLine'
@@ -174,7 +174,7 @@ export interface FieldCamerasProps {
 }
 export function FieldCameras({ client, company, unitId, canEdit, picker }: FieldCamerasProps) {
   const api = useMemo(() => cameraApi(client, company, unitId), [client, company, unitId])
-  const [loaded, setLoaded] = useState<{ api: CameraApi; section: CameraSection } | null>(null), [failed, setFailed] = useState<{ api: CameraApi; message: string } | null>(null), [loading, setLoading] = useState(true), [round, setRound] = useState(0)
+  const [loaded, setLoaded] = useState<{ api: CameraApi; section: CameraSection } | null>(null), [failed, setFailed] = useState<{ api: CameraApi; message: string } | null>(null), [loading, setLoading] = useState(true), [removing, setRemoving] = useState<Camera | null>(null), [round, setRound] = useState(0)
   const refresh = useCallback(() => setRound(value => value + 1), [])
   useEffect(() => {
     const abort = new AbortController()
@@ -190,6 +190,8 @@ export function FieldCameras({ client, company, unitId, canEdit, picker }: Field
   // 换了地块或公司，上一块的资料和报错都不再显示。
   const section = loaded?.api === api ? loaded.section : null, error = failed?.api === api ? failed.message : ''
   const boxes = section?.boxes.filter(box => activeCameras(box).length) ?? []
+  const editable = canEdit && !!section?.can_edit
+  const columns = editable ? [...cameraColumns, { key: 'remove', title: '操作', width: 84, render: (camera: Camera) => <Button size="sm" variant="danger" aria-label={`删除${camera.slot_no}号相机`} onClick={() => setRemoving(camera)}>删除</Button> }] : cameraColumns
   const views = section?.views.filter(view => view.active || view.latest) ?? []
   return <section className="places-section field-cameras-section" aria-label="摄像头">
     <header><h2>摄像头</h2>{picker}<Button loading={loading} onClick={refresh}>刷新</Button></header>
@@ -201,13 +203,14 @@ export function FieldCameras({ client, company, unitId, canEdit, picker }: Field
         {!boxes.length && !views.length && <EmptyState compact title="还没有登记相机" />}
         {boxes.map(box => <div className="field-cameras-box" key={box.gateway_id}>
           <h3>{box.name}{box.auth_status !== 'ACTIVE' && <Pill tone="warn">盒子未启用</Pill>}</h3>
-          <Table label={`${box.name}的相机`} columns={cameraColumns} rows={activeCameras(box)} rowKey="camera_id" />
+          <Table label={`${box.name}的相机`} columns={columns} rows={activeCameras(box)} rowKey="camera_id" />
           {canEdit && section.can_edit && <CaptureNow api={api} box={box} onRefresh={refresh} />}
           <Rounds box={box} />
         </div>)}
         {(boxes.length > 0 || views.length > 0) && <SeasonLine api={api} refresh={round} />}
         <PhotoWall api={api} section={section} views={views} canAdjust={canEdit && section.can_edit} onSaved={refresh} />
         {(canEdit && section.can_edit || section.can_view_evidence) && <CameraSettings api={api} section={section} canEdit={canEdit && section.can_edit} onSaved={refresh} />}
+        {removing && <RemoveCamera api={api} camera={removing} onClose={() => setRemoving(null)} onSaved={refresh} />}
       </>}
     </div>
   </section>

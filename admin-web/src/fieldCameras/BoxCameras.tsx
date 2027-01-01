@@ -38,7 +38,7 @@ export default function BoxCameras({ client, company, unitId, gatewayId, canEdit
       : !section ? <div className="box-cameras-state"><Loading compact label="正在读取相机…" /></div>
       : cameras.length ? <ul className="box-cameras">{cameras.map(camera => <li key={camera.camera_id}>
         <strong>{camera.slot_no}号 {KIND_LABEL[camera.kind]}</strong><span className="ds-num">{camera.lan_address}</span>{camera.offline && <Pill tone="crit">掉线</Pill>}
-        {editable && <Button size="sm" aria-label={`删除${camera.slot_no}号相机`} onClick={() => setRemoving(camera)}>删除</Button>}
+        {editable && <Button size="sm" variant="danger" aria-label={`删除${camera.slot_no}号相机`} onClick={() => setRemoving(camera)}>删除</Button>}
       </li>)}</ul>
       : <p className="box-empty">还没有登记相机</p>}
     {adding && section && <RegisterCamera api={api} section={section} gatewayId={gatewayId} onClose={() => setAdding(false)} onSaved={refresh} />}

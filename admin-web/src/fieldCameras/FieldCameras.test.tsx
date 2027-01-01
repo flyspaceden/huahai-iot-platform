@@ -44,6 +44,18 @@ it('显示轮次状态和照片墙，没有编辑权限时不显示登记', asyn
   expect(await screen.findByRole('img', { name: 'S03 特写' })).toHaveAttribute('src', 'blob:h1')
   expect(m.mediaUrl.mock.calls.map(call => call[1])).toEqual(['h1'])
   expect(screen.queryByRole('button', { name: '登记相机' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^删除/ })).not.toBeInTheDocument()
+})
+
+it('相机列表每行直接能删除，问一次再删', async () => {
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'PUT /units/u1/cameras/c2': {} })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('button', { name: '删除2号相机' }))
+  const dialog = within(await screen.findByRole('alertdialog', { name: '删除2号枪机？' }))
+  expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(false)
+  fireEvent.click(dialog.getByRole('button', { name: '删除' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(m.calls.find(call => call.key.startsWith('PUT '))!.body).toMatchObject({ expected_version: 1, status: 'REMOVED', lan_address: '192.168.50.102' })
 })
 
 it('改拍照计划带上版本号', async () => {
