@@ -134,13 +134,14 @@ def _weather_stations(devices, units, station_id):
 
 
 def _cameras(tx, station_id, units):
-    """(登记过的相机数, 有视角对着的地块)。相机含已拆除的：拆完还要能看旧照片。
+    """(登记过的相机数, 有视角对着的地块)。删掉的相机不算，它的旧照片页面上也不再显示。
     看不到任何地块的人没有摄像头。建相机表的迁移 120 还没执行时相机数为 None，不能让基地页报错。"""
     if not any(u["unit_type"] == "FIELD" for u in units):
         return 0, set()
     if not tx.one("SELECT to_regclass('farm.cameras') IS NOT NULL AS ready")["ready"]:
         return None, set()
-    total = tx.one("SELECT count(*) AS n FROM farm.cameras WHERE organization_id=%s AND station_id=%s",
+    total = tx.one("SELECT count(*) AS n FROM farm.cameras WHERE organization_id=%s AND station_id=%s "
+                   "AND removed_at IS NULL",
                    (tx.org, station_id))["n"]
     if not total:
         return 0, set()
@@ -148,7 +149,7 @@ def _cameras(tx, station_id, units):
         """SELECT DISTINCT unit_id FROM (
             SELECT DISTINCT ON (v.camera_id,v.preset_no) v.unit_id FROM farm.camera_views v
             JOIN farm.cameras c ON c.camera_id=v.camera_id
-            WHERE v.organization_id=%s AND c.organization_id=%s AND c.station_id=%s
+            WHERE v.organization_id=%s AND c.organization_id=%s AND c.station_id=%s AND c.removed_at IS NULL
             ORDER BY v.camera_id,v.preset_no,v.created_at DESC,v.view_id DESC) latest""",
         (tx.org, tx.org, station_id),
     )

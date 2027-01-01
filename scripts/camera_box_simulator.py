@@ -197,12 +197,12 @@ def make_photo(camera: int, preset: int | None, captured_at: datetime) -> bytes:
     return out.getvalue()
 
 
-def rounds_back(round_at: datetime, hours: list[int], count: int) -> list[datetime]:
-    """round_at 和它之前按拍照钟点的 count-1 轮，从旧到新。"""
+def rounds_back(round_at: datetime, minutes: list[int], count: int) -> list[datetime]:
+    """round_at 和它之前按拍照时间的 count-1 轮，从旧到新。"""
     found, slot = [round_at], round_at
     while len(found) < count:
-        slot -= timedelta(hours=1)
-        if slot.hour in hours:
+        slot -= timedelta(minutes=1)
+        if slot.hour * 60 + slot.minute in minutes:
             found.append(slot)
     return found[::-1]
 
@@ -212,7 +212,7 @@ def main() -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8097")
     parser.add_argument("--node", required=True, help="iot.gateways.node_id")
     parser.add_argument("--key-file", type=Path, required=True, help="上传专用钥匙文件（<node>.key）")
-    parser.add_argument("--round-at", type=datetime.fromisoformat, required=True, help="整点，带时区")
+    parser.add_argument("--round-at", type=datetime.fromisoformat, required=True, help="整分钟，带时区")
     parser.add_argument("--skip-camera", type=int, choices=range(1, 5), help="这台相机没拍到")
     parser.add_argument("--reason", choices=REASONS, default="TIMEOUT")
     parser.add_argument("--offline-backlog", type=int, default=1, metavar="N", help="连这一轮往前共补传几轮")
@@ -238,7 +238,7 @@ def run(box: Box, args: argparse.Namespace) -> int:
     print(f"清单：{len(plan['cameras'])} 台相机，{len(targets)} 个视角")
 
     photos, failures = [], []
-    for round_at in rounds_back(args.round_at.astimezone(BEIJING), plan["schedule"]["capture_hours"],
+    for round_at in rounds_back(args.round_at.astimezone(BEIJING), plan["schedule"]["capture_minutes"],
                                 args.offline_backlog):
         if any(slot == args.skip_camera for slot, _ in targets):
             failures.append({"camera_no": args.skip_camera, "preset": None, "round_at": round_at.isoformat(),

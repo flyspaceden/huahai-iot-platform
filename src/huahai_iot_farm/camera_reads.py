@@ -10,17 +10,17 @@ from . import camera_section
 from .repository import fail
 
 # 每块地现行版本的视角：同一 (相机, 预置位) 取最新一版；相机须在这块地的基地（同 camera_section._views）。
-# in_use 照 farm._camera_views_at 的“在用”：视角 active，且相机已启用、没有拆除；拆除相机的视角不算在用
+# 删掉（拆除）的相机整台不给，连旧照片也不给；in_use 照 farm._camera_views_at 的“在用”：视角 active，且相机已启用
 _CURRENT_VIEWS = """
     SELECT v.*,c.slot_no,c.status AS camera_status,
-        (v.active AND c.removed_at IS NULL AND c.activated_at<=now()) AS in_use FROM (
+        (v.active AND c.activated_at<=now()) AS in_use FROM (
         SELECT DISTINCT ON (w.camera_id,w.preset_no) w.* FROM farm.camera_views w
         WHERE w.organization_id=%s AND w.camera_id IN (
             SELECT camera_id FROM farm.camera_views WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]))
         ORDER BY w.camera_id,w.preset_no,w.created_at DESC,w.view_id DESC) v
     JOIN farm.production_units u ON u.organization_id=v.organization_id AND u.unit_id=v.unit_id
     JOIN farm.cameras c ON c.organization_id=v.organization_id AND c.camera_id=v.camera_id
-        AND c.station_id=u.station_id
+        AND c.station_id=u.station_id AND c.removed_at IS NULL
     WHERE v.unit_id=ANY(%s::uuid[])"""
 
 

@@ -1157,3 +1157,118 @@ def test_link_change_checks_subnet_at_once(orchard):
     now = orchard.clock.ms
     orchard.run(worker, now + 1000)
     assert orchard.lan.clashed_at == now and not worker.lan_open
+
+
+# ---- 拍照时间到分钟、“马上拍一次”（2.5.2-ed2）----
+
+
+def unix(hhmm, day=18):
+    return calendar.timegm((2026, 12, day, 0, 0, 0)) + (int(hhmm[:2]) - 8) * 3600 + int(hhmm[3:]) * 60
+
+
+def use_times(orchard, *times, **extra):
+    minutes = [int(t[:2]) * 60 + int(t[3:]) for t in times]
+    plan = json.loads(json.dumps(PLAN))
+    plan["schedule"].update(capture_hours=[m // 60 for m in minutes if m % 60 == 0], capture_minutes=minutes, **extra)
+    plan["plan_version"] = json.dumps(plan["schedule"])
+    orchard.platform.plan_doc = plan
+
+
+def rounds_of(orchard):
+    return sorted({item["round_at"][11:16] for item in orchard.platform.uploads.values()})
+
+
+def test_due_round_by_minute():
+    due, times = worker_module.due_round, [495, 510, 1435]  # 8:15、8:30、23:55
+    assert due(unix("08:14") + 59, times, {}) is None
+    assert due(unix("08:15") + 7, times, {}) == "2026-12-18T08:15:00+08:00"
+    assert due(unix("08:30"), times, {}) == "2026-12-18T08:30:00+08:00"  # 下一个到了就按下一个
+    assert due(unix("09:20"), times, {}) is None  # 过了 50 分钟
+    assert due(unix("00:10", 19), times, {}) == "2026-12-18T23:55:00+08:00"  # 跨零点
+    done = {"round_done": "2026-12-18T08:30:00+08:00"}
+    assert due(unix("08:40"), times, done) is None
+    assert due(unix("08:40"), [495], done) is None  # 刚拍过 8:30，再把它删掉：不回头拍 8:15
+    assert due(unix("08:40"), times, {"round_done": "2027-12-18T08:30:00+08:00"}) is not None  # 坏记录不挡
+    assert due(unix("08:40"), [], {}) is None
+
+
+def test_round_end_uses_same_clock_as_round_at():
+    for day, hhmm in ((18, "08:15"), (31, "23:55"), (1, "00:00")):
+        seconds = unix(hhmm, day)
+        assert worker_module._unix(worker_module._minute_iso(seconds)) == seconds
+    for seconds in (951782400, 1709136000, 1740787200, 1798732800):  # 闰日、三月初、元旦前后
+        assert worker_module._unix(worker_module._minute_iso(seconds)) == seconds
+
+
+def test_minute_times_are_shot_and_uploaded(orchard):
+    use_times(orchard, "09:05", "09:15", "10:00")
+    worker = orchard.attach()
+    orchard.run(worker, at("10:10"))
+    assert rounds_of(orchard) == ["09:05", "09:15", "10:00"]
+    assert len(orchard.platform.received) == 39
+
+
+def test_old_plan_with_hours_only_still_works(orchard):
+    worker = orchard.attach()  # PLAN 里没有 capture_minutes
+    orchard.run(worker, at("09:10"))
+    assert rounds_of(orchard) == ["09:00"]
+
+
+def test_bad_minutes_keep_the_old_plan(orchard):
+    use_times(orchard, "09:05", capture_now=61)
+    worker = orchard.attach()
+    orchard.run(worker, at("09:10"))
+    assert rounds_of(orchard) == ["09:00"] and worker.last_error == "CAMERA_PLAN_INVALID"
+
+
+def test_capture_now_shoots_within_seconds_of_refresh_and_only_once(orchard):
+    use_times(orchard, "11:00")
+    worker = orchard.attach()
+    app = SimpleNamespace(capabilities={}, seen=[])
+    app._handle_desired = app.seen.append
+    worker_module.listen(app, worker)
+    assert app.capabilities == {"camera_times_v1": True}
+    orchard.run(worker, at("09:03") + 20000)
+    assert orchard.platform.plans == 1 and orchard.snapshots() == 0
+    use_times(orchard, "11:00", capture_now=unix("09:03"))
+    app._handle_desired(b"other")
+    app._handle_desired(worker_module.REFRESH)
+    orchard.run(worker, at("09:03") + 30000)
+    assert app.seen == [b"other"] and orchard.platform.plans == 2 and orchard.snapshots() >= 1
+    orchard.run(worker, at("09:30"))
+    assert rounds_of(orchard) == ["09:03"] and len(orchard.platform.received) == 13
+    again = orchard.attach()  # 断电重启，清单里还带着那一次：不重拍
+    orchard.run(again, at("09:40"))
+    assert len(orchard.platform.received) == 13
+
+
+def test_capture_now_just_before_a_due_time_keeps_both_rounds(orchard):
+    use_times(orchard, "09:04", capture_now=unix("09:03"))
+    orchard.plan_path.write_text(json.dumps(orchard.platform.plan_doc))
+    worker = orchard.attach()
+    orchard.clock.ms = at("09:03") + 50000
+    orchard.run(worker, at("09:20"))
+    assert rounds_of(orchard) == ["09:03", "09:04"] and len(orchard.platform.received) == 26
+
+
+def test_stale_capture_now_is_ignored(orchard):
+    use_times(orchard, "11:00", capture_now=unix("09:00"))
+    orchard.plan_path.write_text(json.dumps(orchard.platform.plan_doc))
+    worker = orchard.attach()
+    orchard.clock.ms = at("09:16")
+    orchard.run(worker, at("09:20"))
+    assert orchard.snapshots() == 0
+
+
+def test_stuck_round_gives_way_to_the_next_time(orchard):
+    """断网开不了网口：上一轮到下一个拍照时间就结束，网来了拍的是下一轮。"""
+    use_times(orchard, "09:05", "09:15")
+    worker = orchard.attach()
+    orchard.run(worker, at("09:04"))
+    orchard.lan.up = worker.lan_open = False
+    orchard.runtime.network_connected = False
+    orchard.run(worker, at("09:16"))
+    orchard.runtime.network_connected = True
+    orchard.run(worker, at("09:25"))
+    assert rounds_of(orchard) == ["09:15"]
+    assert len(failures_of(orchard.platform, "2026-12-18T09:05:00+08:00")) == 13

@@ -314,9 +314,6 @@ def test_cameras_are_counted_and_point_at_their_field(places):
     one = data(places.owner.post(cameras, json=camera(make_box(places.station))))
     assert data(places.owner.post(path(f"/units/{field}/camera-views"), json=command(
         camera_id=one["camera_id"], preset_no=None, purpose="PANORAMA", name="北全景")))["active"] is True
-    # 拆掉的也算：以前的照片还要能看
-    data(places.owner.put(f"{cameras}/{one['camera_id']}", json=command(
-        expected_version=1, model=one["model"], lan_address=one["lan_address"], status="REMOVED")))
     after = data(places.owner.get(url))
     assert after["cameras"] == 1
     assert [u["name"] for u in after["units"] if u["has_cameras"]] == ["荔枝一区"]
@@ -324,6 +321,11 @@ def test_cameras_are_counted_and_point_at_their_field(places):
     # 只管一口塘的人看不到地块，也就没有摄像头
     only_pond = data(places.group_member.get(url))
     assert only_pond["cameras"] == 0 and [u["has_cameras"] for u in only_pond["units"]] == [False]
+    # 删掉相机：不再算登记过，地块也不再标有摄像头
+    data(places.owner.put(f"{cameras}/{one['camera_id']}", json=command(
+        expected_version=1, model=one["model"], lan_address=one["lan_address"], status="REMOVED")))
+    gone = data(places.owner.get(path(f"/bases/{places.station}")))
+    assert gone["cameras"] == 0 and not any(u["has_cameras"] for u in gone["units"])
     # 别家公司的负责人看不到这个基地
     s, org = places.scene, uuid4()
     with platform() as c:

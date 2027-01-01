@@ -216,7 +216,7 @@ def test_schedule_checks_and_purposes(world):
     _refused(
         c,
         psycopg.errors.CheckViolation,
-        "camera_schedules_ai_hours_check",
+        "CAMERA_TIMES_INVALID",
         _insert,
         c,
         "farm.camera_schedules",

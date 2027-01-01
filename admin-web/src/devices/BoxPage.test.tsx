@@ -632,7 +632,7 @@ describe('相机卡片', () => {
   function answer(routes: Record<string, () => unknown>) {
     const before = request.getMockImplementation()!
     request.mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
-      const hit = Object.keys(routes).find(key => key.startsWith('POST ') ? method === 'POST' && path.endsWith(key.slice(5)) : method === 'GET' && path.endsWith(key))
+      const hit = Object.keys(routes).find(key => key.startsWith('POST ') ? method === 'POST' && path.endsWith(key.slice(5)) : key.startsWith('PUT ') ? method === 'PUT' && path.endsWith(key.slice(4)) : method === 'GET' && path.endsWith(key))
       return hit ? routes[hit]() : before(path, method, body)
     })
   }
@@ -643,7 +643,7 @@ describe('相机卡片', () => {
     answer({ [`/units/${ids.unit}/cameras`]: () => section([
       { camera_id: 'c1', slot_no: 1, kind: 'BULLET', model: '示例枪机', lan_address: '192.168.50.101', status: 'ACTIVE', version: 1, last_photo_at: null, offline: false },
       { camera_id: 'c2', slot_no: 2, kind: 'PTZ', model: '示例球机', lan_address: '192.168.50.105', status: 'ACTIVE', version: 1, last_photo_at: null, offline: true },
-    ]), [`POST /units/${ids.unit}/cameras`]: () => ({}) })
+    ]), [`POST /units/${ids.unit}/cameras`]: () => ({}), 'PUT /cameras/c1': () => ({}) })
     await open(editor())
     expect(await screen.findByText('1号 枪机')).toBeInTheDocument()
     const region = within(card()!)
@@ -665,6 +665,13 @@ describe('相机卡片', () => {
     const post = request.mock.calls.find(([, method]) => method === 'POST')!
     expect(post[2]).toMatchObject({ gateway_id: ids.box, slot_no: 3, kind: 'BULLET', lan_address: '192.168.50.103' })
     await waitFor(() => expect(reads()).toBe(first + 1))
+
+    fireEvent.click(region.getByRole('button', { name: '删除1号相机' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: '删除1号枪机？' })).getByRole('button', { name: '删除' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    const put = request.mock.calls.find(([, method]) => method === 'PUT')!
+    expect(put[0]).toMatch(/\/cameras\/c1$/)
+    expect(put[2]).toMatchObject({ expected_version: 1, status: 'REMOVED', lan_address: '192.168.50.101' })
   })
 
   it('盒子在塘上、基地有地块：用基地第一块在用地块取；没有相机时只有按钮和一句话；没权限不给按钮', async () => {

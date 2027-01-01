@@ -30,7 +30,12 @@ ZOOM_MAX = 25
 PAN_SIGN = 1  # 现场看 LEFT 画面往右走，就改成 -1
 TILT_SIGN = -1  # 俯仰 90 是垂直朝下，所以 UP 要减；现场看 UP 画面往下走，就改成 1
 STEPS = {"SMALL": (5, 3, 1.25), "LARGE": (20, 10, 2.0)}
-MAX_PREVIEW_BYTES = 512 * 1024
+MAX_PREVIEW_BYTES = 1536 * 1024  # 树叶多的画面实测近 800KB；盒子空闲内存约 13MB
+# 挪完不死等 wait_ms：隔一会儿读一次位置，两次一样就是停稳了；再留一点时间对焦就拍预览。
+# 最多还是等到 wait_ms。定时拍照不走这里，照旧等满。
+POLL_MS = 1000
+GOTO_MS = 3000
+FOCUS_MS = {"PAN": 1000, "ZOOM": 3000}  # 只转方向时焦距基本不变；变倍、转预置位要重新对焦
 REPORT_GRACE_MS = 5000  # 到 expires_at + 5 秒还没回报，就用手上的位置回 FAILED
 PREVIEW_GRACE_MS = 110000  # 预览传到 expires_at + 110 秒还没完就放弃
 MAX_BEGINS = 2
@@ -268,6 +273,9 @@ class PtzJob:
         self.reported = False
         self.auth_failed = False
         self.moved = False
+        self.moved_at = 0
+        self.settled = False
+        self.last = self.before = None
         self.position = None
         self.job = None
         self.wait_until = 0
@@ -318,7 +326,7 @@ class PtzJob:
         if phase == WAIT:
             if now < self.wait_until:
                 return False
-            self._start(READ)
+            self._start(SNAP if self.settled else READ)
             return True
         if phase == REPORT:
             self._report("OK")
@@ -369,8 +377,9 @@ class PtzJob:
             if self.request["action"] == "SAVE":
                 self._start(READ)
             else:
-                self.wait_until = self._since_start() + self.camera["wait_ms"]
-                self.phase = WAIT
+                self.moved_at = self._since_start()
+                # 转预置位不知道原来在哪，多等一会儿再读，免得还没动就当停稳
+                self._wait(GOTO_MS if self.request["action"] == "GOTO" else POLL_MS)
         elif phase == READ:
             self._read(value)
         elif phase == SNAP:
@@ -391,9 +400,22 @@ class PtzJob:
             self.phase = REPORT
         elif request["action"] == "STEP" and not self.moved:
             target = next_position(pan, tilt, zoom, request["direction"], request["step"])
+            self.before = device
             self._start(MOVE, position_path(*to_device(*target)))
+        elif device != self.last or device == self.before:  # 还报着挪动前的位置，不算停稳
+            self.last = device
+            self._wait(POLL_MS)
+            if self.wait_until >= self.moved_at + self.camera["wait_ms"]:
+                self.settled = True  # 一直在动也不再读了，到时限就拍
         else:
-            self._start(SNAP)
+            self.settled = True
+            turning = request["action"] == "STEP" and request["direction"] in ("LEFT", "RIGHT", "UP", "DOWN")
+            self._wait(FOCUS_MS["PAN" if turning else "ZOOM"])
+
+    def _wait(self, ms):
+        """等 ms，但不超过挪动后 wait_ms。"""
+        self.wait_until = min(self._since_start() + ms, self.moved_at + self.camera["wait_ms"])
+        self.phase = WAIT
 
     # ---- 回报 ----
 

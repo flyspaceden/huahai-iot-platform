@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 from . import media
 from . import models as m
@@ -16,6 +16,8 @@ from . import pond_map_service as maps
 from .repository import FarmError, fail
 
 Hour = Annotated[int, Field(strict=True, ge=0, le=23)]
+Minute = Annotated[int, Field(strict=True, ge=0, le=1439)]
+MIN_GAP = 10  # 分钟；和迁移 160 的触发器、网页一样
 ClockTime = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
 Model = Annotated[str, Field(min_length=1, max_length=64)]
 Name = Annotated[str, Field(min_length=1, max_length=40)]
@@ -70,31 +72,53 @@ class TreeUpdate(m.Command):
 
 class ScheduleSave(m.Command):
     expected_version: int = Field(strict=True, ge=0)
-    capture_hours: list[Hour] = Field(min_length=1, max_length=24)
-    ai_hours: list[Hour] = Field(max_length=24)
+    # 当天第几分钟（8:15 = 495）；旧版网页改的是 capture_hours、ai_hours，分钟原样带回
+    capture_minutes: list[Minute] | None = Field(default=None, min_length=1, max_length=48)
+    ai_minutes: list[Minute] = Field(default=[], max_length=48)
+    capture_hours: list[Hour] | None = Field(default=None, max_length=24)
+    ai_hours: list[Hour] = Field(default=[], max_length=24)
     night_start: ClockTime
     night_end: ClockTime
 
-    @field_validator("capture_hours", "ai_hours")
-    @classmethod
-    def distinct_sorted(cls, value):
-        return sorted(set(value))
-
     @model_validator(mode="after")
-    def hours_fit(self):
-        if not set(self.ai_hours) <= set(self.capture_hours):
+    def times_fit(self):
+        times, ai = self.times()
+        if not times:
+            raise ValueError("至少要有一个拍照时间")
+        if not set(ai) <= set(times):
             raise ValueError("AI 轮次只能从拍照轮次里选")
+        if any(later - at < MIN_GAP for at, later in zip(times, [*times[1:], times[0] + 1440], strict=True)):
+            raise ValueError("两个拍照时间至少隔 10 分钟")
         return self
+
+    def times(self) -> tuple[list[int], list[int]]:
+        """(拍照时间, 交给 AI 的时间)，去重、从早到晚。"""
+        times, ai = set(self.capture_minutes or []), set(self.ai_minutes)
+        if self.capture_hours is not None:  # 旧版网页：整点照它改的，非整点的留着
+            times = {m for m in times if m % 60} | {h * 60 for h in self.capture_hours}
+            ai = {m for m in ai if m % 60} | {h * 60 for h in self.ai_hours}
+        return sorted(times), sorted(ai)
+
+
+class CaptureNow(m.Command):
+    capture_now: Literal[True]
 
 
 CAMERA = "camera_id,slot_no,kind,model,host(lan_address) AS lan_address,status,version"
 TREE = "tree_id,code,name,note,location_asset_id,status,version"
 SCHEDULE = (
-    "capture_hours,ai_hours,to_char(night_start,'HH24:MI') AS night_start,"
+    "capture_minutes,ai_minutes,capture_hours,ai_hours,to_char(night_start,'HH24:MI') AS night_start,"
     "to_char(night_end,'HH24:MI') AS night_end,version"
 )
 VIEW_KEYS = ("view_id", "camera_id", "camera_no", "preset_no", "purpose", "sample_tree_id", "name", "active")
 
+# 拍照时间、马上拍一次：原因码 → (HTTP 状态, 中文提示)
+CAPTURE_REJECTED = {
+    "CAMERA_TIMES_NOT_SUPPORTED": (409, "盒子程序还不支持，请先升级盒子"),
+    "CAMERA_CAPTURE_BOX_OFFLINE": (409, "盒子不在线，请检查盒子电源和网络"),
+    "CAMERA_CAPTURE_TOO_SOON": (409, "刚拍过，3 分钟后再试"),
+    "CAMERA_CAPTURE_NO_VIEW": (422, "这台盒子还没有视角，请先添加"),
+}
 # 唯一约束 → 409
 TAKEN = {
     "cameras_active_slot_uq": ("CAMERA_SLOT_TAKEN", "这台盒子的这个编号已有在用的相机"),
@@ -308,6 +332,38 @@ def update_tree(tx, unit_id: UUID, tree_id: UUID, body: TreeUpdate) -> dict:
     return _command(tx, f"sample-tree-update:{unit_id}:{tree_id}", body, apply)
 
 
+def box_times(tx, gateway_id) -> dict:
+    """{"online":…, "supported":…}：盒子在不在线、程序支不支持拍照时间到分钟（迁移 160）。"""
+    return tx.one("SELECT farm.camera_box_times(%s) AS state", (gateway_id,))["state"]
+
+
+def _reject_capture(code):
+    status, message = CAPTURE_REJECTED[code]
+    fail(code, message, status)
+
+
+def capture_now(tx, unit_id: UUID, gateway_id: UUID, body: CaptureNow) -> dict:
+    """马上拍一次：这台盒子的全部视角拍一轮。盒子 1 分钟内来取，拍完自己传。"""
+    unit = _field(tx, unit_id)
+    _gateway(tx, unit, gateway_id)
+
+    def apply():
+        state = box_times(tx, gateway_id)
+        if not state["online"]:
+            _reject_capture("CAMERA_CAPTURE_BOX_OFFLINE")
+        if not state["supported"]:
+            _reject_capture("CAMERA_TIMES_NOT_SUPPORTED")
+        try:
+            return tx.one("SELECT farm.camera_capture_now(%s,%s) AS scheduled_at", (gateway_id, tx.actor))
+        except psycopg.errors.CheckViolation as error:
+            code = (error.diag.message_primary or "").removeprefix("HUAI_REASON:")
+            if code in CAPTURE_REJECTED:
+                _reject_capture(code)
+            raise
+
+    return _command(tx, f"camera-capture-now:{unit_id}:{gateway_id}", body, apply)
+
+
 def save_schedule(tx, unit_id: UUID, gateway_id: UUID, body: ScheduleSave) -> dict:
     unit = _field(tx, unit_id)
     _gateway(tx, unit, gateway_id)
@@ -318,18 +374,21 @@ def save_schedule(tx, unit_id: UUID, gateway_id: UUID, body: ScheduleSave) -> di
             (tx.org, gateway_id),
         )
         _version(before["version"] if before else 0, body.expected_version)
-        values = (body.capture_hours, body.ai_hours, body.night_start, body.night_end, tx.actor)
+        times, ai = body.times()
+        if any(at % 60 for at in times) and not box_times(tx, gateway_id)["supported"]:
+            _reject_capture("CAMERA_TIMES_NOT_SUPPORTED")
+        values = (times, ai, body.night_start, body.night_end, tx.actor)
         if before:
             return _write(
                 tx,
-                f"""UPDATE farm.camera_schedules SET capture_hours=%s,ai_hours=%s,night_start=%s,night_end=%s,
+                f"""UPDATE farm.camera_schedules SET capture_minutes=%s,ai_minutes=%s,night_start=%s,night_end=%s,
                 updated_by=%s,updated_at=clock_timestamp(),version=version+1
                 WHERE organization_id=%s AND gateway_id=%s RETURNING {SCHEDULE}""",
                 (*values, tx.org, gateway_id),
             )
         return _write(
             tx,
-            f"""INSERT INTO farm.camera_schedules(capture_hours,ai_hours,night_start,night_end,updated_by,
+            f"""INSERT INTO farm.camera_schedules(capture_minutes,ai_minutes,night_start,night_end,updated_by,
             organization_id,gateway_id) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING {SCHEDULE}""",
             (*values, tx.org, gateway_id),
         )

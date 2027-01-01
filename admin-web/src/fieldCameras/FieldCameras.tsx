@@ -3,9 +3,9 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { releaseFarmMediaUrl, type FarmClient } from '../api/farm'
 import { QueuedPhoto } from '../api/queuedMedia'
 import { Button, Dialog, EmptyState, ErrorState, ListFrame, Loading, Pill, Table, useServerList, type TableColumn } from '../design'
-import { activeCameras, cameraApi, cameraError, cameraMediaQueue, KIND_LABEL, minuteText, useCameraMediaLoad, type Camera, type CameraApi, type CameraBox, type CameraPhoto, type CameraSection, type CameraView, type PhotoAdjustment, type PtzPosition, type Round, type RoundState } from './api'
+import { activeCameras, cameraApi, cameraError, cameraMediaQueue, isRejected, KIND_LABEL, minuteText, useCameraMediaLoad, type Camera, type CameraApi, type CameraBox, type CameraPhoto, type CameraSection, type CameraView, type PhotoAdjustment, type PtzPosition, type Round, type RoundState } from './api'
 import { AiConclusion } from './AiConclusion'
-import { CameraSettings } from './CameraForms'
+import { CameraSettings, RemoveCamera } from './CameraForms'
 import { DayJump, nextDay, useJumpable } from './DayJump'
 import { PtzPanel, ptzBlockedText } from './PtzPanel'
 import { SeasonLine } from './SeasonLine'
@@ -37,6 +37,34 @@ function Rounds({ box }: { box: CameraBox }) {
     </button>)}
     {shown && <ul className="field-cameras-missing">{missingText(shown).map((text, index) => <li key={index}>{text}</li>)}</ul>}
   </div>
+}
+
+const CAPTURE_CHECK_MS = 15_000, CAPTURE_CHECKS = 24
+/** 马上拍一次：三台相机各视角拍一轮。点过以后隔一会儿刷新一次，直到这一轮有结果（最多 6 分钟）。 */
+function CaptureNow({ api, box, onRefresh, checkMs = CAPTURE_CHECK_MS }: { api: CameraApi; box: CameraBox; onRefresh: () => void; checkMs?: number }) {
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [asked, setAsked] = useState(''), [checks, setChecks] = useState(0)
+  const command = useRef('')
+  const round = asked ? box.rounds_today.find(item => Date.parse(item.scheduled_at) === Date.parse(asked)) : undefined
+  const waiting = !!asked && (!round || round.state === 'WAITING') && checks < CAPTURE_CHECKS
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setTimeout(() => { setChecks(value => value + 1); onRefresh() }, checkMs)
+    return () => clearTimeout(timer)
+  }, [waiting, checks, checkMs, onRefresh])
+  const blocked = !box.times?.supported ? '盒子程序升级后可用' : !box.times.online ? '盒子离线' : ''
+  async function shoot() {
+    setBusy(true); setMessage(''); setAsked('')
+    command.current ||= crypto.randomUUID()  // 结果不明时再点，沿用同一个编号，不会多拍一轮
+    try {
+      const done = await api.write({ method: 'PUT', path: `/camera-boxes/${encodeURIComponent(box.gateway_id)}/schedule`, body: { capture_now: true } }, command.current) as { scheduled_at: string }
+      command.current = ''; setChecks(0); setAsked(done.scheduled_at); onRefresh()
+    } catch (reason) {
+      if (isRejected(reason)) command.current = ''
+      setMessage(cameraError(reason))
+    } finally { setBusy(false) }
+  }
+  const text = blocked || message || (!asked ? '' : waiting ? (round?.received ? `正在拍，已收到 ${round.received}/${round.expected}` : '已通知盒子，约 1 分钟内开始拍') : round && round.state !== 'WAITING' ? `${minuteText(asked).slice(-5)} 这次${roundLabel(round)}` : round?.received ? `已收到 ${round.received}/${round.expected}` : '还没收到照片，请稍后刷新')
+  return <div className="field-cameras-capture"><Button size="sm" loading={busy} disabled={!!blocked || waiting} onClick={() => { void shoot() }}>马上拍一次</Button><span role="status">{text}</span></div>
 }
 
 /** first：大图，马上取并排在最前；其余的快滚动到时才取。 */
@@ -146,7 +174,7 @@ export interface FieldCamerasProps {
 }
 export function FieldCameras({ client, company, unitId, canEdit, picker }: FieldCamerasProps) {
   const api = useMemo(() => cameraApi(client, company, unitId), [client, company, unitId])
-  const [loaded, setLoaded] = useState<{ api: CameraApi; section: CameraSection } | null>(null), [failed, setFailed] = useState<{ api: CameraApi; message: string } | null>(null), [loading, setLoading] = useState(true), [round, setRound] = useState(0)
+  const [loaded, setLoaded] = useState<{ api: CameraApi; section: CameraSection } | null>(null), [failed, setFailed] = useState<{ api: CameraApi; message: string } | null>(null), [loading, setLoading] = useState(true), [removing, setRemoving] = useState<Camera | null>(null), [round, setRound] = useState(0)
   const refresh = useCallback(() => setRound(value => value + 1), [])
   useEffect(() => {
     const abort = new AbortController()
@@ -162,6 +190,8 @@ export function FieldCameras({ client, company, unitId, canEdit, picker }: Field
   // 换了地块或公司，上一块的资料和报错都不再显示。
   const section = loaded?.api === api ? loaded.section : null, error = failed?.api === api ? failed.message : ''
   const boxes = section?.boxes.filter(box => activeCameras(box).length) ?? []
+  const editable = canEdit && !!section?.can_edit
+  const columns = editable ? [...cameraColumns, { key: 'remove', title: '操作', width: 84, render: (camera: Camera) => <Button size="sm" variant="danger" aria-label={`删除${camera.slot_no}号相机`} onClick={() => setRemoving(camera)}>删除</Button> }] : cameraColumns
   const views = section?.views.filter(view => view.active || view.latest) ?? []
   return <section className="places-section field-cameras-section" aria-label="摄像头">
     <header><h2>摄像头</h2>{picker}<Button loading={loading} onClick={refresh}>刷新</Button></header>
@@ -171,14 +201,16 @@ export function FieldCameras({ client, company, unitId, canEdit, picker }: Field
       {!section && !error && <Loading compact label="正在读取摄像头…" />}
       {section && <>
         {!boxes.length && !views.length && <EmptyState compact title="还没有登记相机" />}
-        {boxes.map(box => <div className="field-cameras-box" key={box.gateway_id}>
+        {boxes.map(box => <div className={editable ? 'field-cameras-box field-cameras-box--edit' : 'field-cameras-box'} key={box.gateway_id}>
           <h3>{box.name}{box.auth_status !== 'ACTIVE' && <Pill tone="warn">盒子未启用</Pill>}</h3>
-          <Table label={`${box.name}的相机`} columns={cameraColumns} rows={activeCameras(box)} rowKey="camera_id" />
+          <Table label={`${box.name}的相机`} columns={columns} rows={activeCameras(box)} rowKey="camera_id" />
+          {canEdit && section.can_edit && <CaptureNow api={api} box={box} onRefresh={refresh} />}
           <Rounds box={box} />
         </div>)}
         {(boxes.length > 0 || views.length > 0) && <SeasonLine api={api} refresh={round} />}
         <PhotoWall api={api} section={section} views={views} canAdjust={canEdit && section.can_edit} onSaved={refresh} />
         {(canEdit && section.can_edit || section.can_view_evidence) && <CameraSettings api={api} section={section} canEdit={canEdit && section.can_edit} onSaved={refresh} />}
+        {removing && <RemoveCamera api={api} camera={removing} onClose={() => setRemoving(null)} onSaved={refresh} />}
       </>}
     </div>
   </section>

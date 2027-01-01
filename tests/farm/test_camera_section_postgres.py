@@ -114,6 +114,15 @@ def test_section_shows_views_rounds_and_offline(s):
     assert views["南全景"]["latest"] is None
     assert (views["球机三号位"]["camera_no"], views["球机三号位"]["preset_no"]) == (4, 3)
 
+    # 删掉一号相机：照片墙没有它，当天轮次也不再算它；别的照旧
+    camera = next(x for x in box["cameras"] if x["camera_id"] == one)
+    data(s.manager.put(s.url(f"cameras/{one}"), json=command(
+        expected_version=camera["version"], model="示例枪机", lan_address="192.168.50.101", status="REMOVED")))
+    got = data(s.manager.get(s.url("cameras")))
+    assert {v["name"] for v in got["views"]} == {"南全景", "球机三号位"}
+    first = got["boxes"][0]["rounds_today"][0]
+    assert (first["expected"], first["received"], first["missing"]) == (2, 1, [miss])
+
 
 def test_history_pages_without_gaps_and_stays_with_its_field(s):
     ptz = s.add(4, "PTZ")
@@ -243,3 +252,10 @@ def test_new_camera_single_round_not_offline():
     # 刚登记的相机只有 1 个过了 3 小时的轮次，就算没照片也不算掉线
     rounds = [_round(9, [str(CAM)], []), _round(12, [str(CAM)], [])]
     assert camera_section.camera_offline(rounds, CAM, at(12).replace(minute=10)) is False
+
+
+def test_dome_adjusted_after_the_missed_rounds_is_online():
+    rounds = [_round(7, [str(CAM)], []), _round(8, [str(CAM)], [])]
+    now = at(12).replace(minute=10)
+    assert camera_section.camera_offline(rounds, CAM, now, at(7).replace(minute=30)) is True
+    assert camera_section.camera_offline(rounds, CAM, now, at(9)) is False

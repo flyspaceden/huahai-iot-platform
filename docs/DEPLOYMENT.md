@@ -6910,3 +6910,15 @@ nginx 多出的 1 段和 2 条可以留着（没有代码接，回 404）；要�
 次序反了也不会坏：没有迁移时下发服务记一条 `Network settings notice skipped`，别的照常。
 
 回退：删掉第 3 步给下发服务加的 drop-in，`systemctl daemon-reload` 后重启它；要清干净再跑 `sql/baseline/next/rollback/159_gateway_network_waiting_down.sql`。没有数据要处理，盒子回到每 10 分钟自己来取。
+
+## 40. 自己定拍照时间、“马上拍一次”（迁移 160；盒子 2.5.2-ed2）
+
+设计：[ORCHARD_CAMERA_CUSTOM_TIMES_DESIGN_20270101.md](plans/ORCHARD_CAMERA_CUSTOM_TIMES_DESIGN_20270101.md)。属 **L2**（有迁移，改下发服务和盒子程序）。不改 nginx、不改环境文件。
+
+1. 备份、临时库演练、执行 `sql/baseline/next/160_camera_custom_times.sql`，做法照 38.1。依赖 121、149、150。执行后核对 `farm.camera_schedules` 每行的 `capture_minutes` 等于原来的 `capture_hours` 乘 60。旧后端在新库上照常能用。
+2. 发后端；下发服务照第 39 章第 3 步另加 drop-in 换到新发布目录。**先后端，再网页。**
+3. 发网页。
+4. 打包并登记 2.5.2-ed2，和用户约好时间再升级盒子。没升级前：整点照旧拍，网页不能加非整点时间，“马上拍一次”是灰的。
+5. 核对：点“马上拍一次”，约 1 分钟内开始拍；加一个非整点时间，到点有照片。
+
+回退：先退网页，再退后端和下发服务；数据库不用动。盒子要退回旧程序时，先把非整点时间改回整点，不然那几次不拍。真要退数据库用 `sql/baseline/next/rollback/160_camera_custom_times_down.sql`，有非整点时间或“马上拍一次”的记录时它会拒绝。

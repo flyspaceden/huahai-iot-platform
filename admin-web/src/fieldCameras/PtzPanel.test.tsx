@@ -4,7 +4,7 @@ import { cameraApi, type CameraBox, type CameraView, type PtzCommand } from './a
 import { PtzPanel } from './PtzPanel'
 
 const VIEW = { view_id: 'v2', camera_id: 'c3', camera_no: 3, preset_no: 2, purpose: 'PANORAMA', sample_tree_id: null, name: '球机预置位2', active: true, latest: null, ptz_adjust: 'READY', ptz_occupied_by: null, adjusted_at: null } as CameraView
-const BOX = { gateway_id: 'g1', name: '示例果园盒子', auth_status: 'ACTIVE', schedule: { capture_hours: [7, 9, 11, 13, 15, 17], ai_hours: [], night_start: '19:00', night_end: '06:00', version: 1 }, cameras: [], rounds_today: [] } as CameraBox
+const BOX = { gateway_id: 'g1', name: '示例果园盒子', auth_status: 'ACTIVE', schedule: { capture_minutes: [420, 540, 660, 780, 900, 1020], ai_minutes: [], night_start: '19:00', night_end: '06:00', version: 1 }, cameras: [], rounds_today: [] } as CameraBox
 const PREVIEW = { asset_id: 'pv1', captured_at: '2026-12-20T12:31:05+08:00' }
 const reply = (body: Record<string, unknown>, status: PtzCommand['status'], extra: Partial<PtzCommand> = {}): PtzCommand =>
   ({ request_id: String(body.client_command_id), action: body.action as PtzCommand['action'], status, error_code: null, position: null, preview: null, expires_at: '2026-12-20T12:32:00+08:00', ...extra })
@@ -36,9 +36,9 @@ it('打开面板先发 GOTO，回来后显示预览和“12:31 拍”', async ()
   expect(posts[0]).toMatchObject({ camera_id: 'c3', preset_no: 2, action: 'GOTO', direction: null, step: null, client_command_id: expect.any(String) })
 })
 
-it('等结果时方向键都是灰的，显示“球机转动中，约 15 秒…”', async () => {
+it('等结果时方向键都是灰的，显示“球机转动中，约 10 秒…”', async () => {
   setup({ post: () => new Promise(() => {}) })
-  expect(await screen.findByText('球机转动中，约 15 秒…')).toBeInTheDocument()
+  expect(await screen.findByText('球机转动中，约 10 秒…')).toBeInTheDocument()
   for (const name of KEYS) expect(screen.getByRole('button', { name })).toBeDisabled()
 })
 
@@ -72,16 +72,16 @@ it('关闭面板发 END', async () => {
   await waitFor(() => expect(posts.map(item => item.action)).toEqual(['GOTO', 'END']))
 })
 
-it('这台盒子的拍照钟点 10 分钟内就到时，面板写“HH:00 要整点拍照，没存的挪动会被冲掉”', async () => {
+it('这台盒子的拍照时间 10 分钟内就到时，面板写“HH:MM 要拍照，没存的挪动会被冲掉”', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-20T12:52:00+08:00'))
   setup()
-  expect(await screen.findByText('13:00 要整点拍照，没存的挪动会被冲掉')).toBeInTheDocument()
+  expect(await screen.findByText('13:00 要拍照，没存的挪动会被冲掉')).toBeInTheDocument()
 })
 
-it('回报 BUSY_ROUND 显示“正在整点拍照，过几分钟再试”', async () => {
+it('回报 BUSY_ROUND 显示“正在拍照，过几分钟再试”', async () => {
   setup({ result: body => reply(body, 'FAILED', { error_code: 'BUSY_ROUND' }) })
-  expect(await screen.findByText('正在整点拍照，过几分钟再试')).toBeInTheDocument()
+  expect(await screen.findByText('正在拍照，过几分钟再试')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '左' })).toBeEnabled()
 })
 

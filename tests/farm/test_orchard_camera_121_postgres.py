@@ -167,6 +167,7 @@ def test_begin_upload_complete_once(world):
     ]
     assert plan["schedule"] == {
         "capture_hours": [7, 9, 11, 13, 15, 17],
+        "capture_minutes": [420, 540, 660, 780, 900, 1020],
         "ai_hours": [11, 15],
         "night_start": "19:00",
         "night_end": "06:00",
