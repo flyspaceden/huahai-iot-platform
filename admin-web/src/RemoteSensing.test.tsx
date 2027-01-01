@@ -22,6 +22,12 @@ it('shows an enrolled job without lighting data coverage or fetching an absent i
   fireEvent.click(screen.getByRole('button',{name:'查看遥感任务'}));expect(open).toHaveBeenCalledOnce()
 })
 
+it('种植基地的弹窗写地块识别',()=>{
+  render(<RemoteSensingDialog field stationName="示例果园" job={queued} onClose={()=>{}}/>)
+  expect(screen.getByRole('heading',{name:'示例果园 地块识别'})).toBeInTheDocument()
+  expect(screen.queryByText(/塘面/)).not.toBeInTheDocument()
+})
+
 it('removes another base job while loading a changed catalog scope',async()=>{
   vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[],jobs:[queued]}).mockImplementationOnce(()=>new Promise(()=>{}))
   function View({scope}:{scope:string}){const result=useRemoteCatalog(true,scope);return <span>{result.jobs.map(job=>job.station_id).join(',')||'no-job'}</span>}
