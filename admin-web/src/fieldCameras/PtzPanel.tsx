@@ -43,7 +43,7 @@ export interface PtzPanelProps {
 }
 export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: PtzPanelProps) {
   const presetNo = view.preset_no ?? 0
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [preview, setPreview] = useState<PtzCommand['preview']>(null), [step, setStep] = useState<PtzStep>('SMALL'), [, setTick] = useState(0)
+  const [busy, setBusy] = useState<PtzAction | null>(null), [message, setMessage] = useState(''), [preview, setPreview] = useState<PtzCommand['preview']>(null), [step, setStep] = useState<PtzStep>('LARGE'), [, setTick] = useState(0)
   const live = useRef(true), running = useRef<Promise<void> | null>(null), started = useRef(false), ended = useRef(false)
   // 结果不明（断网、5xx）的那条：再发同样的内容时沿用它的编号，服务器回原来那条
   const unsent = useRef<{ content: string; id: string } | null>(null)
@@ -80,9 +80,9 @@ export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: Pt
 
   function send(action: PtzAction, direction: PtzDirection | null = null) {
     if (running.current || blocked) return
-    setBusy(true); setMessage('')
+    setBusy(action); setMessage('')
     const body: PtzBody = { camera_id: view.camera_id, preset_no: presetNo, action, direction, step: direction ? step : null }
-    running.current = exchange(body).finally(() => { running.current = null; if (live.current) setBusy(false) })
+    running.current = exchange(body).finally(() => { running.current = null; if (live.current) setBusy(null) })
   }
 
   // 打开先转到这个预置位拍一张预览；不能调时什么都不发
@@ -123,22 +123,26 @@ export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: Pt
   }
 
   const soon = captureSoon(box?.schedule?.capture_hours)
-  const off = busy || !!blocked
+  const off = !!busy || !!blocked
   const key = (label: string, direction: PtzDirection) => <Button disabled={off} onClick={() => send('STEP', direction)}>{label}</Button>
   return <Dialog open onClose={close} title={`调整：${view.name}（${view.camera_no}号球机）`} size="md"
     footer={<Button variant="primary" disabled={off} onClick={() => send('SAVE')}>存为预置位 {presetNo}</Button>}>
     <div className="field-cameras-ptz">
       <Preview api={api} preview={preview} alt={`${view.name} 预览`} />
-      <div className="field-cameras-ptz-pad">
-        <span />{key('上', 'UP')}<span />
-        {key('左', 'LEFT')}<Button disabled={off} onClick={() => send('GOTO')}>回到预置位</Button>{key('右', 'RIGHT')}
-        <span />{key('下', 'DOWN')}<span />
-      </div>
-      <div className="field-cameras-actions">{key('拉近', 'ZOOM_IN')}{key('拉远', 'ZOOM_OUT')}</div>
-      <Segmented label="步子" options={STEPS} value={step} onChange={value => setStep(value as PtzStep)} />
       <div className="field-cameras-ptz-status" role="status">
-        {blocked || (busy ? '球机转动中…' : message)}
+        {blocked || (busy === 'SAVE' ? '保存中…' : busy ? '球机转动中，约 15 秒…' : message)}
         {soon && !blocked && <strong>{soon} 要整点拍照，没存的挪动会被冲掉</strong>}
+      </div>
+      <div className="field-cameras-ptz-controls">
+        <div className="field-cameras-ptz-pad">
+          <span />{key('上', 'UP')}<span />
+          {key('左', 'LEFT')}<Button disabled={off} onClick={() => send('GOTO')}>回到预置位</Button>{key('右', 'RIGHT')}
+          <span />{key('下', 'DOWN')}<span />
+        </div>
+        <div className="field-cameras-ptz-side">
+          <Segmented label="步子" options={STEPS} value={step} onChange={value => setStep(value as PtzStep)} />
+          {key('拉近', 'ZOOM_IN')}{key('拉远', 'ZOOM_OUT')}
+        </div>
       </div>
     </div>
   </Dialog>

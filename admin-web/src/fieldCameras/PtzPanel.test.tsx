@@ -36,22 +36,22 @@ it('打开面板先发 GOTO，回来后显示预览和“12:31 拍”', async ()
   expect(posts[0]).toMatchObject({ camera_id: 'c3', preset_no: 2, action: 'GOTO', direction: null, step: null, client_command_id: expect.any(String) })
 })
 
-it('等结果时方向键都是灰的，显示“球机转动中…”', async () => {
+it('等结果时方向键都是灰的，显示“球机转动中，约 15 秒…”', async () => {
   setup({ post: () => new Promise(() => {}) })
-  expect(await screen.findByText('球机转动中…')).toBeInTheDocument()
+  expect(await screen.findByText('球机转动中，约 15 秒…')).toBeInTheDocument()
   for (const name of KEYS) expect(screen.getByRole('button', { name })).toBeDisabled()
 })
 
-it('点“左”发 STEP LEFT SMALL；切到“大”后发 LARGE', async () => {
+it('点“左”默认发 STEP LEFT LARGE；切到“小”后发 SMALL', async () => {
   const { posts } = setup()
   await screen.findByText('12:31 拍')
   fireEvent.click(screen.getByRole('button', { name: '左' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '左' })).toBeEnabled())
-  fireEvent.click(screen.getByRole('radio', { name: '大' }))
+  fireEvent.click(screen.getByRole('radio', { name: '小' }))
   fireEvent.click(screen.getByRole('button', { name: '左' }))
   await waitFor(() => expect(posts).toHaveLength(3))
-  expect(posts[1]).toMatchObject({ action: 'STEP', direction: 'LEFT', step: 'SMALL' })
-  expect(posts[2]).toMatchObject({ action: 'STEP', direction: 'LEFT', step: 'LARGE' })
+  expect(posts[1]).toMatchObject({ action: 'STEP', direction: 'LEFT', step: 'LARGE' })
+  expect(posts[2]).toMatchObject({ action: 'STEP', direction: 'LEFT', step: 'SMALL' })
   expect(new Set(posts.map(item => item.client_command_id)).size).toBe(3)
 })
 
