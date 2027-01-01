@@ -77,10 +77,10 @@ export function RegisterCamera(props: Shared & { gatewayId: string; onClose: () 
   return <CameraForm {...props} />
 }
 
-function RemoveCamera({ api, camera, onClose, onSaved }: { api: CameraApi; camera: Camera; onClose: () => void; onSaved: () => void }) {
+export function RemoveCamera({ api, camera, onClose, onSaved }: { api: CameraApi; camera: Camera; onClose: () => void; onSaved: () => void }) {
   const { busy, error, submit } = useSubmit(api, () => { onSaved(); onClose() })
-  return <Dialog open role="alertdialog" title={`拆除${camera.slot_no}号相机？`} closeDisabled={busy} onClose={onClose} footer={<><Button disabled={busy} onClick={onClose}>取消</Button><Button variant="danger" loading={busy} onClick={() => { void submit(() => ({ method: 'PUT', path: `/cameras/${encodeURIComponent(camera.camera_id)}`, body: { expected_version: camera.version, model: camera.model, lan_address: camera.lan_address, status: 'REMOVED' } })) }}>拆除</Button></>}>
-    <p>拆除后不能恢复，要用须重新登记。以前的照片会保留。</p>{error && <p className="form-error" role="alert">{error}</p>}
+  return <Dialog open role="alertdialog" title={`删除${camera.slot_no}号${KIND_LABEL[camera.kind]}？`} closeDisabled={busy} onClose={onClose} footer={<><Button disabled={busy} onClick={onClose}>取消</Button><Button variant="danger" loading={busy} onClick={() => { void submit(() => ({ method: 'PUT', path: `/cameras/${encodeURIComponent(camera.camera_id)}`, body: { expected_version: camera.version, model: camera.model, lan_address: camera.lan_address, status: 'REMOVED' } })) }}>删除</Button></>}>
+    <p>删除后，后台和大屏都不再显示这台相机和它的照片，也不再拍照。要再用须重新登记。</p>{error && <p className="form-error" role="alert">{error}</p>}
   </Dialog>
 }
 
@@ -222,11 +222,11 @@ export function CameraSettings({ api, section, canEdit, onSaved }: Shared & { ca
     <div {...tabPanelProps('field-cameras', tab)}>
       {notice && <p role="status" className="farm-notice">{notice}</p>}
       {tab === 'camera' && <>
-        {cameras.map(({ box, camera }) => <div className="field-cameras-row" key={camera.camera_id}><strong>{camera.slot_no}号 {KIND_LABEL[camera.kind]}</strong><span>{boxes.length > 1 && box.name}</span><Button size="sm" onClick={() => open({ type: 'camera', camera })}>修改</Button><Button size="sm" onClick={() => open({ type: 'remove', camera })}>拆除</Button></div>)}
+        {cameras.map(({ box, camera }) => <div className="field-cameras-row" key={camera.camera_id}><strong>{camera.slot_no}号 {KIND_LABEL[camera.kind]}</strong><span>{boxes.length > 1 && box.name}</span><Button size="sm" onClick={() => open({ type: 'camera', camera })}>修改</Button><Button size="sm" onClick={() => open({ type: 'remove', camera })}>删除</Button></div>)}
         {section.boxes.length ? <Button variant="primary" onClick={() => open({ type: 'camera' })}>登记相机</Button> : <p>这个基地还没有盒子，装好盒子后再登记相机。</p>}
       </>}
       {tab === 'view' && <>
-        <ListFrame list={views} label="视角" unit="个" search="视角名称" sortable end={cameras.length > 0 && <Button variant="primary" onClick={() => open({ type: 'view' })}>添加视角</Button>}>{views.rows.map(view => { const owner = cameras.find(row => row.camera.camera_id === view.camera_id); return <div className="field-cameras-row" key={view.view_id}><strong>{view.name}</strong><span>{view.camera_no}号相机{view.preset_no != null && ` 预置位${view.preset_no}`}{!view.active && <Pill>已停用</Pill>}{view.adjusted_at && <span>方向最后调整：{minuteText(view.adjusted_at)}</span>}</span>{owner ? <Button size="sm" onClick={() => open({ type: 'view', view })}>修改</Button> : <Pill>相机已拆</Pill>}</div> })}</ListFrame>
+        <ListFrame list={views} label="视角" unit="个" search="视角名称" sortable end={cameras.length > 0 && <Button variant="primary" onClick={() => open({ type: 'view' })}>添加视角</Button>}>{views.rows.map(view => { const owner = cameras.find(row => row.camera.camera_id === view.camera_id); return <div className="field-cameras-row" key={view.view_id}><strong>{view.name}</strong><span>{view.camera_no}号相机{view.preset_no != null && ` 预置位${view.preset_no}`}{!view.active && <Pill>已停用</Pill>}{view.adjusted_at && <span>方向最后调整：{minuteText(view.adjusted_at)}</span>}</span>{owner ? <Button size="sm" onClick={() => open({ type: 'view', view })}>修改</Button> : <Pill>相机已删除</Pill>}</div> })}</ListFrame>
         {!cameras.length && <p>请先登记相机。</p>}
       </>}
       {tab === 'tree' && <>

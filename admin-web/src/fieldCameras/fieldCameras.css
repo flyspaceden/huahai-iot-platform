@@ -57,6 +57,7 @@
 .box-cameras { margin: 0; padding: 0 var(--sp-20) var(--sp-8); list-style: none; }
 .box-cameras > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); min-width: 0; padding: var(--sp-12) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .box-cameras > li > span:not(.ds-pill) { color: var(--muted); font-size: var(--fs-13); }
+.box-cameras > li > button { margin-left: auto; }
 .box-cameras-state { padding: 0 var(--sp-20) var(--sp-16); }
 @media (max-width: 640px) { .box-cameras, .box-cameras-state { padding-inline: var(--sp-16); } }
 

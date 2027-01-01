@@ -56,8 +56,8 @@ def _field(tx, unit_id):
     return unit
 
 
-def _rounds(tx, gateways, now):
-    """每台盒子最近的轮次，按时间升序。一天最多 48 轮，加上“马上拍一次”，100 行既够今天全部，也够判断掉线。"""
+def _rounds(tx, gateways, now, active):
+    """每台盒子最近的轮次，按时间升序；active 是没删除的相机，删掉的不算应到。一天最多 48 轮，加上“马上拍一次”，100 行既够今天全部，也够判断掉线。"""
     rounds = tx.all(
         """SELECT r.* FROM unnest(%s::uuid[]) g(gateway_id) CROSS JOIN LATERAL (
             SELECT round_id,gateway_id,scheduled_at,ai_round,expected_views FROM farm.camera_rounds
@@ -85,7 +85,7 @@ def _rounds(tx, gateways, now):
     }
     for r in rounds:
         rid = r["round_id"]
-        views = [(v["camera_id"], v["preset_no"]) for v in r["expected_views"]]
+        views = [(v["camera_id"], v["preset_no"]) for v in r["expected_views"] if str(v["camera_id"]) in active]
         r["expected"] = len(views)
         r["missing"] = [
             (camera, preset, reasons.get((rid, camera, preset)) or reasons.get((rid, camera, None))
@@ -200,7 +200,9 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
         (tx.org, station),
     )
     numbers = {str(c["camera_id"]): c["slot_no"] for c in cameras}
-    rounds = _rounds(tx, gateways, now)
+    # 删掉的相机：照片墙、轮次里都不再出现；照片和存证还在库里
+    live = [c for c in cameras if c["status"] == "ACTIVE"]
+    rounds = _rounds(tx, gateways, now, {str(c["camera_id"]) for c in live})
     today = now.astimezone(BEIJING).date()
     for box in boxes:
         own = [r for r in rounds if r["gateway_id"] == box["gateway_id"]]
@@ -224,7 +226,7 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
         "boxes": boxes,
         # 只有能调的人才算（要查盒子状态）；只读成员的 ptz_adjust 一律 null
         "views": _views(
-            tx, unit_id, cameras, numbers, _ptz_adjust(tx, cameras, gateways) if can_edit else {}
+            tx, unit_id, live, numbers, _ptz_adjust(tx, cameras, gateways) if can_edit else {}
         ),
         "sample_trees": tx.all(
             "SELECT tree_id,code,name,note,location_asset_id,status,version FROM farm.sample_trees "

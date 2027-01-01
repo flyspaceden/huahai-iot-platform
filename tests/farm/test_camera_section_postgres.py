@@ -114,6 +114,15 @@ def test_section_shows_views_rounds_and_offline(s):
     assert views["南全景"]["latest"] is None
     assert (views["球机三号位"]["camera_no"], views["球机三号位"]["preset_no"]) == (4, 3)
 
+    # 删掉一号相机：照片墙没有它，当天轮次也不再算它；别的照旧
+    camera = next(x for x in box["cameras"] if x["camera_id"] == one)
+    data(s.manager.put(s.url(f"cameras/{one}"), json=command(
+        expected_version=camera["version"], model="示例枪机", lan_address="192.168.50.101", status="REMOVED")))
+    got = data(s.manager.get(s.url("cameras")))
+    assert {v["name"] for v in got["views"]} == {"南全景", "球机三号位"}
+    first = got["boxes"][0]["rounds_today"][0]
+    assert (first["expected"], first["received"], first["missing"]) == (2, 1, [miss])
+
 
 def test_history_pages_without_gaps_and_stays_with_its_field(s):
     ptz = s.add(4, "PTZ")
