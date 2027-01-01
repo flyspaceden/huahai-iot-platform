@@ -68,8 +68,10 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
     return request<PondAlertPage>('/screen-overview/pond-alerts?' + params, { signal })
   }, [pondCompany, pondStation])
   const pondEnabled = import.meta.env.VITE_ADMIN_MODE === 'api' && !preview && Boolean(access?.effective_permissions.includes('surface.screen.access')) && (scope === 'platform' || Boolean(pondCompany && pondStation))
-  const remotePath = scope === 'base' ? '/screens/' + encodeURIComponent(data?.slug || '') + '/remote-sensing' : '/remote-sensing'
-  const remoteCatalog = useRemoteCatalog(!preview && (scope !== 'base' || Boolean(data?.slug)), scope + ':' + stations.map(station => station.station_id).sort().join(','), remotePath)
+  // 地块画面不读塘口快照，data 一直为空，基地编号改从目录取
+  const remoteBase = data?.slug || pond?.catalog?.station_id || ''
+  const remotePath = scope === 'base' ? '/screens/' + encodeURIComponent(remoteBase) + '/remote-sensing' : '/remote-sensing'
+  const remoteCatalog = useRemoteCatalog(!preview && (scope !== 'base' || Boolean(remoteBase)), scope + ':' + stations.map(station => station.station_id).sort().join(','), remotePath)
   const remote = remoteCatalog.items.find(item => item.station_id === selectedId)
   const remoteJob = remoteCatalog.jobs.find(item=>item.station_id===selectedId)
   const [remoteOpen, setRemoteOpen] = useState(false)
