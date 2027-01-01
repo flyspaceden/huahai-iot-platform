@@ -61,9 +61,12 @@
 .field-cameras-adjust-entry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); color: var(--muted); font-size: var(--fs-12); }
 .field-cameras-ptz { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: var(--sp-12); }
 .field-cameras-ptz-preview { display: grid; gap: var(--sp-4); width: 100%; margin: 0; color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.field-cameras-ptz-preview .field-cameras-full img { max-height: 36vh; }
+.field-cameras-ptz-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-12) var(--sp-24); }
+.field-cameras-ptz-side { display: grid; justify-items: stretch; gap: var(--sp-8); }
 .field-cameras-ptz-pad { display: grid; grid-template-columns: repeat(3, minmax(64px, auto)); gap: var(--sp-8); }
 .field-cameras-ptz-pad > .ds-btn { width: 100%; }
-.field-cameras-ptz-status { display: grid; gap: var(--sp-4); min-height: calc(var(--fs-13) * 2 * var(--lh-body)); color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); text-align: center; }
+.field-cameras-ptz-status { display: grid; gap: var(--sp-4); min-height: calc(var(--fs-13) * var(--lh-body)); color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); text-align: center; }
 .field-cameras-ptz-status strong { color: var(--warn-ink); font-weight: 600; }
 .field-cameras-adjust { grid-column: 1 / -1; display: grid; gap: var(--sp-8); padding-block: var(--sp-4); border-top: 1px dashed var(--line-strong); font-size: var(--fs-12); }
 .field-cameras-adjust > button { justify-self: start; padding: var(--sp-4) var(--sp-8); border: 0; border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
