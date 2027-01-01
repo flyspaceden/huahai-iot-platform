@@ -6913,6 +6913,10 @@ nginx 多出的 1 段和 2 条可以留着（没有代码接，回 404）；要�
 
 ## 40. 自己定拍照时间、“马上拍一次”（迁移 160；盒子 2.5.2-ed2）
 
+> **2027-01-01 已上线**：迁移 160、后端、下发服务、网页都已换好，2.5.2-ed2 已登记。**还没装到任何盒子**，真盒子、真球机没试过。
+> 迁移前备份 `/data/backups/huahai-camera-times-20270101-160834/`；下发服务退回：删掉 `…-camera-times-20270101.conf`，`systemctl daemon-reload`，重启 `huahai-config-dispatch`。
+> 在 Mac 上打包上传时用 `COPYFILE_DISABLE=1 tar --no-xattrs …`，否则会夹带 `._` 文件，登记预检报 `APP_COMMISSIONING_FAILED`。
+
 设计：[ORCHARD_CAMERA_CUSTOM_TIMES_DESIGN_20270101.md](plans/ORCHARD_CAMERA_CUSTOM_TIMES_DESIGN_20270101.md)。属 **L2**（有迁移，改下发服务和盒子程序）。不改 nginx、不改环境文件。
 
 1. 备份、临时库演练、执行 `sql/baseline/next/160_camera_custom_times.sql`，做法照 38.1。依赖 121、149、150。执行后核对 `farm.camera_schedules` 每行的 `capture_minutes` 等于原来的 `capture_hours` 乘 60。旧后端在新库上照常能用。
