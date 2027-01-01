@@ -201,7 +201,7 @@ export function FieldCameras({ client, company, unitId, canEdit, picker }: Field
       {!section && !error && <Loading compact label="正在读取摄像头…" />}
       {section && <>
         {!boxes.length && !views.length && <EmptyState compact title="还没有登记相机" />}
-        {boxes.map(box => <div className="field-cameras-box" key={box.gateway_id}>
+        {boxes.map(box => <div className={editable ? 'field-cameras-box field-cameras-box--edit' : 'field-cameras-box'} key={box.gateway_id}>
           <h3>{box.name}{box.auth_status !== 'ACTIVE' && <Pill tone="warn">盒子未启用</Pill>}</h3>
           <Table label={`${box.name}的相机`} columns={columns} rows={activeCameras(box)} rowKey="camera_id" />
           {canEdit && section.can_edit && <CaptureNow api={api} box={box} onRefresh={refresh} />}

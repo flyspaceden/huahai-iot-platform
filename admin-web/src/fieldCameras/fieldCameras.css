@@ -61,6 +61,10 @@
 .box-cameras-state { padding: 0 var(--sp-20) var(--sp-16); }
 @media (max-width: 640px) { .box-cameras, .box-cameras-state { padding-inline: var(--sp-16); } }
 
+/* 手机上表格要左右滑：删除按钮钉在右边 */
+.field-cameras-box--edit :is(th, td):last-child { position: sticky; right: 0; z-index: 1; background: var(--surface); }
+.field-cameras-box--edit th:last-child { background: var(--surface-sunken); }
+
 /* 调球机：卡片下的“调整”、面板、照片历史里的“方向调整”分隔线 */
 .field-cameras-card { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-8); min-width: 0; }
 .field-cameras-adjust-entry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); color: var(--muted); font-size: var(--fs-12); }
