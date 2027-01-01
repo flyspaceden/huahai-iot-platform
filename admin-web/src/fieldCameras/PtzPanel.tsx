@@ -1,7 +1,7 @@
 // 调球机面板：打开先转到预置位拍预览，按方向键一步步挪，满意了存回这个预置位；关闭时告诉盒子调完了。
 import { useEffect, useRef, useState } from 'react'
 import { Button, Dialog, Segmented } from '../design'
-import { cameraError, isRejected, minuteText, ptzFailText, useMedia, type CameraApi, type CameraBox, type CameraView, type PtzAction, type PtzBody, type PtzCommand, type PtzDirection, type PtzStep } from './api'
+import { cameraError, isRejected, minuteText, ptzFailText, timeOfDay, useMedia, type CameraApi, type CameraBox, type CameraView, type PtzAction, type PtzBody, type PtzCommand, type PtzDirection, type PtzStep } from './api'
 
 // 至少查 45 次；SENT 服务器会留到有效期后 10 秒，所以还在 SENT 就查到那时（再宽 5 秒），最多 60 次兜底时钟不准
 const POLLS = 45, MAX_POLLS = 60, PREVIEW_POLLS = 15, SENT_GRACE_MS = 15_000
@@ -15,12 +15,12 @@ const reasonCode = (reason: unknown) => reason && typeof reason === 'object' && 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const hourMinute = (value: string) => minuteText(value).slice(-5)
 
-/** 下一个拍照钟点（北京时间）在 10 分钟内就返回“HH:00”。 */
-export function captureSoon(hours: number[] | undefined, now = Date.now()) {
-  if (!hours?.length) return ''
+/** 下一个拍照时间（北京时间）在 10 分钟内就返回“HH:MM”。times：当天第几分钟。 */
+export function captureSoon(times: number[] | undefined, now = Date.now()) {
+  if (!times?.length) return ''
   const local = new Date(now + 8 * 3600_000), minutes = local.getUTCHours() * 60 + local.getUTCMinutes() + local.getUTCSeconds() / 60
-  const next = [...hours].sort((a, b) => a - b).map(hour => hour * 60).find(at => at > minutes) ?? hours.reduce((a, b) => Math.min(a, b)) * 60 + 24 * 60
-  return next - minutes <= 10 ? `${String((next / 60) % 24).padStart(2, '0')}:00` : ''
+  const next = [...times].sort((a, b) => a - b).find(at => at > minutes) ?? Math.min(...times) + 24 * 60
+  return next - minutes <= 10 ? timeOfDay(next % (24 * 60)) : ''
 }
 
 function Preview({ api, preview, alt }: { api: CameraApi; preview: { asset_id: string; captured_at: string } | null; alt: string }) {
@@ -33,7 +33,7 @@ function Preview({ api, preview, alt }: { api: CameraApi; preview: { asset_id: s
 
 export interface PtzPanelProps {
   api: CameraApi; view: CameraView
-  /** 这台球机所在的盒子，用它的拍照钟点提醒。 */
+  /** 这台球机所在的盒子，用它的拍照时间提醒。 */
   box: CameraBox | undefined
   onClose: () => void
   /** 存好预置位后刷新区块。 */
@@ -93,7 +93,7 @@ export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: Pt
     return () => { live.current = false; setTimeout(() => { if (!live.current) finish() }) }
     // 只在打开时发一次
   }, [])
-  // 整点提醒每半分钟重算一次
+  // 拍照提醒每半分钟重算一次
   useEffect(() => { const timer = setInterval(() => setTick(value => value + 1), 30_000); return () => clearInterval(timer) }, [])
 
   /**
@@ -122,7 +122,7 @@ export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: Pt
     finish()
   }
 
-  const soon = captureSoon(box?.schedule?.capture_hours)
+  const soon = captureSoon(box?.schedule?.capture_minutes)
   const off = !!busy || !!blocked
   const key = (label: string, direction: PtzDirection) => <Button disabled={off} onClick={() => send('STEP', direction)}>{label}</Button>
   return <Dialog open onClose={close} title={`调整：${view.name}（${view.camera_no}号球机）`} size="md"
@@ -130,8 +130,8 @@ export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: Pt
     <div className="field-cameras-ptz">
       <Preview api={api} preview={preview} alt={`${view.name} 预览`} />
       <div className="field-cameras-ptz-status" role="status">
-        {blocked || (busy === 'SAVE' ? '保存中…' : busy ? '球机转动中，约 15 秒…' : message)}
-        {soon && !blocked && <strong>{soon} 要整点拍照，没存的挪动会被冲掉</strong>}
+        {blocked || (busy === 'SAVE' ? '保存中…' : busy ? '球机转动中，约 10 秒…' : message)}
+        {soon && !blocked && <strong>{soon} 要拍照，没存的挪动会被冲掉</strong>}
       </div>
       <div className="field-cameras-ptz-controls">
         <div className="field-cameras-ptz-pad">

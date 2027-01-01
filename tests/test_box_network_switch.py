@@ -424,7 +424,8 @@ def test_router_off_switches_to_lte_then_back(site):
     here.run(20 * MINUTE)
     here.air.wifi[HOME["ssid"]] = HOME["password"]
     here.wait(lambda: here.report()["role"] == "PRIMARY", 70 * MINUTE)
-    assert here.report()["last_switch"]["reason"] == "PRIMARY_BACK" and here.air.via[-1][1] == "WIFI"
+    assert here.report()["last_switch"]["reason"] == "PRIMARY_BACK"
+    here.wait(lambda: here.air.via[-1][1] == "WIFI", MINUTE)
     here.wait(lambda: here.clock.total % HOUR >= 20 * MINUTE, HOUR)
     rounds = here.clock.total // HOUR + 1
     here.assert_nothing_lost()

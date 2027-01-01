@@ -274,6 +274,7 @@ def camera_rig(monkeypatch, attach, interval=1, clock=None, settings=None):
     port1, port2, clock = Port(), Port(), clock or Clock()
     module = types.ModuleType("camera_worker")
     module.attach = attach
+    module.listen = lambda _app, _camera: None
     monkeypatch.setitem(sys.modules, "camera_worker", module)
     runtime = types.SimpleNamespace(clock=clock, last_sync_ms=None)
     group = multi_bus.SerialGroup(

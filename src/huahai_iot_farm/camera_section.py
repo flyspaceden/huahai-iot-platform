@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
+from . import camera_registry
 from . import pond_map_service as maps
 from .repository import fail
 
@@ -30,9 +31,10 @@ def round_state(expected: int, received: int, scheduled_at: datetime, now: datet
     return "PARTIAL" if received else "NOT_RECEIVED"
 
 
-def camera_offline(rounds: list[dict], camera_id: UUID, now: datetime) -> bool:
+def camera_offline(rounds: list[dict], camera_id: UUID, now: datetime, adjusted_at: datetime | None = None) -> bool:
     """应到里有这台相机、且已过 3 小时的轮次里，最近 2 个都没有它的照片；不足 2 个不算掉线（刚登记的相机）。
     比这 2 个更新的轮次（不管过没过 3 小时）里有它的照片，也不算掉线：拍到了就马上撤掉线。
+    adjusted_at：最近一次在后台调成功的时刻，比这 2 个轮次新也说明连得上。
     rounds 每项：scheduled_at、expected_cameras、photo_cameras（相机编号的集合）。"""
     camera = str(camera_id)
     due = [r for r in rounds if camera in r["expected_cameras"] and now - r["scheduled_at"] >= DUE]
@@ -40,6 +42,8 @@ def camera_offline(rounds: list[dict], camera_id: UUID, now: datetime) -> bool:
     if len(due) < 2 or any(camera in r["photo_cameras"] for r in due):
         return False
     last = due[-1]["scheduled_at"]
+    if adjusted_at and adjusted_at > last:
+        return False
     return not any(camera in r["photo_cameras"] and r["scheduled_at"] > last for r in rounds)
 
 
@@ -53,16 +57,16 @@ def _field(tx, unit_id):
 
 
 def _rounds(tx, gateways, now):
-    """每台盒子最近的轮次，按时间升序。一天最多 24 个整点，24 行既够今天全部，也够判断掉线。"""
+    """每台盒子最近的轮次，按时间升序。一天最多 48 轮，加上“马上拍一次”，100 行既够今天全部，也够判断掉线。"""
     rounds = tx.all(
         """SELECT r.* FROM unnest(%s::uuid[]) g(gateway_id) CROSS JOIN LATERAL (
             SELECT round_id,gateway_id,scheduled_at,ai_round,expected_views FROM farm.camera_rounds
             WHERE organization_id=%s AND gateway_id=g.gateway_id AND scheduled_at<=%s
-            ORDER BY scheduled_at DESC LIMIT 24) r ORDER BY r.scheduled_at""",
+            ORDER BY scheduled_at DESC LIMIT 100) r ORDER BY r.scheduled_at""",
         (gateways, tx.org, now),
     )
     ids = [r["round_id"] for r in rounds]
-    # 按相机和预置位对，不按视角版本对：轮次记的是整点那一刻的版本，照片记的是拍摄那一刻的版本
+    # 按相机和预置位对，不按视角版本对：轮次记的是到点那一刻的版本，照片记的是拍摄那一刻的版本
     photos = tx.all(
         """SELECT DISTINCT p.round_id,p.camera_id,v.preset_no FROM farm.camera_photos p
         JOIN farm.camera_views v ON v.view_id=p.view_id WHERE p.organization_id=%s AND p.round_id=ANY(%s)""",
@@ -179,7 +183,7 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
     schedules = {
         row.pop("gateway_id"): row
         for row in tx.all(
-            """SELECT gateway_id,capture_hours,ai_hours,to_char(night_start,'HH24:MI') AS night_start,
+            """SELECT gateway_id,capture_minutes,ai_minutes,capture_hours,ai_hours,to_char(night_start,'HH24:MI') AS night_start,
             to_char(night_end,'HH24:MI') AS night_end,version FROM farm.camera_schedules
             WHERE organization_id=%s AND gateway_id=ANY(%s)""",
             (tx.org, gateways),
@@ -188,7 +192,9 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
     cameras = tx.all(
         """SELECT c.gateway_id,c.camera_id,c.slot_no,c.kind,c.model,host(c.lan_address) AS lan_address,
             c.status,c.version,(SELECT max(p.captured_at) FROM farm.camera_photos p
-            WHERE p.organization_id=c.organization_id AND p.camera_id=c.camera_id) AS last_photo_at
+            WHERE p.organization_id=c.organization_id AND p.camera_id=c.camera_id) AS last_photo_at,
+            (SELECT max(p.completed_at) FROM farm.camera_ptz_commands p WHERE p.organization_id=c.organization_id
+            AND p.camera_id=c.camera_id AND p.status='OK' AND p.action<>'END') AS adjusted_at
         FROM farm.cameras c WHERE c.organization_id=%s AND c.station_id=%s
         ORDER BY c.slot_no,c.created_at,c.camera_id""",
         (tx.org, station),
@@ -200,10 +206,12 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
         own = [r for r in rounds if r["gateway_id"] == box["gateway_id"]]
         box["schedule"] = schedules.get(box["gateway_id"])
         box["cameras"] = [
-            {key: value for key, value in c.items() if key != "gateway_id"}
-            | {"offline": c["status"] == "ACTIVE" and camera_offline(own, c["camera_id"], now)}
+            {key: value for key, value in c.items() if key not in ("gateway_id", "adjusted_at")}
+            | {"offline": c["status"] == "ACTIVE" and camera_offline(own, c["camera_id"], now, c["adjusted_at"])}
             for c in cameras if c["gateway_id"] == box["gateway_id"]
         ]
+        # 能不能填非整点时间、能不能马上拍；只读成员用不到，给 null
+        box["times"] = camera_registry.box_times(tx, box["gateway_id"]) if can_edit else None
         box["rounds_today"] = [
             _round_today(r, numbers, now) for r in own
             if r["expected"] and r["scheduled_at"].astimezone(BEIJING).date() == today

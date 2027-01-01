@@ -315,6 +315,8 @@ class SerialGroup:
                 import camera_worker
 
                 self.camera = camera_worker.attach(self._runtime)
+                if self.camera is not None and self.app is not None:
+                    camera_worker.listen(self.app, self.camera)
             if self.camera is not None:
                 self.camera.step(now_ms)
         except Exception as error:

@@ -2,6 +2,7 @@
 前提：本机专用测试库已执行迁移 120。每次新建公司，互不干扰。"""
 
 import hashlib
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -10,6 +11,7 @@ import pytest
 from field_scene import make_field
 from people_scene import command, data, error, new_phone, owner
 from people_scene import scene as base_scene  # noqa: F401
+from psycopg.types.json import Jsonb
 from test_alert_nginx_routes import api_routes, nginx_line
 
 CAMERA_ROUTES = (
@@ -127,8 +129,8 @@ def test_manager_registers_camera_view_tree_and_schedule(s):
 
     plan = s.url(f"camera-boxes/{s.box}/schedule")
     assert data(m.put(plan, json=schedule())) == {
-        "capture_hours": [7, 9, 11], "ai_hours": [11], "night_start": "19:00", "night_end": "06:00",
-        "version": 1,
+        "capture_hours": [7, 9, 11], "ai_hours": [11], "capture_minutes": [420, 540, 660], "ai_minutes": [660],
+        "night_start": "19:00", "night_end": "06:00", "version": 1,
     }
     assert error(m.put(plan, json=schedule()), 409) == "VERSION_CONFLICT"
     assert data(m.put(plan, json=schedule(expected_version=1, ai_hours=[])))["version"] == 2
@@ -209,3 +211,78 @@ def test_schedule_still_rejects_empty_and_out_of_range(s):
     for hours in ([], [24], [-1]):
         refused = s.manager.put(plan, json=schedule(capture_hours=hours, ai_hours=[]))
         assert error(refused, 422) == "VALIDATION_FAILED", hours
+
+
+def hello(box, **capabilities):
+    """这台盒子刚报到过：在线，程序支持的能力照给的写。"""
+    with owner() as c:
+        node = c.execute("SELECT node_id FROM iot.gateways WHERE gateway_id=%s", (box,)).fetchone()["node_id"]
+        c.execute(
+            "INSERT INTO iot.sensor_control_state(gateway_id,node_id,control_epoch,current_boot_nonce,boot_id,last_hello_at)"
+            " VALUES(%s,%s,1,'nonce-1','boot-1',clock_timestamp()) ON CONFLICT (gateway_id) DO UPDATE"
+            " SET last_hello_at=clock_timestamp()", (box, node))
+        c.execute(
+            "INSERT INTO iot.sensor_control_hello_events(gateway_id,node_id,control_epoch,boot_nonce,boot_id,"
+            "capabilities,received_at) VALUES(%s,%s,1,'nonce-1','boot-1',%s,clock_timestamp())",
+            (box, node, Jsonb(capabilities)))
+    return node
+
+
+def minutes(version=0, **values):
+    return command(**{"expected_version": version, "capture_minutes": [880, 495, 540], "ai_minutes": [495],
+                      "night_start": "19:00", "night_end": "06:00", **values})
+
+
+def test_minute_times_need_a_box_that_supports_them(s):
+    plan, m = s.url(f"camera-boxes/{s.box}/schedule"), s.manager
+    data(m.post(s.url("cameras"), json=camera(s.box)))
+    hello(s.box, camera_ptz_v1=True)
+    assert error(m.put(plan, json=minutes()), 409) == "CAMERA_TIMES_NOT_SUPPORTED"
+    hello(s.box, camera_times_v1=True)
+    saved = data(m.put(plan, json=minutes()))
+    assert (saved["capture_minutes"], saved["ai_minutes"]) == ([495, 540, 880], [495])
+    assert (saved["capture_hours"], saved["ai_hours"]) == ([9], [])  # 没升级的盒子只拍整点那几次
+    shown = next(b for b in data(m.get(s.url("cameras")))["boxes"] if b["gateway_id"] == s.box)
+    assert shown["times"] == {"online": True, "supported": True} and shown["schedule"] == saved
+    for bad in ([495, 504], [1435, 0], [1440], [], [n * 20 for n in range(49)]):
+        refused = m.put(plan, json=minutes(1, capture_minutes=bad, ai_minutes=[]))
+        assert error(refused, 422) == "VALIDATION_FAILED", bad
+    # 旧网页只给整点，照样能存
+    assert data(m.put(plan, json=schedule(expected_version=1)))["capture_minutes"] == [420, 540, 660]
+
+
+def test_capture_now_reaches_the_box_once(s):
+    plan, m = s.url(f"camera-boxes/{s.box}/schedule"), s.manager
+    now = {"capture_now": True}
+    assert s.farmer.put(plan, json=command(**now)).status_code == 403
+    other = s.url(f"camera-boxes/{other_company_box()}/schedule")
+    assert error(m.put(other, json=command(**now)), 404) == "RESOURCE_NOT_FOUND"
+    assert error(m.put(plan, json=command(**now)), 409) == "CAMERA_CAPTURE_BOX_OFFLINE"
+    hello(s.box, camera_ptz_v1=True)
+    assert error(m.put(plan, json=command(**now)), 409) == "CAMERA_TIMES_NOT_SUPPORTED"
+    node = hello(s.box, camera_times_v1=True)
+    assert error(m.put(plan, json=command(**now)), 422) == "CAMERA_CAPTURE_NO_VIEW"
+    cam = data(m.post(s.url("cameras"), json=camera(s.box)))
+    data(m.post(s.url("camera-views"), json=command(camera_id=cam["camera_id"], preset_no=None,
+                                                    purpose="PANORAMA", name="全景")))
+    with owner() as c:  # 视角刚加，这一分钟开头还没有它
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("UPDATE farm.cameras SET activated_at=activated_at-interval '1 hour' WHERE gateway_id=%s", (s.box,))
+        c.execute("UPDATE farm.camera_views SET created_at=created_at-interval '1 hour' WHERE camera_id=%s",
+                  (cam["camera_id"],))
+    first = command(**now)
+    asked = data(m.put(plan, json=first))
+    assert data(m.put(plan, json=first)) == asked  # 同一命令重放，不多拍
+    assert error(m.put(plan, json=command(**now)), 409) == "CAMERA_CAPTURE_TOO_SOON"
+    shown = next(b for b in data(m.get(s.url("cameras")))["boxes"] if b["gateway_id"] == s.box)
+    with owner() as c:
+        def waiting():
+            return c.execute("SELECT service_rpc.camera_plan_waiting(%s) AS w", (node,)).fetchone()["w"]
+
+        assert waiting() is True
+        sent = c.execute("SELECT farm.camera_intake_plan(%s,%s) AS p", (node, uuid4().hex)).fetchone()["p"]
+        assert waiting() is False  # 盒子来取过了，不再催
+    at = datetime.fromisoformat(asked["scheduled_at"])
+    assert sent["schedule"]["capture_now"] == at.timestamp() and at.second == 0
+    assert [r["state"] for r in shown["rounds_today"]
+            if datetime.fromisoformat(r["scheduled_at"]) == at] in (["WAITING"], [])  # 正好跨到下一分钟时还没列出来

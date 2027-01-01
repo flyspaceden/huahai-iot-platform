@@ -243,3 +243,10 @@ def test_new_camera_single_round_not_offline():
     # 刚登记的相机只有 1 个过了 3 小时的轮次，就算没照片也不算掉线
     rounds = [_round(9, [str(CAM)], []), _round(12, [str(CAM)], [])]
     assert camera_section.camera_offline(rounds, CAM, at(12).replace(minute=10)) is False
+
+
+def test_dome_adjusted_after_the_missed_rounds_is_online():
+    rounds = [_round(7, [str(CAM)], []), _round(8, [str(CAM)], [])]
+    now = at(12).replace(minute=10)
+    assert camera_section.camera_offline(rounds, CAM, now, at(7).replace(minute=30)) is True
+    assert camera_section.camera_offline(rounds, CAM, now, at(9)) is False

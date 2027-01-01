@@ -18,12 +18,15 @@ from camera_uplink import CONTENT, LATER, RECLAIM, RESIGN, RESYNC, SPLIT, Refuse
 from network_runtime import CLOCK_TRUST_MS
 
 SCHEMA = "HH-CAMERA-SETTINGS-v1"
+# 平台的 config_control_service.CAMERA_REFRESH，一字不差：拍照安排有变，马上来取清单
+REFRESH = b'{"schema":"HH-CAMERA-REFRESH-v1"}'
 PLAN_PATH = "/ed1/state/camera-plan.json"
 STEP_BUDGET_MS = 300
 SECOND = 1000
 MINUTE = 60 * SECOND
-PLAN_EVERY_MS = 10 * MINUTE  # 平台改了拍照时间，10 分钟内生效
+PLAN_EVERY_MS = 10 * MINUTE  # 平台叫不到时，改了拍照时间也在 10 分钟内生效
 PLAN_RETRY_MS = 5 * MINUTE
+REFRESH_GAP_MS = 20 * SECOND  # 平台连着叫也最多这么久取一次
 PLAN_SOON_MS = MINUTE  # 平台说相机或视角对不上：1 分钟后重取清单
 BACKOFF_MIN_MS = MINUTE
 BACKOFF_MAX_MS = 30 * MINUTE
@@ -33,7 +36,8 @@ DOME_RETRY_MS = 5 * SECOND
 DOME_GRACE_MS = 60 * SECOND  # 过了 dome_boot_s + 60 秒还连不上，球机这一轮全记 UNREACHABLE
 CARD_RETRY_MS = 10 * MINUTE
 SUBNET_CHECK_MS = MINUTE  # 多久只读比一次网段（任何阶段）
-LAST_MINUTE = 50  # 分钟 ≥ 50 还没拍就算错过
+LAST_MINUTE = 50  # 过了拍照时间 50 分钟还没拍就算错过；下一个拍照时间先到就按下一个
+NOW_MINUTES = 15  # “马上拍一次”过了这么久还没开始就不拍了
 MAX_FAILURES = 64
 MAX_BATCH = 20
 MAX_TRIES = 3
@@ -157,15 +161,40 @@ def _iso(t):
     return "{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}+08:00".format(*t[:6])
 
 
-def due_round(beijing_now, capture_hours, state):
-    """当前该拍的轮次（整点的 ISO 文本），没有就回 None。分钟 ≥ 50 算错过，不补拍。"""
-    year, month, day, hour, minute = beijing_now[:5]
-    if hour not in capture_hours or minute >= LAST_MINUTE:
+def _minute_iso(utc_seconds):
+    return _iso(beijing(utc_seconds - utc_seconds % 60))
+
+
+def due_round(utc_seconds, times, state):
+    """当前该拍的轮次（ISO 文本），没有就回 None。times = 当天第几分钟；只看刚过的那一个，错过不补拍。"""
+    if not times:
         return None
-    round_at = _iso((year, month, day, hour, 0, 0))
-    if state.get("round_done") == round_at:
+    minute = (utc_seconds // 60 + 480) % 1440
+    age = min([(minute - t) % 1440 for t in times])
+    if age >= LAST_MINUTE:
+        return None
+    round_at = _minute_iso(utc_seconds - age * 60)
+    # 删掉刚拍过的那个时间后，刚过的变成更早的一个：它已经过去了，不拍。记录比现在还晚的是坏的，不认
+    if round_at <= (state.get("round_done") or "") <= _minute_iso(utc_seconds):
         return None
     return round_at
+
+
+def _times(plan):
+    """拍照时间（当天第几分钟）。旧平台的清单只有整点。"""
+    schedule = plan["schedule"]
+    minutes = schedule.get("capture_minutes")
+    return [h * 60 for h in schedule["capture_hours"]] if minutes is None else minutes
+
+
+def _unix(iso):
+    """"2026-12-18T09:15:00+08:00" → Unix 秒。"""
+    year, month, day = int(iso[0:4]), int(iso[5:7]), int(iso[8:10])
+    if month <= 2:
+        year -= 1
+        month += 12
+    days = 365 * year + year // 4 - year // 100 + year // 400 + (153 * (month - 3) + 2) // 5 + day - 719469
+    return days * 86400 + (int(iso[11:13]) - 8) * 3600 + int(iso[14:16]) * 60
 
 
 def _unix_seconds(clock):
@@ -209,6 +238,9 @@ def _check_plan(plan):
         hours = plan["schedule"]["capture_hours"]
         cameras = plan["cameras"]
         ok = type(cameras) is list and type(hours) is list and all(_integer(h, 0, 23) for h in hours)
+        minutes, now = plan["schedule"].get("capture_minutes"), plan["schedule"].get("capture_now")
+        ok = ok and (minutes is None or type(minutes) is list and all(_integer(m, 0, 1439) for m in minutes))
+        ok = ok and (now is None or _integer(now, 946684800, 4102444800) and now % 60 == 0)
         for camera in cameras:
             ok = ok and (
                 _integer(camera["slot_no"], 1, 999)
@@ -273,6 +305,13 @@ def attach(runtime, settings_path="/camera_settings.json", parts=None):
     if parts is None:
         parts = _real_parts(runtime, settings, wall)
     return CameraWorker(runtime, settings, parts, wall)
+
+
+def listen(app, camera):
+    """平台叫来取清单时转给相机；hello 里写明拍照时间支持到分钟、支持“马上拍一次”。"""
+    old = app._handle_desired
+    app._handle_desired = lambda raw: camera.refresh() if raw == REFRESH else old(raw)
+    app.capabilities["camera_times_v1"] = True
 
 
 class CameraWorker:
@@ -370,11 +409,31 @@ class CameraWorker:
         return None
 
     def _round_waiting(self):
-        """到点的轮次还没开始（下一圈就开始）：照片优先，免得连着的指令把这一轮推过 :50。"""
+        """到点的轮次还没开始（下一圈就开始）：照片优先，免得连着的指令把这一轮推过时限。"""
         plan = self.plan
         if not plan or not plan["cameras"] or not clock_trusted(self.runtime, self.clock):
             return False
-        return due_round(self._beijing_now(), plan["schedule"]["capture_hours"], self.state) is not None
+        return self._next_round()[0] is not None
+
+    def _next_round(self):
+        """(该开始的轮次或 None, 是不是后台点的“马上拍一次”)：到点的先拍；两种各记各的拍完没有。"""
+        now, state = self.wall.now_ms() // 1000, self.state
+        round_at = due_round(now, _times(self.plan), state)
+        if round_at is not None:
+            return round_at, False
+        asked = self.plan["schedule"].get("capture_now")
+        if asked is None or not 0 <= now - asked < NOW_MINUTES * 60:
+            return None, False
+        round_at = _minute_iso(asked)
+        done = round_at in (state.get("round_done"), state.get("now_done"))
+        return (None if done else round_at), True
+
+    def refresh(self):
+        """平台说拍照安排有变：马上取清单，不等 10 分钟，也不等上传的退避。"""
+        due = self.plan_due
+        if due is not None and self._since(due[0], REFRESH_GAP_MS):
+            self.plan_due = None
+            self.up_wait = None
 
     def step(self, now_ms=None):
         start = self.clock.ticks_ms()
@@ -537,6 +596,8 @@ class CameraWorker:
             # ISO 文本按字典序比就是按时间比：新的那个轮次结束记录留下
             if memory.get("round_done") and memory["round_done"] > (loaded.get("round_done") or ""):
                 loaded["round_done"] = memory["round_done"]
+            if memory.get("now_done"):
+                loaded["now_done"] = memory["now_done"]
         self.state = loaded
         self.state_loaded = True
         self.pending_count = sum(1 for n in names if n.endswith(".jpg") and n[:-4] + ".json" in names)
@@ -601,11 +662,16 @@ class CameraWorker:
         plan = self.plan
         if not plan or not plan["cameras"] or not clock_trusted(self.runtime, self.clock):
             return False
-        round_at = due_round(self._beijing_now(), plan["schedule"]["capture_hours"], self.state)
+        round_at, asked = self._next_round()
         if round_at is None:
             return False
         targets = _targets(plan)
-        self.round = {"round_at": round_at, "remaining": [], "dead": {}, "job": None, "writer": None,
+        start = _unix(round_at)
+        at = (start // 60 + 480) % 1440
+        times = _times(plan)
+        # 到点的轮次：最多拍到下一个拍照时间；“马上拍一次”拍完再轮到它，不被打断
+        minutes = LAST_MINUTE if asked else min([LAST_MINUTE] + [(t - at) % 1440 or 1440 for t in times])
+        self.round = {"round_at": round_at, "start": start, "end": start + minutes * 60, "asked": asked, "remaining": [], "dead": {}, "job": None, "writer": None,
                       "retried": False,
                       "lan_since": None, "need_relay": False, "until": None, "after": None, "clocks": None}
         if not self._ensure_card(True) or not self.store.ensure_space(self.free_bytes):
@@ -626,7 +692,7 @@ class CameraWorker:
         if not remaining:
             self.phase = NEXT
             return True
-        # 继电器等网口通了再合（见 _open_lan）：网一直不来时不让球机白白通电到 :50
+        # 继电器等网口通了再合（见 _open_lan）：网一直不来时不让球机白白通电
         self.round["need_relay"] = self.relay is not None and any(t[1] is not None for t in remaining)
         self.round["dome_ready"] = None
         self.round["dome_give_up"] = None
@@ -637,9 +703,10 @@ class CameraWorker:
         """q/ 里已有这一轮的照片（断在改名之后、记进度之前），也算拍过，不重拍。"""
         found = set()
         store = self.store
-        prefix = round_at[0:4] + round_at[5:7] + round_at[8:10] + round_at[11:13]
+        days = [beijing(self.round[key]) for key in ("start", "end")]  # 可能跨零点
+        days = ["{:04d}{:02d}{:02d}".format(*day) for day in days]
         for name in store._list(store._path("q")):
-            if name.startswith(prefix) and name.endswith(".json"):
+            if name[:8] in days and name.endswith(".json"):
                 info = store._read_json(store._path("q", name))
                 if info is not None and info.get("round_at") == round_at:
                     found.add((info.get("camera_no"), info.get("preset")))
@@ -731,8 +798,8 @@ class CameraWorker:
         return False
 
     def _window_over(self):
-        now = self._beijing_now()
-        return _iso(now[:4] + (0, 0)) != self.round["round_at"] or now[4] >= LAST_MINUTE
+        now = self.wall.now_ms() // 1000
+        return not self.round["start"] - 5 * 60 <= now < self.round["end"]
 
     def _locked(self, camera_no):
         return self.state["auth_locked"].get(str(camera_no)) == self.version
@@ -926,7 +993,7 @@ class CameraWorker:
             writer = round_.get("writer")
             if writer is not None:
                 writer.abort()
-            self.state["round_done"] = round_["round_at"]
+            self.state["now_done" if round_["asked"] else "round_done"] = round_["round_at"]
         self.round = None
         self.phase = IDLE
         self._save()

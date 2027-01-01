@@ -189,6 +189,8 @@ def create_download_app(repository=None, release_repository=None):
 # 通知盒子马上来取联网设置。里面什么都不带：设置只走盒子自己发起、有签名的那条连接，
 # 所以这句不用签名，假的也只会让盒子早问一次。和 firmware/ed1_v2/net_switch.py 的 REFRESH 一字不差。
 NETWORK_REFRESH = b'{"schema":"HH-NETWORK-REFRESH-v1"}'
+# 通知盒子马上来取拍照清单，道理同上。和 firmware/ed1_v2/camera_worker.py 的 REFRESH 一字不差。
+CAMERA_REFRESH = b'{"schema":"HH-CAMERA-REFRESH-v1"}'
 
 
 class ControlHandler:
@@ -282,6 +284,18 @@ class ControlHandler:
         except Exception:
             logging.getLogger(__name__).warning("Network settings notice skipped")
 
+    def _refresh_camera(self, hello):
+        """拍照时间刚改过、或点了“马上拍一次”，就叫盒子现在来取清单。没叫成，盒子每 10 分钟自己会来。"""
+        if hello.capabilities.get("camera_times_v1") is not True:
+            return  # 旧程序不认识这句
+        try:
+            if self.service.repository.camera_plan_waiting(hello.node):
+                self.service.publisher.publish(
+                    control_topic(hello.node, "desired"), CAMERA_REFRESH, qos=1, retain=False
+                )
+        except Exception:
+            logging.getLogger(__name__).warning("Camera plan notice skipped")
+
     def process(self, message):
         is_report = message.topic.endswith("/reported")
         try:
@@ -316,6 +330,7 @@ class ControlHandler:
                 else:
                     self.service.handle_hello(message.topic, body)
                 self._refresh_network(parsed_hello)
+                self._refresh_camera(parsed_hello)
             elif message.topic.endswith("/ack"):
                 if "package_sha256" in body and self.release_service is not None:
                     self.release_service.handle_ack(message.topic, body)

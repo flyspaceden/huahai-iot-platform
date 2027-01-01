@@ -337,15 +337,38 @@ def test_goto_reports_ok_with_position_then_uploads_preview():
     assert rig.reports == [("OK", None, 239.0, 0.0, 1.0)]
     assert rig.kinds() == ["report", "begin", "put"]
     paths = [r[1] for r in rig.dome.authorized()]
-    assert paths[0] == dahua.preset_path(2) and paths[1] == dahua.STATUS_PATH
-    assert paths[2].startswith(dahua.SNAPSHOT_PATH)
+    assert paths[:3] == [dahua.preset_path(2), dahua.STATUS_PATH, dahua.STATUS_PATH]
+    assert paths[3].startswith(dahua.SNAPSHOT_PATH) and len(paths) == 4
     begun = rig.platform.begins[0]
     assert begun["request_id"] == REQUEST_ID and begun["byte_size"] == 60000
     assert begun["captured_at"].startswith("2026-12-21T12:00:") and begun["captured_at"].endswith("+08:00")
     assert rig.platform.received == [jpeg()]
-    # 转好以后等 wait_ms 才读位置
-    move_at, read_at = rig.dome.authorized()[0][0], rig.dome.authorized()[1][0]
-    assert read_at - move_at >= 5000
+    # 两次读到一样的位置算停稳，再留时间对焦；最晚不超过 wait_ms（这里 5 秒）
+    move_at, shot_at = rig.dome.authorized()[0][0], rig.dome.authorized()[3][0]
+    assert 4900 <= shot_at - move_at <= 5500
+
+
+def test_turning_shoots_soon_after_it_stops():
+    rig = Rig("STEP", "LEFT", "LARGE")
+    rig.run()
+    times = {r[1].split("?")[0] + r[1][-8:]: r[0] for r in rig.dome.authorized()}
+    moved = next(r[0] for r in rig.dome.authorized() if "PositionABS" in r[1])
+    assert max(times.values()) - moved < 4000  # 以前固定等满 wait_ms
+
+
+def test_dome_still_moving_waits_no_longer_than_wait_ms():
+    rig = Rig()
+    answer = rig.dome.answer
+
+    def moving(path):
+        if "getStatus" in path:
+            rig.dome.position[0] += 1
+        return answer(path)
+
+    rig.dome.answer = moving
+    rig.run()
+    moved, shot = rig.dome.authorized()[0][0], rig.dome.authorized()[-1]
+    assert shot[1].startswith(dahua.SNAPSHOT_PATH) and 4900 <= shot[0] - moved <= 5500
 
 
 def test_step_moves_from_current_position():

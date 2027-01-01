@@ -7,10 +7,11 @@ import { shortDateTime } from '../timeText'
 
 export type CameraKind = 'BULLET' | 'PTZ'
 export type Camera = { camera_id: string; slot_no: number; kind: CameraKind; model: string | null; lan_address: string; status: 'ACTIVE' | 'REMOVED'; version: number; last_photo_at: string | null; offline: boolean }
-export type Schedule = { capture_hours: number[]; ai_hours: number[]; night_start: string; night_end: string; version: number }
+/** capture_minutes、ai_minutes 是当天第几分钟（8:15 = 495）。 */
+export type Schedule = { capture_minutes: number[]; ai_minutes: number[]; night_start: string; night_end: string; version: number }
 export type RoundState = 'WAITING' | 'COMPLETE' | 'PARTIAL' | 'NOT_RECEIVED'
 export type Round = { scheduled_at: string; ai_round: boolean; expected: number; received: number; state: RoundState; missing: { camera_no: number | null; preset_no: number | null; reason: string | null }[] }
-export type CameraBox = { gateway_id: string; name: string; auth_status: string; schedule: Schedule | null; cameras: Camera[]; rounds_today: Round[] }
+export type CameraBox = { gateway_id: string; name: string; auth_status: string; schedule: Schedule | null; cameras: Camera[]; rounds_today: Round[]; /** 程序支不支持非整点时间和“马上拍一次”；没有编辑权限时为 null。 */ times?: { online: boolean; supported: boolean } | null }
 /** 能不能在后台调这台球机：READY 能调；OFFLINE 盒子离线；UNSUPPORTED 盒子程序不支持；OCCUPIED 别人在调。停用视角、枪机为 null。 */
 export type PtzAdjust = 'READY' | 'OFFLINE' | 'UNSUPPORTED' | 'OCCUPIED'
 export type CameraView = {
@@ -107,6 +108,11 @@ const ERROR_TEXT = new Map([
   ['CAMERA_VIEW_PRESET_INVALID', '枪机不填预置位，球机要填。'],
   ['CAMERA_VIEW_TREE_INVALID', '请选择这块地在用的样本树。'],
   ['SAMPLE_TREE_PHOTO_INVALID', '照片没有传好，请重新选择。'],
+  // 拍照时间、马上拍一次
+  ['CAMERA_TIMES_NOT_SUPPORTED', '盒子程序还不支持，请先升级盒子'],
+  ['CAMERA_CAPTURE_BOX_OFFLINE', '盒子不在线，请检查盒子电源和网络'],
+  ['CAMERA_CAPTURE_TOO_SOON', '刚拍过，3 分钟后再试'],
+  ['CAMERA_CAPTURE_NO_VIEW', '这台盒子还没有视角，请先添加'],
   // 调球机：下指令时被拒（文字同后端）
   ['CAMERA_PTZ_NOT_PTZ', '只有球机能调整方向'],
   ['CAMERA_PTZ_CAMERA_INVALID', '请选择在用的球机'],
@@ -116,7 +122,7 @@ const ERROR_TEXT = new Map([
   ['CAMERA_PTZ_OCCUPIED', '别人正在调这台球机，请稍后再试'],
   ['CAMERA_PTZ_BUSY', '盒子正在执行上一条指令，请稍后再试'],
   // 调球机：盒子回报失败
-  ['BUSY_ROUND', '正在整点拍照，过几分钟再试'],
+  ['BUSY_ROUND', '正在拍照，过几分钟再试'],
   ['RELAY_POWERED', '这台球机平时断电，暂不能在后台调整'],
   ['CAMERA_UNREACHABLE', '连不上球机，请检查网线和电源'],
   ['CAMERA_AUTH_FAILED', '球机用户名或密码不对，请在盒子上重新设置'],
@@ -157,5 +163,7 @@ export function useMedia(api: CameraApi, assetId: string, first = false, ready =
 export const KIND_LABEL: Record<CameraKind, string> = { BULLET: '枪机', PTZ: '球机' }
 /** “12-11 09:00”（基地当地时间）。 */
 export const minuteText = (value: string) => shortDateTime(value).replace(/(\d{2}:\d{2}):\d{2}$/, '$1')
+/** 当天第几分钟 → “08:15”。 */
+export const timeOfDay = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
 /** 盒子里还在用的相机，按编号排。 */
 export const activeCameras = (box: CameraBox) => box.cameras.filter(camera => camera.status === 'ACTIVE').sort((a, b) => a.slot_no - b.slot_no)

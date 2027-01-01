@@ -1,5 +1,6 @@
 import hashlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from huahai_iot import config_control_service
 from huahai_iot.config_control_service import (
+    CAMERA_REFRESH,
     NETWORK_REFRESH,
     ControlHandler,
     FileControlKeyVault,
@@ -290,4 +292,38 @@ def test_hello_tells_box_to_fetch_waiting_network_settings():
     hello(network_refresh_v1=True)
     answer = None  # 查不了也不让服务停
     hello(network_refresh_v1=True)
+    assert len(sent) == 1 and len(asked) == 3
+
+
+def test_hello_asks_box_to_fetch_changed_camera_plan_only_when_supported():
+    sent, asked = [], []
+    answer = True
+
+    def waiting(node):
+        asked.append(node)
+        if answer is None:
+            raise MetadataRepositoryError(503, "CONFIG_DISPATCH_UNAVAILABLE", "没有这个函数")
+        return answer
+
+    handler = ControlHandler(SimpleNamespace(
+        repository=SimpleNamespace(camera_plan_waiting=waiting),
+        publisher=SimpleNamespace(publish=lambda *args, **kw: sent.append((args, kw))),
+        handle_hello=lambda *_: None,
+    ))
+
+    def hello(**capabilities):
+        body = dict(node="node-1", epoch=1, boot_nonce="nonce-1", boot_id="boot-1", reported_revision=None,
+                    reported_hash=None, capabilities=capabilities)  # fmt: skip
+        handler.process(SimpleNamespace(topic="huahai/control/v1/devices/node-1/hello", qos=1, retain=False,
+                                        payload=json.dumps(body).encode()))  # fmt: skip
+
+    hello(camera_ptz_v1=True)  # 旧程序不认识，不发也不查
+    assert not sent and not asked
+    hello(camera_times_v1=True)
+    topic = "huahai/control/v1/devices/node-1/desired"
+    assert sent == [((topic, CAMERA_REFRESH), {"qos": 1, "retain": False})]
+    firmware = (Path(__file__).parents[1] / "firmware/ed1_v2/camera_worker.py").read_text()
+    assert f"REFRESH = {CAMERA_REFRESH!r}\n" in firmware  # 两边一字不差
+    for answer in (False, None):  # 没有要取的、或查不了：不发，也不让服务停
+        hello(camera_times_v1=True)
     assert len(sent) == 1 and len(asked) == 3

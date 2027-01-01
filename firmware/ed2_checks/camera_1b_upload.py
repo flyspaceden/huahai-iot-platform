@@ -674,12 +674,12 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
     original_due = worker.due_round
     first = [None]  # 这次 F5 拍的那一轮
 
-    def due_now(beijing_now, capture_hours, state):
+    def due_now(utc_seconds, times, state):
         # 只在这次 F5 的模块里：开跑那个小时立刻算到点、整个小时都能拍；一次 F5 只拍一轮，
         # 跨过整点后哪怕新小时在“几点拍”里也不再开第二轮
         if first[0] is not None:
             return None
-        round_at = original_due(beijing_now, list(capture_hours) + [start_hour[0]], state)
+        round_at = original_due(utc_seconds, [start_hour[0] * 60], state)
         if round_at is not None and int(round_at[11:13]) == start_hour[0]:
             first[0] = round_at
             return round_at

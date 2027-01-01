@@ -921,11 +921,12 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
     @router.put(ORG_PATH + "/units/{unit_id}/camera-boxes/{gateway_id}/schedule")
     def unit_camera_schedule_save(
         request: Request, organization_id: UUID, unit_id: UUID, gateway_id: UUID,
-        body: camera_registry.ScheduleSave,
+        body: camera_registry.ScheduleSave | camera_registry.CaptureNow,
     ):
-        return run(
-            request, organization_id, lambda tx: camera_registry.save_schedule(tx, unit_id, gateway_id, body), True
-        )
+        # “马上拍一次”也走这个地址：入口服务器按地址放行，另开一个要改两层入口配置
+        action = (camera_registry.capture_now if isinstance(body, camera_registry.CaptureNow)
+                  else camera_registry.save_schedule)
+        return run(request, organization_id, lambda tx: action(tx, unit_id, gateway_id, body), True)
 
     @router.get(ORG_PATH + "/units/{unit_id}/profile-history")
     def unit_profile_history(request: Request, organization_id: UUID, unit_id: UUID):

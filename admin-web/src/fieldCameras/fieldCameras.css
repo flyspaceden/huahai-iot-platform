@@ -47,6 +47,10 @@
 .field-cameras-hours > div { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
 .field-cameras-hours button { min-width: 52px; min-height: var(--control-sm); padding: 0 var(--sp-8); border: 1px solid var(--line-strong); border-radius: var(--r-6); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
 .field-cameras-hours button[aria-pressed="true"] { border-color: var(--accent-strong); background: var(--accent-strong); color: var(--on-accent); }
+.field-cameras-hours > span { color: var(--muted); }
+.field-cameras-hours > .field-cameras-add-time { align-items: end; gap: var(--sp-8); }
+.field-cameras-hours .field-cameras-add-time button { min-width: 0; }
+.field-cameras-capture { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); font-size: var(--fs-13); color: var(--muted); }
 .field-cameras-night { display: flex; flex-wrap: wrap; gap: var(--sp-12); }
 
 /* 盒子页“相机”卡片：外框和标题来自 devices.css 的 .box-card */

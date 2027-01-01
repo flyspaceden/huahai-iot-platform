@@ -1,13 +1,13 @@
 // 摄像头的登记和设置：相机、视角、样本树、拍照计划；公司负责人另有存证。
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Dialog, ListFrame, NumberField, Pill, Segmented, Select, Switch, Tabs, tabPanelProps, TextField } from '../design'
-import { activeCameras, cameraError, isRejected, KIND_LABEL, minuteText, uploadTreePhoto, useMedia, type Camera, type CameraApi, type CameraBox, type CameraKind, type CameraSection, type CameraView, type CameraWrite, type PickedPhoto, type SampleTree, type Schedule } from './api'
+import { activeCameras, cameraError, isRejected, KIND_LABEL, minuteText, timeOfDay, uploadTreePhoto, useMedia, type Camera, type CameraApi, type CameraBox, type CameraKind, type CameraSection, type CameraView, type CameraWrite, type PickedPhoto, type SampleTree, type Schedule } from './api'
 import { EvidenceTab } from './EvidenceTab'
 import { useViewList } from './viewList'
 
 type Shared = { api: CameraApi; section: CameraSection; onSaved: () => void }
 const SLOTS = [1, 2, 3, 4]
-const DEFAULT_SCHEDULE: Schedule = { capture_hours: [7, 9, 11, 13, 15, 17], ai_hours: [11, 15], night_start: '19:00', night_end: '06:00', version: 0 }
+const DEFAULT_SCHEDULE: Schedule = { capture_minutes: [420, 540, 660, 780, 900, 1020], ai_minutes: [660, 900], night_start: '19:00', night_end: '06:00', version: 0 }
 const isIpv4 = (value: string) => /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/.test(value)
 
 /**
@@ -148,25 +148,51 @@ function TreeForm({ api, section, tree, onClose, onSaved }: Shared & { tree?: Sa
   </FormDialog>
 }
 
-const hourName = (hour: number) => `${hour}点`
-function Hours({ label, hours, value, onChange }: { label: string; hours: number[]; value: number[]; onChange: (next: number[]) => void }) {
-  return <div className="field-cameras-hours" role="group" aria-label={label}><strong>{label}</strong><div>{hours.map(hour => <button key={hour} type="button" aria-pressed={value.includes(hour)} onClick={() => onChange(value.includes(hour) ? value.filter(row => row !== hour) : [...value, hour].sort((a, b) => a - b))}>{hourName(hour)}</button>)}</div></div>
+const timeName = (minute: number) => minute % 60 ? timeOfDay(minute) : `${minute / 60}点`
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour * 60), MIN_GAP = 10, MAX_TIMES = 48
+function Times({ label, times, value, onChange, children }: { label: string; times: number[]; value: number[]; onChange: (next: number[]) => void; children?: ReactNode }) {
+  return <div className="field-cameras-hours" role="group" aria-label={label}><strong>{label}</strong><div>{times.map(time => <button key={time} type="button" aria-pressed={value.includes(time)} onClick={() => onChange(value.includes(time) ? value.filter(row => row !== time) : [...value, time].sort((a, b) => a - b))}>{timeName(time)}</button>)}</div>{children}</div>
+}
+/** 挨得太近的两个时间（跨零点也算）；没有时为 null。times 从早到晚。 */
+function tooClose(times: number[]) {
+  const index = times.length < 2 ? -1 : times.findIndex((time, at) => (times[at + 1] ?? times[0] + 24 * 60) - time < MIN_GAP)
+  return index < 0 ? null : [times[index], times[index + 1] ?? times[0]]
 }
 
 function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; onSaved: () => void }) {
   const [draft, setDraft] = useState<Schedule>(box.schedule ?? DEFAULT_SCHEDULE)
+  const [added, setAdded] = useState('')
   const { busy, error, submit } = useSubmit(api, onSaved)
+  // 加过的非整点时间点掉后还留在原处，保存前能点回来
+  const [extra, setExtra] = useState(() => draft.capture_minutes.filter(time => time % 60))
+  const canMinutes = !!box.times?.supported
+  const setTimes = (capture_minutes: number[]) => setDraft({ ...draft, capture_minutes, ai_minutes: draft.ai_minutes.filter(time => capture_minutes.includes(time)) })
+  function add() {
+    const [hour, minute] = added.split(':').map(Number), time = hour * 60 + minute
+    if (!Number.isInteger(time)) return
+    if (time % 60 && !extra.includes(time)) setExtra([...extra, time].sort((a, b) => a - b))
+    if (!draft.capture_minutes.includes(time)) setTimes([...draft.capture_minutes, time].sort((a, b) => a - b))
+    setAdded('')
+  }
   const save = () => submit(() => {
-    if (!draft.capture_hours.length) return '至少选一个钟点。'
+    if (added) return `${added} 还没添加，请先点“添加”。`
+    if (!draft.capture_minutes.length) return '至少选一个拍照时间。'
+    if (draft.capture_minutes.length > MAX_TIMES) return `一天最多拍 ${MAX_TIMES} 次。`
+    const close = tooClose(draft.capture_minutes)
+    if (close) return `${timeOfDay(close[0])} 和 ${timeOfDay(close[1])} 离得太近，至少隔 ${MIN_GAP} 分钟。`
     if (!draft.night_start || !draft.night_end) return '请填写夜间时段。'
     const { version, ...plan } = draft
-    const sorted = (hours: number[]) => [...hours].sort((a, b) => a - b)
-    return { method: 'PUT', path: `/camera-boxes/${encodeURIComponent(box.gateway_id)}/schedule`, body: { expected_version: version, ...plan, capture_hours: sorted(plan.capture_hours), ai_hours: sorted(plan.ai_hours) } }
+    return { method: 'PUT', path: `/camera-boxes/${encodeURIComponent(box.gateway_id)}/schedule`, body: { expected_version: version, capture_minutes: plan.capture_minutes, ai_minutes: plan.ai_minutes, night_start: plan.night_start, night_end: plan.night_end } }
   })
   return <form className="field-cameras-form" aria-label={`${box.name}拍照计划`} onSubmit={event => { event.preventDefault(); void save() }}>
     <h3>{box.name}</h3>
-    <Hours label="几点拍" hours={Array.from({ length: 24 }, (_, hour) => hour)} value={draft.capture_hours} onChange={capture_hours => setDraft({ ...draft, capture_hours, ai_hours: draft.ai_hours.filter(hour => capture_hours.includes(hour)) })} />
-    <Hours label="交给 AI 的轮次" hours={draft.capture_hours} value={draft.ai_hours} onChange={ai_hours => setDraft({ ...draft, ai_hours })} />
+    <Times label="几点拍" times={[...HOURS, ...extra]} value={draft.capture_minutes} onChange={setTimes}>
+      {canMinutes ? <div className="field-cameras-add-time">
+        <TextField label="其他时间" type="time" value={added} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
+        <Button disabled={!added} onClick={add}>添加</Button>
+      </div> : <span>盒子程序升级后，可以加 8:15 这样的时间</span>}
+    </Times>
+    <Times label="交给 AI 的轮次" times={draft.capture_minutes} value={draft.ai_minutes} onChange={ai_minutes => setDraft({ ...draft, ai_minutes })} />
     <div className="field-cameras-night">
       <TextField label="夜间开始" type="time" value={draft.night_start} onChange={event => setDraft({ ...draft, night_start: event.target.value })} />
       <TextField label="夜间结束" type="time" value={draft.night_end} onChange={event => setDraft({ ...draft, night_end: event.target.value })} />
