@@ -586,7 +586,7 @@ def test_moving_a_box_closes_water_alerts_left_behind(b):
     deploy(b, gateway, b.ua2)
     assert (closed(b, water), closed(b, offline)) == ("DEVICE_MOVED", None)
     note = b.sql("SELECT note FROM farm.alert_logs WHERE alert_id=%s AND kind='CLOSED'", (water,))
-    assert [row["note"] for row in note] == ["盒子已换到别的塘，水质预警自动关闭"]
+    assert [row["note"] for row in note] == ["盒子已换到别的塘或地块，水质预警自动关闭"]
 
 
 @pytest.mark.parametrize("operation", ["void", "correct"])

@@ -1463,7 +1463,7 @@ def apply_extraction_result(tx, job_id, token, *, expected_version, matches, fie
         match = _match(item)
         key = str(match.sample_id)
         if key not in rows or key in seen:
-            fail("VALIDATION_FAILED", "样本未明确关联或重复，不能按提取顺序猜测塘口", 422)
+            fail("VALIDATION_FAILED", "样本未明确关联或重复，不能按提取顺序猜测塘口或地块", 422)
         seen.add(key)
         before = deepcopy(rows[key])
         _apply_match(rows[key], match, source, field_profile or job["extractor_profile"], proof["page_count"])

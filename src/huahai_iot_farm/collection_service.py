@@ -1018,7 +1018,7 @@ def deploy(tx, identifier, body: m.DeploymentMove):
     target = tx.resource("unit", unit_id)
     identity.station(tx, target["station_id"], write=True)
     if target["status"] != "ACTIVE":
-        fail("VALIDATION_FAILED", "目标塘已停用", 422)
+        fail("VALIDATION_FAILED", "目标塘或地块已停用", 422)
     resources = _resources(("GATEWAY", identifier))
     payload = {
         "gateway_id": str(identifier),
@@ -1042,7 +1042,7 @@ def _after_move(tx, gateway_id, before, after, change_id):
     """盒子换了塘：原塘没有别的探头再测的水质预警关掉。装回（原来不在塘里）的，气象来源加回来；
     装回又撤销的，再去掉。先水质后气象，和预警引擎一轮的次序一致。"""
     if before and str((after or {}).get("unit_id")) != str(before["unit_id"]):
-        why = ("DEVICE_MOVED", "盒子已换到别的塘") if after else ("DEVICE_RETIRED", "盒子已不在塘里")
+        why = ("DEVICE_MOVED", "盒子已换到别的塘或地块") if after else ("DEVICE_RETIRED", "盒子已不在塘或地块里")
         _close_water_alerts(tx, before, _metrics(tx, gateway_id), *why, change_id)
         if not after:
             _close_device_alerts(tx, gateway_id, *why, change_id)
@@ -1073,7 +1073,7 @@ def _reject_deploy_before_retire(tx, old):
         and timeline.instant(row["occurred_at"]) > deployed_at
         for row in _live_gateway_events(tx, gateway_id, {"RETIRE"})
     ):
-        fail("COLLECTION_RETIRED_AFTER", "这个盒子在这次换塘之后已拆回或报废，不能再更正或作废这次换塘", 409)
+        fail("COLLECTION_RETIRED_AFTER", "这个盒子在这次换位置之后已拆回或报废，不能再更正或作废这次换位置", 409)
 
 
 def _reject_before_removal(recorded, sensor_id, when, old=None):
@@ -1089,14 +1089,14 @@ def _reject_before_removal(recorded, sensor_id, when, old=None):
 
 
 def _reject_retired(tx, identifier):
-    """探头不能登记 / 换到已拆回或已报废的盒子上（盒子不在任何塘，探头接上去也不会出数据）。"""
+    """探头不能登记 / 换到已拆回或已报废的盒子上（盒子不在任何塘或地块，探头接上去也不会出数据）。"""
     if retirement(tx, identifier):
-        fail("COLLECTION_GATEWAY_RETIRED", "盒子已拆回 / 报废，请先装到塘再加探头或换探头", 409)
+        fail("COLLECTION_GATEWAY_RETIRED", "盒子已拆回 / 报废，请先装到塘或地块再加探头或换探头", 409)
 
 
 def _reject_scrapped(tx, identifier):
     if (retirement(tx, identifier) or {}).get("disposition") == "SCRAPPED":
-        fail("COLLECTION_GATEWAY_SCRAPPED", "这个盒子已报废，不能再装到塘或拆回", 409)
+        fail("COLLECTION_GATEWAY_SCRAPPED", "这个盒子已报废，不能再装到塘或地块，也不能拆回", 409)
 
 
 def detach(tx, identifier, body: m.GatewayRetirement):
@@ -1131,12 +1131,12 @@ def _retire(tx, identifier, body, disposition):
             )
         position = repo.current(tx, "GATEWAY", identifier, when)
         if position is None and disposition == "DETACHED":
-            fail("COLLECTION_GATEWAY_NOT_INSTALLED", "这个盒子在该时刻不在任何塘，不需要拆回", 409)
+            fail("COLLECTION_GATEWAY_NOT_INSTALLED", "这个盒子在该时刻不在任何塘或地块，不需要拆回", 409)
         closed_plan = None
         if position and not position.get("basis_change_id"):
             # 只有登记计划、从没换过塘的盒子：把计划在拆回前的那段写成封口部署期，计划从此不再生效
             if not position.get("valid_from") or timeline.instant(position["valid_from"]) >= when:
-                fail("COLLECTION_DEPLOYMENT_UNPROVEN", "实际时间早于这个盒子登记到塘的时间", 409)
+                fail("COLLECTION_DEPLOYMENT_UNPROVEN", "实际时间早于这个盒子登记到塘或地块的时间", 409)
             closed_plan = {
                 "station_id": str(position["station_id"]),
                 "unit_id": str(position["unit_id"]),
@@ -1496,7 +1496,7 @@ def _transfer_payload(tx, sensor_id, body):
     repo.gateway_scope(tx, body.target_gateway_id, write=True)
     repo.gateway_scope(tx, body.target_gateway_id, write=True, when=body.occurred_at)
     if not repo.current(tx, "GATEWAY", body.target_gateway_id, body.occurred_at):
-        fail("COLLECTION_DEPLOYMENT_UNPROVEN", "目标盒子在该时刻尚未登记所在塘", 409)
+        fail("COLLECTION_DEPLOYMENT_UNPROVEN", "目标盒子在该时刻尚未登记所在的塘或地块", 409)
     old_proof = repo.evidence(tx, source["gateway_id"], body.source_config_revision)
     original = _device(old_proof, source["technical_asset_id"])
     instances = repo.installation_channels(tx, source, old_proof, original)
@@ -1695,7 +1695,7 @@ def _rewrite(tx, body, old, payload, operation):
         and str(after["unit_id"]) != str((before or {}).get("unit_id"))
         and tx.resource("unit", after["unit_id"])["status"] != "ACTIVE"
     ):
-        fail("COLLECTION_TARGET_UNIT_INACTIVE", "这样改后盒子会落到已停用的塘，请直接换到别的塘", 409)
+        fail("COLLECTION_TARGET_UNIT_INACTIVE", "这样改后盒子会落到已停用的塘或地块，请直接换到别的", 409)
     _after_move(tx, gateway_id, before, after, result["change_id"])
     return result
 
@@ -1721,11 +1721,11 @@ def correct(tx, identifier, body: m.ChangeCorrection):
                 "target_technical_asset_id",
             )
         ):
-            fail("VALIDATION_FAILED", "换塘更正不能包含探头接入字段", 422)
+            fail("VALIDATION_FAILED", "换位置更正不能包含探头接入字段", 422)
         target = tx.resource("unit", body.target_unit_id or payload["target_unit_id"])
         identity.station(tx, target["station_id"], write=True)
         if target["status"] != "ACTIVE":
-            fail("VALIDATION_FAILED", "目标塘已停用", 422)
+            fail("VALIDATION_FAILED", "目标塘或地块已停用", 422)
         payload.update(
             target_unit_id=str(target["unit_id"]),
             deployment={"station_id": str(target["station_id"]), "unit_id": str(target["unit_id"])},
@@ -1756,7 +1756,7 @@ def correct(tx, identifier, body: m.ChangeCorrection):
             fail("VALIDATION_FAILED", "注册只可更正实际时间，原技术身份不可替换", 422)
     else:
         if body.target_unit_id is not None:
-            fail("VALIDATION_FAILED", "探头所在塘由盒子部署决定", 422)
+            fail("VALIDATION_FAILED", "探头所在的塘或地块由盒子部署决定", 422)
         new_gateway = body.target_gateway_id or payload["target_gateway_id"]
         same_target = str(new_gateway) == str(payload["target_gateway_id"])
         same_bus = body.target_bus_id is None or body.target_bus_id == payload["installation"]["bus_id"]
@@ -1980,7 +1980,7 @@ def reconfirm(tx, identifier, body: m.ControlReconfirmation):
         if fresh.get("attribution_state") == "UNPROVEN":
             fail("COLLECTION_SOURCE_TIMELINE_CONFLICT", "移接来源待核对，请先更正相关登记", 409)
         if fresh.get("unit_id") and tx.resource("unit", fresh["unit_id"])["status"] != "ACTIVE":
-            fail("VALIDATION_FAILED", "当前塘已停用，不能重新启用控制关系", 422)
+            fail("VALIDATION_FAILED", "当前塘或地块已停用，不能重新启用控制关系", 422)
         if not fresh.get("deployment_period_id") or any(
             str(fresh[key]) != str(value)
             for key, value in (

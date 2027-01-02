@@ -100,16 +100,16 @@ class LabSaveV2(m.Command):
             if not self.samples:
                 raise ValueError("检测报告至少需要一个样本")
             if self.scope_level != "UNIT" or self.station_ids or self.unit_ids:
-                raise ValueError("检测报告的归属由样本关联的塘决定，不能另选公司、基地或塘")
+                raise ValueError("检测报告的归属由样本关联的塘或地块决定，不能另选公司、基地、塘或地块")
             return self
         if self.samples:
             raise ValueError("资质证照和其他资料不填写样本")
         if self.scope_level == "UNIT" and (not self.unit_ids or self.station_ids):
-            raise ValueError("归属本塘时请选择至少一口塘，且不能同时选择基地")
+            raise ValueError("归属塘或地块时请至少选择一个，且不能同时选择基地")
         if self.scope_level == "STATION" and (not self.station_ids or self.unit_ids):
-            raise ValueError("归属基地时请选择至少一个基地，且不能同时选择塘")
+            raise ValueError("归属基地时请选择至少一个基地，且不能同时选择塘或地块")
         if self.scope_level == "COMPANY" and (self.station_ids or self.unit_ids):
-            raise ValueError("归属公司时不能再选择基地或塘")
+            raise ValueError("归属公司时不能再选择基地、塘或地块")
         return self
 
     @model_serializer(mode="wrap")

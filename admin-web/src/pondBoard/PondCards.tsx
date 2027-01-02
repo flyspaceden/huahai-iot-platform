@@ -37,25 +37,25 @@ export default function PondCards({ items, scope, alerts, canRecord, onRecord, o
     text: pond => [pond.name, pond.code],
     filters: {
       state: {
-        all: '全部', label: '塘的情况', kind: 'chips',
+        all: '全部', label: '塘和地块的情况', kind: 'chips',
         of: pond => [alerts?.[pond.unit_id] || pond.cycle?.conflict || pond.cycle?.unreconciled_feeds ? 'todo' : '', pond.cycle ? 'stocked' : isField(pond) ? 'field' : 'empty'],
         options: [{ value: 'todo', label: '有预警或待办' }, { value: 'stocked', label: '在养' }, { value: 'empty', label: '空塘' },
           ...(ponds.some(isField) ? [{ value: 'field', label: '地块' }] : [])],
       },
     },
     sorts: {
-      name: { label: '塘名', of: pond => pond.name },
+      name: { label: '名称', of: pond => pond.name },
       days: { label: '养殖天数', of: pond => pond.cycle?.days, first: 'desc' },
       alerts: { label: '预警多少', of: pond => alerts?.[pond.unit_id]?.count ?? 0, first: 'desc' },
     },
     natural: '我负责的在前',
   })
   if (!items.length) {
-    return <EmptyState title="还没有可以查看的塘" description="请先在“基地”里建好塘，或请公司负责人给你分配塘。" />
+    return <EmptyState title="还没有可以查看的塘或地块" description="请先在“基地”里建好塘或地块，或请公司负责人给你分配。" />
   }
   return (
-    <ListFrame list={list} label="塘" unit={ponds.some(isField) ? '个' : '口'} search="塘名" sortable>
-    <ul className="board-ponds" aria-label="塘列表">
+    <ListFrame list={list} label="塘/地块" unit={ponds.some(isField) ? '个' : '口'} search="塘名、地块名" sortable>
+    <ul className="board-ponds" aria-label="塘和地块列表">
       {list.rows.map(pond => {
         const cycle = pond.cycle
         const field = isField(pond)

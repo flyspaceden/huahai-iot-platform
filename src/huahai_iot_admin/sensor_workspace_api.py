@@ -62,7 +62,7 @@ class SensorWorkspaceRepository:
 
     def observations(self, gateway_id, channel_id=None, since_ms=None, limit=200, until_ms=None, unit_id=None, latest_only=False):
         if latest_only and (not unit_id or since_ms is not None or until_ms is not None):
-            raise MetadataRepositoryError(422, "VALIDATION_FAILED", "当前读数需要先选塘，不能同时查询历史时间范围。")
+            raise MetadataRepositoryError(422, "VALIDATION_FAILED", "当前读数需要先选塘或地块，不能同时查询历史时间范围。")
         if latest_only:
             return self.repository._protected_rpc(
                 "telemetry.read", "SELECT admin_rpc.pond_channel_latest_telemetry(%s::uuid,%s::uuid,%s,%s)",
@@ -113,7 +113,7 @@ def install_sensor_workspace_routes(
 
     def require_unit(unit_id):
         if require_pond_context and unit_id is None:
-            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
 
     async def invoke(method, *args, **kwargs):
         try:
@@ -151,7 +151,7 @@ def install_sensor_workspace_routes(
         args = (str(gateway_id), channel_id, since_ms, limit, until_ms)
         if latest_only:
             if unit_id is None or since_ms is not None or until_ms is not None:
-                raise api_error(422, "VALIDATION_FAILED", "当前读数需要先选塘，不能同时查询历史时间范围。")
+                raise api_error(422, "VALIDATION_FAILED", "当前读数需要先选塘或地块，不能同时查询历史时间范围。")
             return success(request, await invoke(repository.observations, *args, str(unit_id), latest_only=True))
         return success(
             request,

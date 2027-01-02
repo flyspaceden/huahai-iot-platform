@@ -13,7 +13,7 @@ export default function QualityLabUnitPicker({ units, value, readOnly, onChange 
   const picked = new Set(value), known = new Set(units.map(item => item.unit_id))
   const choices: Choice[] = [
     ...units.filter(item => picked.has(item.unit_id) || !readOnly && item.can_edit_lab).map(item => ({ id: item.unit_id, base: item.base_name, name: (item.unit_type && UNIT_TYPE_WORDS[item.unit_type] ? UNIT_TYPE_WORDS[item.unit_type] + ' · ' : '') + item.name, full: unitOptionLabel(item), type: item.unit_type })),
-    ...value.filter(id => !known.has(id)).map(id => ({ id, base: '不在当前目录', name: '塘口标识 ' + abbreviateIdentifier(id), full: '塘口标识 ' + abbreviateIdentifier(id) })),
+    ...value.filter(id => !known.has(id)).map(id => ({ id, base: '不在当前目录', name: '塘口或地块标识 ' + abbreviateIdentifier(id), full: '塘口或地块标识 ' + abbreviateIdentifier(id) })),
   ].sort((a, b) => compareValues(a.base, b.base, 'asc') || compareValues(a.name, b.name, 'asc'))
   const onlyPicked = only && value.length > 0, many = choices.length > FEW
   const list = useListView(onlyPicked ? choices.filter(item => picked.has(item.id)) : choices, {
@@ -31,7 +31,7 @@ export default function QualityLabUnitPicker({ units, value, readOnly, onChange 
   // 只看：外层整块停用，搜索和筛选点不了，直接按基地列出来
   if (readOnly) return <fieldset className="quality-lab-units" aria-label="所属塘口或地块">{box}</fieldset>
   return <fieldset className="quality-lab-units" aria-label="所属塘口或地块">
-    <ListFrame list={{ ...list, total: shown.length, hasMore: false, sizes: [Math.max(shown.length, 1)], size: Math.max(shown.length, 1), page: 1 }} label="塘口和地块" unit="个" search="塘名、基地" always={many}
+    <ListFrame list={{ ...list, total: shown.length, hasMore: false, sizes: [Math.max(shown.length, 1)], size: Math.max(shown.length, 1), page: 1 }} label="塘口和地块" unit="个" search="塘名、地块名、基地" always={many}
       end={many ? <><Button size="sm" aria-pressed={onlyPicked} disabled={!value.length} onClick={() => setOnly(!onlyPicked)}>{onlyPicked ? '看全部' : '只看已选'}（{value.length}）</Button><Button size="sm" disabled={!shown.length} onClick={toggleShown}>{allShown ? '取消' : '全选'}{list.active ? '符合条件的' : ''}（{shown.length}）</Button></> : undefined}
       empty={<p className="quality-note">当前没有可以选的塘口和地块</p>}>
       {box}

@@ -11,7 +11,7 @@ export function documentPath(frame: ScreenPondFrame, unit: string) { if (!screen
 const originalPath = (frame: ScreenPondFrame, unit: string, item: Pick<PondDocument, 'document_id' | 'version'>) => `${documentPath(frame, unit)}/${item.document_id}/versions/${item.version}/original`
 // 有效期：null 或真实存在的 YYYY-MM-DD 日期
 const isoDate = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value
-const invalid = () => new Error('本塘资料返回不完整，请重新读取。')
+const invalid = () => new Error('资料返回不完整，请重新读取。')
 
 export function parsePondDocuments(value: unknown, expected: ScreenPondFrame, unit: string): PondDocuments {
   screenPondFrame(value, expected.station_id, expected)

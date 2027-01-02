@@ -486,7 +486,7 @@ def install_phase5_routes(
         from .pond_telemetry import channels, read
 
         if station_id is None or unit_id is None:
-            raise api_error(422, "POND_REQUIRED", "请先选择基地和塘口。")
+            raise api_error(422, "POND_REQUIRED", "请先选择基地和塘口或地块。")
         def load():
             station = visible_station(request, principal, station_id)
             operation = channels if catalog else read

@@ -47,7 +47,7 @@ REASONS = {
     "CONFIG_SIZE_EXCEEDED": TOO_MANY,
     "DEVICE_PROFILE_NOT_VERIFIED": "盒子还没上过线，上线后再发。",
     "COLLECTION_PLAN_TARGET_CHANGED": "探头接的那一路改过通信参数，请先更正换盒记录。",
-    "COLLECTION_POINT_CONFLICT": "这只探头还记在别的塘，请联系平台处理。",
+    "COLLECTION_POINT_CONFLICT": "这只探头还记在别的塘或地块，请联系平台处理。",
     "COLLECTION_TARGET_INACTIVE": "这口塘或地块已经停用，请先恢复。",
     "GATEWAY_REVOKED_IMMUTABLE": "盒子已经报废，不能再发设置。",
     "GATEWAY_MOVE_REQUIRES_MIGRATION": "盒子的归属改过，请联系平台处理。",

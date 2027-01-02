@@ -58,7 +58,7 @@ export const statusText: Record<MembershipStatus, string> = {
 export const orderStatusText: Record<OrderStatus, string> = {
   PENDING: '待确认到账', ACTIVE: '已生效', CANCELLED: '已撤回', REFUNDED: '已退款', PARTIALLY_REFUNDED: '部分退款',
 }
-export const kindText: Record<OrderKind, string> = { OPEN: '开通', RENEW: '续费', ADD_OBJECT: '加塘', ADDON: '加量' }
+export const kindText: Record<OrderKind, string> = { OPEN: '开通', RENEW: '续费', ADD_OBJECT: '加塘/地块', ADDON: '加量' }
 export const cycleText: Record<OrderCycle, string> = { MONTH: '月付', YEAR: '年付' }
 const areaUnitText: Record<string, string> = { MU: '亩', SQM: '平方米', HA: '公顷' }
 export const unitTypeText: Record<string, string> = { POND: '塘', FIELD: '地块' }

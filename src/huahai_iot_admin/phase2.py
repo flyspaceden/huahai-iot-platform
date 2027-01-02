@@ -951,7 +951,7 @@ def install_phase2_routes(
     @app.post(f"{API_PREFIX}/gateways")
     async def create_gateway(request: Request, payload: GatewayCreate, principal=write_dependency):
         if require_pond_context:
-            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先选塘，再使用新增盒子接入流程。")
+            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先选塘或地块，再使用新增盒子接入流程。")
         station = repo.get_station(payload.station_id)
         if station is None:
             raise api_error(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
@@ -1036,7 +1036,7 @@ def install_phase2_routes(
         if require_pond_context:
             pond = getattr(request.state, "pond_request_context", None)
             if pond is None:
-                raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+                raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
             if changes.keys() != {"serial_no"}:
                 raise api_error(422, "POND_GATEWAY_SERIAL_ONLY", "塘口设备档案仅支持更正序列号。")
             version = expected_version(request, payload.version)

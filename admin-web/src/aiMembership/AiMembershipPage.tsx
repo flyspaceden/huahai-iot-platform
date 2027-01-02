@@ -19,7 +19,7 @@ import './aiMembership.css'
 type Load<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; value: T }
 const statusTone: Record<MembershipStatus, Tone> = { NONE: 'neutral', TRIAL: 'info', GIFT: 'info', ACTIVE: 'ok', EXPIRING: 'warn', EXPIRED: 'crit' }
 const orderTone: Record<MembershipOrder['status'], Tone> = { PENDING: 'warn', ACTIVE: 'ok', CANCELLED: 'neutral', REFUNDED: 'neutral', PARTIALLY_REFUNDED: 'info' }
-const panelTitle: Record<OrderKind, string> = { OPEN: '开通 AI 会员', RENEW: '续费 AI 会员', ADD_OBJECT: '加塘', ADDON: '加量' }
+const panelTitle: Record<OrderKind, string> = { OPEN: '开通 AI 会员', RENEW: '续费 AI 会员', ADD_OBJECT: '加塘/地块', ADDON: '加量' }
 const paidStatuses: readonly (MembershipStatus | null)[] = ['ACTIVE', 'EXPIRING']
 
 export default function AiMembershipPage({ local = false }: { local?: boolean }) {
@@ -124,7 +124,7 @@ function OverviewCard({ name, value, onAction }: { name: string; value: Membersh
       </>}
       {onAction && !value.unavailable && <div className="ai-membership__actions">
         {paid
-          ? <><Button variant="primary" onClick={() => onAction('RENEW')}>续费</Button><Button onClick={() => onAction('ADD_OBJECT')}>加塘</Button><Button onClick={() => onAction('ADDON')}>加量</Button></>
+          ? <><Button variant="primary" onClick={() => onAction('RENEW')}>续费</Button><Button onClick={() => onAction('ADD_OBJECT')}>加塘/地块</Button><Button onClick={() => onAction('ADDON')}>加量</Button></>
           : status === 'EXPIRED' ? <Button variant="primary" onClick={() => onAction('RENEW')}>续费</Button>
             : <Button variant="primary" onClick={() => onAction('OPEN')}>开通</Button>}
       </div>}

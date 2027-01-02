@@ -23,7 +23,7 @@ const message=(e:unknown,unitType?:string|null)=>{
 const source=(s:string)=>({DEVICE:'设备采集',TEST_GENERATOR:'合成测试数据',MANUAL:'人工记录',LAB:'实验室',AI_DERIVED:'AI分析',LEGACY_IMPORT:'历史导入'}as Record<string,string>)[s]??'来源待核实'
 const validIdentity=(r:Record<string,unknown>)=>['gateway_id','channel_id','point_id','unit'].every(k=>typeof r[k]==='string'&&((k==='unit')||!!r[k]))&&Number.isInteger(r.metric_code)&&(r.physical_asset_id===null||typeof r.physical_asset_id==='string')&&(r.asset_id===null||typeof r.asset_id==='string')
 function parseRows(value:unknown,station:string,unit:string,selected?:Channel){if(!Array.isArray(value)||value.length>10000||!value.every(r=>r&&typeof r==='object'&&validIdentity(r)&&r.station_id===station&&r.unit_id===unit&&typeof r.original?.value_text==='string'&&typeof r.original?.source_type==='string'&&Number.isFinite(Date.parse(r.observed_at))&&(!selected||key(r)===key(selected))))throw new Error('ADMIN_RESPONSE_INVALID');return value as Row[]}
-export default function PondTelemetryExplorer({station,metrics}:{station?:Station;metrics:ProtocolMetric[]}){const pond=useAdminPond();if(!pond?.unit)return <p className="boundary-note">请先选择塘口</p>;return <Content key={pond.scopeKey} station={station} metrics={metrics}/>}
+export default function PondTelemetryExplorer({station,metrics}:{station?:Station;metrics:ProtocolMetric[]}){const pond=useAdminPond();if(!pond?.unit)return <p className="boundary-note">请先选择塘口或地块</p>;return <Content key={pond.scopeKey} station={station} metrics={metrics}/>}
 function Content({station,metrics}:{station?:Station;metrics:ProtocolMetric[]}){
  const businessTimezone=useBaseBusinessTimezone()
  const [historyCursors,setHistoryCursors]=useState<(string|null)[]>([null])

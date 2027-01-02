@@ -43,7 +43,7 @@ describe('管理后台演示', () => {
     const banner = document.querySelector<HTMLElement>('.topbar')!
     expect(within(banner).queryByRole('combobox')).not.toBeInTheDocument()
     expect(within(banner).getByText('公司：华海农业')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: '基地与塘口范围' })).getByLabelText('当前基地')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: '基地、塘口和地块范围' })).getByLabelText('当前基地')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('当前基地'), { target: { value: 'JZ-AQ-01' } })
     expect(await screen.findByRole('heading', { name: '荆州水产试验站' })).toBeInTheDocument()
     expect(screen.getByText('等待观测接入')).toBeInTheDocument()

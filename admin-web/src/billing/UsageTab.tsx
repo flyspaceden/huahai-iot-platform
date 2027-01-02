@@ -56,7 +56,7 @@ function UsageRecords({ filter, labels }: { filter: UsageFilter; labels: UsageLa
     { key: 'outcome', title: '结果', width: 120, render: row => <Pill tone={row.outcome === 'SUCCEEDED' ? 'ok' : row.outcome === 'FAILED' ? 'crit' : 'warn'}>{OUTCOME_TEXT[row.outcome] ?? row.outcome}</Pill> },
     { key: 'tokens', title: '输入 / 输出 token', width: 160, align: 'right', render: row => `${tokens(row.input_tokens)} / ${tokens(row.output_tokens)}` },
     { key: 'cost_yuan', title: '成本（元）', width: 120, align: 'right', render: row => row.cost_yuan != null ? formatMicro(toMicro(row.cost_yuan), 6) : recordUnpriced(row) ? '未登记成本' : '—' },
-    { key: 'ponds', title: '涉及几口塘', width: 110, align: 'right', render: row => row.object_ids?.length ?? 0 },
+    { key: 'ponds', title: '涉及几个塘/地块', width: 110, align: 'right', render: row => row.object_ids?.length ?? 0 },
   ]
   return (
     <ListFrame list={list} label="调用明细" className="billing-records" empty="这段时间没有调用记录。">

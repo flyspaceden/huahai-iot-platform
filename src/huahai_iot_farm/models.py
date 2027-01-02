@@ -572,13 +572,13 @@ class ScopeInput(Input):
     def shape(self):
         stations, units = self.station_ids or [], self.unit_ids or []
         if self.mode == "ALL_COMPANY" and (stations or units):
-            raise ValueError("全公司范围不再选基地或塘")
+            raise ValueError("全公司范围不再选基地、塘或地块")
         if self.mode == "STATIONS" and (not stations or units):
             raise ValueError("请至少选择一个基地")
         if self.mode == "UNITS" and (not units or stations):
-            raise ValueError("请至少选择一口塘")
+            raise ValueError("请至少选择一个塘或地块")
         if len(set(stations)) != len(stations) or len(set(units)) != len(units):
-            raise ValueError("基地或塘不可重复")
+            raise ValueError("基地、塘或地块不可重复")
         return self
 
 

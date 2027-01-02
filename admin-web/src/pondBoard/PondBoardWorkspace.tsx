@@ -63,7 +63,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
       const result = await pondApi.cards(client, org, { station_id: stationId || undefined, mine })
       if (turn === asked.current) setLoaded({ place: `${org}|${stationId}`, items: result.items })
     } catch (reason) {
-      if (turn === asked.current) setError(plainError(reason, '塘的情况没有读取成功。'))
+      if (turn === asked.current) setError(plainError(reason, '塘和地块的情况没有读取成功。'))
     }
   }, [client, org, stationId, mine])
   useEffect(() => { void loadCards() }, [loadCards, refreshKey])
@@ -109,7 +109,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
   const canReconcile = permissions.has('records.correct') && permissions.has('inventory.read')
   const stations = bootstrap?.stations ?? []
   const tabs = [
-    { key: 'ponds', label: '塘' },
+    { key: 'ponds', label: '塘/地块' },
     ...(canReview ? [{ key: 'review', label: '待确认' }] : []),
     ...(canReconcile ? [{ key: 'feed', label: '饲料核销' }] : []),
   ]
@@ -122,14 +122,14 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
 
   return (
     <section className="board pond-board">
-      <PageHeader title="塘/地块总览" description="每口塘在养什么、今天喂了多少、死了多少，一眼看清；点开塘看最近记录。" />
+      <PageHeader title="塘/地块总览" description="塘和地块的情况一眼看清：在养什么、今天喂了多少、死了多少；点开看最近记录。" />
       {org && (
         <Toolbar label="筛选">
           {stations.length > 1 && (
             <Select label="基地" value={stationId} onChange={e => setStationId(e.target.value)}
               options={[{ value: '', label: '全部基地' }, ...stations.map(s => ({ value: String(s.station_id), label: String(s.name) }))]} />
           )}
-          <Checkbox label="只看我负责的塘" checked={mine} onChange={e => setMine(e.target.checked)} />
+          <Checkbox label="只看我负责的塘/地块" checked={mine} onChange={e => setMine(e.target.checked)} />
         </Toolbar>
       )}
 
@@ -143,7 +143,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
           <div className="board-panel" {...(tabs.length > 1 ? tabPanelProps('pond-board', tab) : {})}>
             {tab === 'ponds' && (cards
               ? <PondCards items={cards} scope={place} alerts={alerts} canRecord={canRecord} onRecord={(pond, kind) => setQuick({ pond, kind })} onOpen={setOpened} />
-              : !error && <Loading label="正在读取塘…" />)}
+              : !error && <Loading label="正在读取塘和地块…" />)}
             {tab === 'review' && canReview && <ReviewDays client={client} org={org} stationId={stationId || undefined} onChanged={() => setRefreshKey(k => k + 1)} />}
             {tab === 'feed' && canReconcile && <FeedReconcile client={client} org={org} stationId={stationId || undefined} onChanged={() => setRefreshKey(k => k + 1)} />}
           </div>

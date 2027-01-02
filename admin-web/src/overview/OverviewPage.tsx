@@ -12,7 +12,7 @@ import './overview.css'
 /** 与 App 证据抽屉相同的结构（App 传入 setDetail）。 */
 type OverviewDetail = { title: string; subtitle: string; facts: Array<[string, string]>; technicalFacts?: Array<[string, string]>; actions?: ReactNode; note?: string } | null
 
-const pondSelectionRequired = (data: AdminSnapshot, module: keyof AdminSnapshot['moduleAvailability']) => !data.moduleAvailability[module] && data.moduleReasons?.[module] === '请先选择塘口'
+const pondSelectionRequired = (data: AdminSnapshot, module: keyof AdminSnapshot['moduleAvailability']) => !data.moduleAvailability[module] && data.moduleReasons?.[module] === '请先选择塘口或地块'
 
 function SourcePill({ source }: { source: string }) {
   const title = source === 'TEST_GENERATOR'
@@ -77,7 +77,7 @@ export default function OverviewPage({ data, hasStation, canCreateStation, onPag
   const telemetryUnavailable = data.moduleReasons?.telemetry === '无权限' ? '无权查看观测' : '观测暂不可用'
   if (!station) return <section className="ov-page"><PageHeader title="运营总览" /><EmptyState title="尚无授权基地" description="当前账户范围内没有可查看的基地，请联系组织管理员分配范围。" /></section>
   const stationStatus = uiText(station.status)
-  const telemetryHeading = telemetryNeedsPond ? '塘口采样' : !data.moduleAvailability.telemetry ? telemetryUnavailable : hasObservations ? '数据已接入' : '等待观测接入'
+  const telemetryHeading = telemetryNeedsPond ? '塘口和地块采样' : !data.moduleAvailability.telemetry ? telemetryUnavailable : hasObservations ? '数据已接入' : '等待观测接入'
   return <section className="ov-page">
     <PageHeader title="运营总览" actions={<SourcePill source={source} />} />
     <div className="ov-kpis" role="group" aria-label="当前状态">
@@ -86,24 +86,24 @@ export default function OverviewPage({ data, hasStation, canCreateStation, onPag
         hint={typeof devices === 'object' && devices.total > 0 && (devices.attention ? `${devices.attention} 台要处理` : '正常')} onClick={() => onPage('devices')} />
       <FactCard label="待审批" tone={typeof pendingCount === 'number' && pendingCount > 0 ? 'warn' : undefined} value={pendingCount} hint={data.moduleAvailability.approvals ? '需要双人复核' : '审批模块暂不可用'} onClick={() => onPage('approvals')} />
       <FactCard label="数据新鲜度"
-        value={telemetryNeedsPond ? '请先选择塘口' : data.moduleAvailability.telemetry ? station.freshness : data.moduleReasons?.telemetry === '无权限' ? '无权查看' : '新鲜度不可用'}
-        hint={telemetryNeedsPond ? '进入采样页选塘查看' : `来源：${sourceLabel(source)}`}
+        value={telemetryNeedsPond ? '请先选择塘口或地块' : data.moduleAvailability.telemetry ? station.freshness : data.moduleReasons?.telemetry === '无权限' ? '无权查看' : '新鲜度不可用'}
+        hint={telemetryNeedsPond ? '进入采样页选塘或地块查看' : `来源：${sourceLabel(source)}`}
         onClick={() => onPage('telemetry')} />
     </div>
     <div className="ov-grid">
       <Card className="ov-card">
-        <header className="ov-card__head"><h2 className="ov-card__title">{station.name}</h2><Button variant="text" size="sm" onClick={() => onDetail({ title: station.name, subtitle: station.code, facts: [['组织', station.organization], ['状态', station.status], ['数据来源', sourceLabel(source)], ['最新观测', telemetryNeedsPond ? '选塘后查看' : !data.moduleAvailability.telemetry ? telemetryUnavailable : station.freshness]], note: source === 'TEST_GENERATOR' ? '当前仅为隔离测试数据，不能据此认定为现场设备接入。' : '所有操作仍需服务端权限、范围和状态机校验。' })}>查看基地证据</Button></header>
+        <header className="ov-card__head"><h2 className="ov-card__title">{station.name}</h2><Button variant="text" size="sm" onClick={() => onDetail({ title: station.name, subtitle: station.code, facts: [['组织', station.organization], ['状态', station.status], ['数据来源', sourceLabel(source)], ['最新观测', telemetryNeedsPond ? '选塘或地块后查看' : !data.moduleAvailability.telemetry ? telemetryUnavailable : station.freshness]], note: source === 'TEST_GENERATOR' ? '当前仅为隔离测试数据，不能据此认定为现场设备接入。' : '所有操作仍需服务端权限、范围和状态机校验。' })}>查看基地证据</Button></header>
         <dl className="ov-facts">
           <div><dt>基地</dt><dd><Identifier value={String(station.code ?? '—')} /></dd></div>
           <div><dt>设备</dt><dd>{deviceText}</dd></div>
-          <div><dt>事实</dt><dd>{telemetryNeedsPond ? '选塘后查看采样' : !data.moduleAvailability.telemetry ? telemetryUnavailable : `${data.telemetry.length} 项已读取观测 · ${station.freshness} · ${sourceLabel(source)}`}</dd></div>
+          <div><dt>事实</dt><dd>{telemetryNeedsPond ? '选塘或地块后查看采样' : !data.moduleAvailability.telemetry ? telemetryUnavailable : `${data.telemetry.length} 项已读取观测 · ${station.freshness} · ${sourceLabel(source)}`}</dd></div>
           <div><dt>建议</dt><dd>{data.advice.length} 项建议记录</dd></div>
           <div><dt>审批</dt><dd>{pendingCount} 个申请待审核</dd></div>
         </dl>
       </Card>
       <Card className="ov-card">
         <header className="ov-card__head"><h2 className="ov-card__title">{telemetryHeading}</h2></header>
-        {telemetryNeedsPond ? <div><Button onClick={() => onPage('telemetry')}>选择塘口查看采样</Button></div>
+        {telemetryNeedsPond ? <div><Button onClick={() => onPage('telemetry')}>选择塘口或地块查看采样</Button></div>
           : !data.moduleAvailability.telemetry ? <p className="ov-text">{data.moduleReasons?.telemetry === '无权限' ? '当前账号无采样查看权限。' : '当前未完整读取采样模块，请核对权限或稍后刷新。'}</p>
           : !hasObservations ? <p className="ov-text">还没有读数。</p>
           : <><p className="ov-text">本站已读取 {data.telemetry.length} 项观测。</p>

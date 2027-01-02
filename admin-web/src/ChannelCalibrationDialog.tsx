@@ -43,7 +43,7 @@ export function ChannelCalibrationDialog({ target, canWrite, onClose, onSaved }:
       if (!active) return
       if (value.gateway_id !== target.gatewayId || value.channel_id !== target.channelId || !Array.isArray(value.items)) throw new Error('资料未完整读取')
       setContext(value); setError('')
-    }).catch(() => { if (active) { setContext(null); setError('校准资料暂不可读取，请核对当前塘口和探头是否已接通。') } })
+    }).catch(() => { if (active) { setContext(null); setError('校准资料暂不可读取，请核对当前塘口或地块和探头是否已接通。') } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [path, refresh, canWrite])

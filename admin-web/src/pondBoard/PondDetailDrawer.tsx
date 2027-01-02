@@ -46,7 +46,7 @@ export default function PondDetailDrawer({ client, org, pond, refreshKey, canRec
     setError('')
     pondApi.detail(client, org, pond.unit_id)
       .then(value => { if (alive) setDetail(value) })
-      .catch(reason => { if (alive) setError(plainError(reason, '塘详情没有读取成功，请稍后再试。')) })
+      .catch(reason => { if (alive) setError(plainError(reason, '详情没有读取成功，请稍后再试。')) })
     return () => { alive = false }
   }, [client, org, pond.unit_id, refreshKey])
 

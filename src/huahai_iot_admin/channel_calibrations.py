@@ -58,14 +58,14 @@ def install_channel_calibration_routes(app, *, repo, authenticated_dependency, w
                 "CALIBRATION_BINDING_CHANGED": "探头归属或采集配置已变化，请重新读取。",
                 "VERSION_CONFLICT": "校准记录已有更新，请核对最新记录后再保存。",
                 "IDEMPOTENCY_KEY_REUSED": "本次保存的内容已变化，请核对原结果。",
-                "RESOURCE_NOT_FOUND": "当前塘口无法访问这只探头。",
+                "RESOURCE_NOT_FOUND": "当前塘口或地块无法访问这只探头。",
             }.get(error.reason_code, "暂时无法处理校准资料，请重新读取后核对。")
             raise api_error(error.status_code, error.reason_code, message) from error
 
     def scope():
         pond = current_pond_request.get()
         if pond is None:
-            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
         return pond
 
     @app.get("/api/iot/admin/v1/gateways/{gateway_id}/channel-calibrations")

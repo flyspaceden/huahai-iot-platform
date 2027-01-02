@@ -563,7 +563,7 @@ def read(
     units_page["items"] = rows
     return {
         "scope": scope,
-        "scope_label": {"COMPANY": "公司总览", "RESPONSIBLE": "我负责的塘", "FOLLOWING": "我关注的塘"}[scope],
+        "scope_label": {"COMPANY": "公司总览", "RESPONSIBLE": "我负责的塘和地块", "FOLLOWING": "我关注的塘和地块"}[scope],
         "generated_at": now,
         "business_date": day,
         "timezone": "Asia/Shanghai",

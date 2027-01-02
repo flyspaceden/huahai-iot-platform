@@ -133,7 +133,7 @@ const KB_ERROR_TEXT: Record<string, string> = {
   KB_RECOGNITION_PLATFORM_READONLY: '平台账号只能查看和判断，不能发起或重新识别。',
   KB_RECOGNITION_NOT_REVIEWABLE: '只有已完成的识别才能判断对错。',
   KB_RECOGNITION_ANSWER_INVALID: '正确答案无效，请重新选择。',
-  KB_RECOGNITION_UNIT_NOT_FOUND: '这个塘现在看不到了，请重新选择',
+  KB_RECOGNITION_UNIT_NOT_FOUND: '这个塘或地块现在看不到了，请重新选择',
   // 同一幂等编号内容不同；调用方须换新的幂等编号
   COMMAND_PAYLOAD_CONFLICT: '这次提交和上一次内容不一致，请重试',
 }

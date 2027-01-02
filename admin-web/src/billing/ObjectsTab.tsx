@@ -34,7 +34,7 @@ const sameDraft = (a: Draft, b: Draft) => a.category === b.category && a.unit ==
 
 /** 核定到哪一步。停用的塘不算“未核定”，和顶上的个数、公司下拉里的个数同口径。 */
 type Stage = 'TODO' | 'DONE' | 'RETIRED' | 'OFF'
-const STAGES: Array<{ value: Stage; label: string }> = [{ value: 'TODO', label: '未核定' }, { value: 'DONE', label: '已核定' }, { value: 'RETIRED', label: '已停用' }, { value: 'OFF', label: '塘已停用、没核定' }]
+const STAGES: Array<{ value: Stage; label: string }> = [{ value: 'TODO', label: '未核定' }, { value: 'DONE', label: '已核定' }, { value: 'RETIRED', label: '已停用' }, { value: 'OFF', label: '塘/地块已停用、没核定' }]
 const stageOf = (unit: CompanyUnit): Stage => unit.billing ? unit.billing.status === 'RETIRED' ? 'RETIRED' : 'DONE' : unit.status === 'ACTIVE' ? 'TODO' : 'OFF'
 const areaId = (unitId: string) => `billing-area-${unitId}`
 

@@ -626,36 +626,36 @@ describe('API 快照刷新', () => {
     const data=snapshot('示例基地')
     data.stations[0]={...data.stations[0],freshness:'尚无观测记录',gatewayCount:17,sensorCount:15}
     data.moduleAvailability={...data.moduleAvailability,gateways:false,sensors:false,telemetry:false}
-    data.moduleReasons={gateways:'请先选择塘口',sensors:'请先选择塘口',telemetry:'请先选择塘口'}
+    data.moduleReasons={gateways:'请先选择塘口或地块',sensors:'请先选择塘口或地块',telemetry:'请先选择塘口或地块'}
     adminApi.getSnapshot.mockResolvedValue(data)
     pondReads()
     render(<App />)
     await signIn()
-    expect(screen.getByText('请选择塘口',{selector:'.status-band .status'})).toBeVisible()
-    expect(screen.getByRole('heading',{name:'塘口采样'})).toBeVisible()
-    expect(screen.getByRole('button',{name:'选择塘口查看采样'})).toBeVisible()
+    expect(screen.getByText('请选择塘口或地块',{selector:'.status-band .status'})).toBeVisible()
+    expect(screen.getByRole('heading',{name:'塘口和地块采样'})).toBeVisible()
+    expect(screen.getByRole('button',{name:'选择塘口或地块查看采样'})).toBeVisible()
     for(const text of ['详情模块暂不可用','观测暂不可用','新鲜度不可用','尚未接入','尚未建档或接入','待核验'])expect(screen.queryByText(text)).not.toBeInTheDocument()
     expect(screen.queryByText(/0 项已读取观测/)).not.toBeInTheDocument()
     expect(document.querySelector('.status-band')).not.toHaveTextContent('尚无观测记录')
     expect(adminApi.read.mock.calls.every(([path])=>!/^\/(?:gateways|sensors|telemetry)(?:[/?]|$)/.test(String(path)))).toBe(true)
-    fireEvent.click(screen.getByRole('button',{name:'选择塘口查看采样'}))
+    fireEvent.click(screen.getByRole('button',{name:'选择塘口或地块查看采样'}))
     // 只有一口塘时读完目录会自动选中，所以不断言选之前是空的，只看没有不带塘的读取
     await selectPond()
     await waitFor(()=>expect(adminApi.read.mock.calls.some(([path])=>String(path).startsWith('/telemetry/latest?')&&String(path).includes('unit_id='+pondUnit))).toBe(true))
     expect(adminApi.read.mock.calls.every(([path])=>!String(path).startsWith('/telemetry/latest')||String(path).includes('unit_id='+pondUnit))).toBe(true)
-    expect(screen.getByText('按塘查看',{selector:'.status-band .status'})).toBeVisible()
+    expect(screen.getByText('按塘或地块查看',{selector:'.status-band .status'})).toBeVisible()
     expect(adminApi.mutate).not.toHaveBeenCalled()
   })
 
   it.each(['无权限','模块暂不可用'] as const)('真实%s不被尚未选塘引导覆盖',async reason=>{
     const data=snapshot('基地一')
     data.moduleAvailability={...data.moduleAvailability,gateways:false,telemetry:false}
-    data.moduleReasons={gateways:'请先选择塘口',telemetry:reason}
+    data.moduleReasons={gateways:'请先选择塘口或地块',telemetry:reason}
     adminApi.getSnapshot.mockResolvedValue(data)
     render(<App />)
     await signIn()
     expect(screen.getByRole('heading',{name:reason==='无权限'?'无权查看观测':'观测暂不可用'})).toBeVisible()
-    expect(screen.queryByRole('button',{name:'选择塘口查看采样'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:'选择塘口或地块查看采样'})).not.toBeInTheDocument()
     expect(screen.getByText('待核验',{selector:'.status-band .status'})).toBeVisible()
     expect(screen.queryByText(/0 项已读取观测/)).not.toBeInTheDocument()
   })
@@ -664,7 +664,7 @@ describe('API 快照刷新', () => {
     const data=snapshot('已停用基地')
     data.stations[0].status='INACTIVE'
     data.moduleAvailability={...data.moduleAvailability,gateways:false,telemetry:false}
-    data.moduleReasons={gateways:'请先选择塘口',telemetry:'请先选择塘口'}
+    data.moduleReasons={gateways:'请先选择塘口或地块',telemetry:'请先选择塘口或地块'}
     adminApi.getSnapshot.mockResolvedValue(data)
     render(<App />)
     await signIn()

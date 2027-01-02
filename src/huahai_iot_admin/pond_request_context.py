@@ -99,8 +99,8 @@ def parse_pond_request(request, user_id):
     try:
         unit_id = str(UUID(str(raw)))
         if query.get('unit_id') and body.get('unit_id') and str(UUID(str(body['unit_id']))) != unit_id:
-            raise MetadataRepositoryError(422, 'POND_CONTEXT_CONFLICT', '塘口上下文不一致，请重新选择。')
+            raise MetadataRepositoryError(422, 'POND_CONTEXT_CONFLICT', '塘口或地块上下文不一致，请重新选择。')
     except (ValueError, TypeError, AttributeError) as error:
-        raise MetadataRepositoryError(422, 'POND_REQUIRED', '请先选择塘口。') from error
+        raise MetadataRepositoryError(422, 'POND_REQUIRED', '请先选择塘口或地块。') from error
     return PondRequest(str(user_id), unit_id, str(kind), str(identifier or unit_id), str(gateway) if gateway else None,
                        created, str(operation_id) if operation_id else None, result_kind, related)

@@ -75,14 +75,14 @@ export const transferApi = {
 
 /** 换塘接口的错误码 → 现场能看懂的说明。 */
 export const transferErrors: Record<string, string> = {
-  COLLECTION_INSTALLATION_UNPROVEN: '这只探头现在接在哪个盒子还没有明确记录（例如刚装好、记录待核对），暂时不能换塘。请先核对安装记录，或联系管理员。',
-  COLLECTION_DEPLOYMENT_UNPROVEN: '目标盒子还没有登记在这口塘，不能把探头换过去。请先给目标塘加盒子或核对盒子所在塘。',
+  COLLECTION_INSTALLATION_UNPROVEN: '这只探头现在接在哪个盒子还没有明确记录（例如刚装好、记录待核对），暂时不能换塘或地块。请先核对安装记录，或联系管理员。',
+  COLLECTION_DEPLOYMENT_UNPROVEN: '目标盒子还没有登记在这个塘或地块，不能把探头换过去。请先给它加盒子，或核对盒子装在哪里。',
   COLLECTION_BUS_UNPROVEN: '那台盒子还没有收到过设置，请稍后再试。',
   COLLECTION_ADDRESS_CONFLICT: '那台盒子上已经有这个地址的探头，请先改探头地址。',
   VERSION_CONFLICT: '设备刚被别人改过，请关闭后重新打开再试。',
-  COLLECTION_GATEWAY_SCRAPPED: '这个盒子已报废，不能再装到塘或拆回。',
-  COLLECTION_GATEWAY_NOT_INSTALLED: '这个盒子在这个时间不在任何塘里，不需要拆回。',
-  COLLECTION_GATEWAY_RETIRED: '这个盒子已拆回或报废，请先“装到塘”再加探头或换探头。',
+  COLLECTION_GATEWAY_SCRAPPED: '这个盒子已报废，不能再装到塘或地块，也不能拆回。',
+  COLLECTION_GATEWAY_NOT_INSTALLED: '这个盒子在这个时间不在任何塘或地块里，不需要拆回。',
+  COLLECTION_GATEWAY_RETIRED: '这个盒子已拆回或报废，请先“装到塘或地块”再加探头或换探头。',
   GATEWAY_ACTIVE_SENSORS_PRESENT: '这台盒子还有旧版探头登记，请联系平台处理。',
 }
 

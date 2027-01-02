@@ -56,7 +56,7 @@ function Orders({ tenantId, rows, onAct }: { tenantId: string; rows: Order[]; on
       : order.status === 'ACTIVE' || order.status === 'PARTIALLY_REFUNDED'
         ? <Button size="sm" aria-label={`记退款${order.order_no}`} onClick={() => onAct('refund', order)}>记退款</Button> : null },
   ]
-  return <><ListFrame list={list} label="订单" unit="张" search="单号、塘名" empty="还没有订单。"><Table columns={columns} rows={list.rows} rowKey="order_id" label="订单" list={list} /></ListFrame><CapNote rows={rows} /></>
+  return <><ListFrame list={list} label="订单" unit="张" search="单号、塘名、地块名" empty="还没有订单。"><Table columns={columns} rows={list.rows} rowKey="order_id" label="订单" list={list} /></ListFrame><CapNote rows={rows} /></>
 }
 
 function Grants({ tenantId, rows }: { tenantId: string; rows: GrantRecord[] }) {

@@ -228,7 +228,7 @@ export interface Watchlist {
 export const MODE_TEXT: Record<Mode, string> = { METER_ONLY: '只记账', OBSERVE: '观察', ENFORCE: '真拦截' }
 export const MEASURE_TEXT: Record<AreaUnit, string> = { MU: '亩', SQM: '平方米', HA: '公顷' }
 export const STATUS_TEXT: Record<MemberStatus, string> = { NONE: '未开通', TRIAL: '试用中', GIFT: '赠送中', ACTIVE: '已开通', EXPIRING: '即将到期', EXPIRED: '已到期' }
-export const ORDER_KIND_TEXT: Record<OrderKind, string> = { OPEN: '开通', RENEW: '续费', ADD_OBJECT: '加塘', ADDON: '加量包' }
+export const ORDER_KIND_TEXT: Record<OrderKind, string> = { OPEN: '开通', RENEW: '续费', ADD_OBJECT: '加塘/地块', ADDON: '加量包' }
 export const ORDER_STATUS_TEXT: Record<OrderStatus, string> = { PENDING: '待确认到账', ACTIVE: '已生效', CANCELLED: '已取消', REFUNDED: '已退款', PARTIALLY_REFUNDED: '部分退款' }
 export const CYCLE_TEXT: Record<Cycle, string> = { MONTH: '月付', YEAR: '年付' }
 export const SOURCE_TEXT: Record<Entitlement['source'], string> = { PAID: '付费', GIFT: '赠送', TRIAL: '试用' }

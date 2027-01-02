@@ -68,7 +68,7 @@ RETRY_HINT = "，可以重新识别"
 # 库函数 HUAI_REASON:<码> → 接口错误
 DB_ERRORS = {
     "KB_RECOGNITION_PLATFORM_READONLY": ("平台管理员只能查看和判断识别结果，不能发起识别", 403),
-    "KB_RECOGNITION_UNIT_NOT_FOUND": ("塘口不存在或当前不可见", 404),
+    "KB_RECOGNITION_UNIT_NOT_FOUND": ("塘口或地块不存在，或当前不可见", 404),
     "RESOURCE_NOT_FOUND": ("识别记录不存在或当前不可见", 404),
     "KB_RECOGNITION_NOT_REVIEWABLE": ("只有识别完成的记录可以判断对错", 409),
     "COMMAND_PAYLOAD_CONFLICT": ("相同请求编号的内容不同", 409),

@@ -116,7 +116,7 @@ def scope_view(tx, member, rows, *, owner):
             "mode": "UNITS",
             "station_ids": [],
             "unit_ids": unit_ids,
-            "label": f"{prefix}{len(unit_ids)} 口塘",
+            "label": f"{prefix}{len(unit_ids)} 个塘/地块",
         }
     return {
         "mode": "CUSTOM",
