@@ -25,8 +25,8 @@ export const remoteDate = (value: string) => value.slice(0, 10)
 export const remoteNumber = (value: number) => new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value)
 const remoteTime = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)) : '待检查'
 
-export function RemoteJobStatus({job}:{job:RemoteJob}) {
-  return <div className="rs-refresh-status rs-job-status" role="status"><strong>{job.status==='WAITING_OWNERSHIP'?'范围归属待确认':job.status==='QUEUED'?'遥感任务已排队':job.status==='FAILED'?'遥感检查暂未成功':'等待合格遥感影像'}</strong><p>{job.message}</p>{job.last_checked_at&&<small>上次检查 {remoteTime(job.last_checked_at)} · 下次 {remoteTime(job.next_check_at)}（北京）</small>}<small>后台自动获取 · 每五天检查 · 候选待核验</small></div>
+export function RemoteJobStatus({job, field = false}:{job:RemoteJob; field?: boolean}) {
+  return <div className="rs-refresh-status rs-job-status" role="status"><strong>{job.status==='WAITING_OWNERSHIP'?'范围归属待确认':job.status==='QUEUED'?'遥感任务已排队':job.status==='FAILED'?'遥感检查暂未成功':'等待合格遥感影像'}</strong><p>{job.message}</p>{job.last_checked_at&&<small>上次检查 {remoteTime(job.last_checked_at)} · 下次 {remoteTime(job.next_check_at)}（北京）</small>}<small>后台自动获取 · 每五天检查{field ? '' : ' · 候选待核验'}</small></div>
 }
 
 export function RemoteRefreshStatus({ summary }: { summary: RemoteSummary }) {
@@ -101,9 +101,18 @@ export default function RemoteSensingDialog({ summary, stationName, unavailable,
     return () => { active = false }
   }, [summary?.dataset_id, summary?.version, retry])
   return createPortal(<dialog ref={dialog} className={'rs-dialog' + (appearance ? ' sc-portal appearance-' + appearance + (theme ? ' command-theme-' + theme : '') : '')} aria-labelledby="rs-title" onCancel={event => { event.preventDefault(); onClose() }} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <header className="rs-header"><div><span className="rs-kicker">真实遥感观测</span><h2 id="rs-title">{stationName} <span>{field ? '地块识别' : '塘面识别'}</span></h2><p>{summary?.name ?? '基地遥感'}{summary && <> · 影像日期 <strong>{remoteDate(summary.observed_at)}</strong></>}</p></div><div className="rs-header-actions"><span className="rs-status">{result?.pond_catalog_version?'档案与逐期观测':summary?'候选待核验':job?.status==='WAITING_OWNERSHIP'?'归属待确认':'等待影像'}</span><button type="button" onClick={onClose} aria-label="关闭遥感弹窗">×</button></div></header>
-    {error ? <div className="rs-empty" role="alert"><h3>暂时无法读取遥感</h3><p>{error}</p><button onClick={() => setRetry(value => value + 1)}>重新读取</button></div> : !summary && job ? <div className="rs-empty"><RemoteJobStatus job={job}/><p>只有通过质量检查的真实影像才会显示{field ? '' : '塘面分布和面积'}，影像日期以实际拍摄时间为准。</p></div> : !summary ? <div className="rs-empty" role="status"><h3>暂无可查看的遥感数据</h3>{unavailable && <p>{unavailable}</p>}</div> : !currentResult ? <div className="rs-empty" role="status">正在读取真实遥感影像与候选水面…</div> : <RemoteContent key={currentResult.dataset_id} result={{...currentResult,...summary}} selectedId={selectedId} onSelect={setSelectedId} imageError={imageError} onImageError={() => setImageError(true)} />}
+    <header className="rs-header"><div><span className="rs-kicker">真实遥感观测</span><h2 id="rs-title">{stationName} <span>{field ? '地块识别' : '塘面识别'}</span></h2><p>{summary?.name ?? '基地遥感'}{summary && <> · 影像日期 <strong>{remoteDate(summary.observed_at)}</strong></>}</p></div><div className="rs-header-actions">{!(field && summary) && <span className="rs-status">{result?.pond_catalog_version?'档案与逐期观测':summary?'候选待核验':job?.status==='WAITING_OWNERSHIP'?'归属待确认':'等待影像'}</span>}<button type="button" onClick={onClose} aria-label="关闭遥感弹窗">×</button></div></header>
+    {error ? <div className="rs-empty" role="alert"><h3>暂时无法读取遥感</h3><p>{error}</p><button onClick={() => setRetry(value => value + 1)}>重新读取</button></div> : !summary && job ? <div className="rs-empty"><RemoteJobStatus job={job} field={field}/><p>只有通过质量检查的真实影像才会显示{field ? '' : '塘面分布和面积'}，影像日期以实际拍摄时间为准。</p></div> : !summary ? <div className="rs-empty" role="status"><h3>暂无可查看的遥感数据</h3>{unavailable && <p>{unavailable}</p>}</div> : !currentResult ? <div className="rs-empty" role="status">{field ? '正在读取真实遥感影像…' : '正在读取真实遥感影像与候选水面…'}</div> : field ? <FieldRemoteContent key={currentResult.dataset_id} result={{...currentResult,...summary}} imageError={imageError} onImageError={() => setImageError(true)} /> : <RemoteContent key={currentResult.dataset_id} result={{...currentResult,...summary}} selectedId={selectedId} onSelect={setSelectedId} imageError={imageError} onImageError={() => setImageError(true)} />}
   </dialog>, document.body)
+}
+
+/** 种植地块：只看卫星图和影像日期，不放鱼塘的水面识别结果。 */
+function FieldRemoteContent({ result, imageError, onImageError }: { result: RemoteDetail; imageError: boolean; onImageError: () => void }) {
+  const [width, height] = result.image_size
+  const viewport = useMapViewport(width, height, {allowFullViewPan:true})
+  return <div className="rs-layout rs-layout-field"><section className="rs-map-section" aria-label="卫星影像"><div className="rs-map-toolbar"><span>{result.source}</span><div><button onClick={() => viewport.zoomBy(.7)} disabled={viewport.zoom === 1} aria-label="缩小遥感地图">−</button><button onClick={() => viewport.zoomBy(1.4)} aria-label="放大遥感地图">＋</button><button onClick={viewport.reset}>全貌</button></div></div>
+    <div className="rs-map-stage">{imageError ? <p role="alert">影像暂不可用。</p> : <svg ref={viewport.svg} viewBox={viewport.viewBox} {...viewport.pointerEvents} onDragStart={event=>event.preventDefault()} role="img" aria-label={`${result.name}真实卫星影像，支持拖动缩放`}><image href={result.image_url} width={width} height={height} onError={onImageError} /></svg>}</div>
+    <p className="rs-image-caption">影像拍摄于 {remoteDate(result.observed_at)}，呈现影像当日状态。{result.credit}</p><RemoteRefreshStatus summary={result}/></section></div>
 }
 
 function LegacyRemoteContent({ result, selectedId, onSelect, imageError, onImageError }: { result: RemoteDetail; selectedId: string; onSelect: (id: string) => void; imageError: boolean; onImageError: () => void }) {

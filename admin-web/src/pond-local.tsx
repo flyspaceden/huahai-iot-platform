@@ -18,7 +18,7 @@ if (mock && farmLocalEnabled()) installFarmBoardMock()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {farmLocalEnabled()
-      ? <LocalShell page="ponds" title="塘总览"><PondBoardWorkspace local /></LocalShell>
+      ? <LocalShell page="ponds" title="塘/地块总览"><PondBoardWorkspace local /></LocalShell>
       : <main><h1>本地演练入口未启用</h1><p>此入口仅供显式启用的本机开发环境。</p></main>}
   </StrictMode>,
 )

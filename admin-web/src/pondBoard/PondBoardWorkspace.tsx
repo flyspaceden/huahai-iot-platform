@@ -122,7 +122,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
 
   return (
     <section className="board pond-board">
-      <PageHeader title="塘总览" description="每口塘在养什么、今天喂了多少、死了多少，一眼看清；点开塘看最近记录。" />
+      <PageHeader title="塘/地块总览" description="每口塘在养什么、今天喂了多少、死了多少，一眼看清；点开塘看最近记录。" />
       {org && (
         <Toolbar label="筛选">
           {stations.length > 1 && (
@@ -138,7 +138,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
 
       {org && (
         <>
-          {tabs.length > 1 && <Tabs label="塘总览功能" idPrefix="pond-board" items={tabs} value={tab} onChange={key => { setTab(key as Tab); setNotice('') }} />}
+          {tabs.length > 1 && <Tabs label="塘/地块总览功能" idPrefix="pond-board" items={tabs} value={tab} onChange={key => { setTab(key as Tab); setNotice('') }} />}
           {notice && <p className="board-notice" role="status">{notice}</p>}
           <div className="board-panel" {...(tabs.length > 1 ? tabPanelProps('pond-board', tab) : {})}>
             {tab === 'ponds' && (cards
