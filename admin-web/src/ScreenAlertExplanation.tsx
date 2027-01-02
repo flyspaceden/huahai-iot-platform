@@ -50,7 +50,7 @@ export default function ScreenAlertExplanation({ stationId, unitId, alertId, onB
     void request<FarmResource>(path, { signal: controller.signal }).then(data => {
       if (controller.signal.aborted) return
       if (data?.alert_id !== alertId || data.unit_id !== unitId || data.station_id !== stationId || data.read_only !== true)
-        throw new Error('预警依据与当前塘口不匹配，请重新读取。')
+        throw new Error('预警依据与当前塘口或地块不匹配，请重新读取。')
       setState({ path, revision, data })
     }).catch(error => {
       if (!controller.signal.aborted) setState({ path, revision, error: farmError(error) })

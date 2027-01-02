@@ -100,7 +100,7 @@ it('没选任何塘时不能保存', async () => {
   serve()
   const drawer = await openNewGrant()
   expect(within(drawer).getByRole('button', { name: '保存授权' })).toBeDisabled()
-  expect(within(drawer).getByText('请先勾选要给看的基地或塘。')).toBeVisible()
+  expect(within(drawer).getByText('请先勾选要给看的基地、塘或地块。')).toBeVisible()
 })
 
 it('收回要第二次确认', async () => {
@@ -504,14 +504,14 @@ it('按塘看：同一个基地跨页时标题照样在', () => {
   expect(screen.getByText('华海公司 › 示例基地')).toBeVisible()
 })
 
-it('授权的塘多时先写每个基地几个，点开看塘名，按数字大小排', async () => {
+it('授权的塘多时先写每个基地几个，点开看名称，按数字大小排', async () => {
   const units = [11, 2, 1, ...Array.from({ length: 11 }, (_, i) => i + 20)].map(n => ({ unit_id: `u${n}`, name: `${n}号塘`, unit_type: 'POND' as const, station_id: 's1', station_name: '示例基地' }))
   serve([{ ...grant, scope: { mode: 'UNITS', stations: [], units } }])
   render(<InsurersPage />)
   const card = within(await screen.findByRole('article', { name: /华海公司/ }))
   expect(card.getByText('示例基地 14 个')).toBeVisible()
   expect(card.queryByText(/2号塘/)).toBeNull()
-  fireEvent.click(card.getByRole('button', { name: '看塘名' }))
+  fireEvent.click(card.getByRole('button', { name: '看名称' }))
   expect(card.getByText(/^1号塘、2号塘、11号塘、20号塘/)).toBeVisible()
   fireEvent.click(card.getByRole('button', { name: '收起' }))
   expect(card.queryByText(/2号塘/)).toBeNull()

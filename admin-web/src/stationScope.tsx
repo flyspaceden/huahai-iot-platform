@@ -45,7 +45,7 @@ export function StationSelect({ stations, value, onChange }: { stations: readonl
 
 /** 范围条外框：一行，放不下时换行；children 是基地/塘口下拉，end 是靠右的按钮。 */
 export function ScopeBar({ children, end, footer }: { children: ReactNode; end?: ReactNode; footer?: ReactNode }) {
-  return <section className="station-scope" aria-label="基地与塘口范围">
+  return <section className="station-scope" aria-label="基地、塘口和地块范围">
     <Toolbar label="当前范围" end={end}>{children}</Toolbar>
     {footer}
   </section>

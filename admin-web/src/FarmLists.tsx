@@ -96,7 +96,7 @@ export function FarmEvents(props: ListProps) {
     filters: { event_type: { all: '全部作业', options: choose(eventTypes) }, unit_id: unitFilter(data, names), review_status: stateFilter, time: anyTime() },
     sorts: { occurred_at: { label: '发生时间', first: 'desc' }, unit_name: { label: unitWord(data) }, event_type: { label: '作业' } }, sort: { key: 'occurred_at', dir: 'desc' },
   })
-  return <Section title="逐次作业" heading={false}><ListFrame list={list} label="作业" search="塘名、备注" empty="还没有作业记录"><Table label="逐次作业" columns={eventColumns(props)} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
+  return <Section title="逐次作业" heading={false}><ListFrame list={list} label="作业" search="塘名、地块名、备注" empty="还没有作业记录"><Table label="逐次作业" columns={eventColumns(props)} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
 }
 /** 概览只放最近 10 条，要找别的去“批次与作业”。 */
 export function RecentEvents({ onAll, ...props }: ListProps & { onAll: () => void }) {
@@ -223,7 +223,7 @@ export function MaterialDestinations({ client, data, names, refresh, onOpen }: L
     opener(onOpen),
   ]
   return <Section title="领用去向" heading={false}>
-    {withheld > 0 && <p className="farm-list-note" role="note">这一页另有 {withheld} 条牵涉你没有权限查看的塘，没有列出。</p>}
+    {withheld > 0 && <p className="farm-list-note" role="note">这一页另有 {withheld} 条牵涉你没有权限查看的塘或地块，没有列出。</p>}
     <ListFrame list={list} label="领用去向" empty={withheld ? '这一页没有你能查看的领用去向' : '还没有领料记录'}><Table label="领用去向" columns={columns} rows={list.rows} rowKey="issue_line_id" list={list} rowTone={row => Number(row.unused_kg) < 0 ? 'crit' : undefined} /></ListFrame>
   </Section>
 }
@@ -265,7 +265,7 @@ export function FarmPhotos({ client, data, names, refresh, onOpen, unassigned = 
     { key: 'assignment_state', title: '归档状态', minWidth: 150, render: row => { const notice = photoCycleNotice(row); return <><span>{factText(row.assignment_state, 'assignment_state', names) || '—'}</span>{notice ? <span className="farm-cell-warn">{notice}</span> : row.assignment_state === 'UNIT_ONLY' && <span className="farm-cell-sub">不关联养殖轮次</span>}</> } },
     opener(onOpen),
   ]
-  return <Section title="照片" heading={false}><ListFrame list={list} label="照片" unit="张" search="塘名、备注" sortable empty="还没有照片"><Table label="照片" columns={columns} rows={list.rows} rowKey="photo_id" list={list} /></ListFrame></Section>
+  return <Section title="照片" heading={false}><ListFrame list={list} label="照片" unit="张" search="塘名、地块名、备注" sortable empty="还没有照片"><Table label="照片" columns={columns} rows={list.rows} rowKey="photo_id" list={list} /></ListFrame></Section>
 }
 
 // ———————————————— 复核与差异 ————————————————
@@ -286,7 +286,7 @@ export function ReviewQueue({ client, data, names, refresh, onOpen }: ListProps)
     { key: 'state', title: '状态', width: 110, render: row => <RecordState row={row} /> },
     opener(onOpen),
   ]
-  return <Section title="待事后复核" heading={false}><ListFrame list={list} label="待复核记录" search="塘名、提交人" empty="没有等着复核的记录"><Table label="待事后复核" columns={columns} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
+  return <Section title="待事后复核" heading={false}><ListFrame list={list} label="待复核记录" search="塘名、地块名、提交人" empty="没有等着复核的记录"><Table label="待事后复核" columns={columns} rows={list.rows} rowKey="record_id" list={list} /></ListFrame></Section>
 }
 const materialReasons = ['WAREHOUSE_BALANCE_NEGATIVE', 'MATERIAL_USE_EXCEEDS_ISSUE', 'ALLOCATION_EXCEEDS_ISSUE', 'MATERIAL_USE_EXCEEDS_ALLOCATION']
 const reasons = ['UNIT_BALANCE_NEGATIVE', 'TRANSFER_QUANTITY_MISMATCH', 'CYCLE_CLOSED_WITH_RECORDED_BALANCE', 'REVERSED_SOURCE_BALANCE_NEGATIVE', ...materialReasons, 'SOURCE_BINDING_CHANGED', 'FEED_BEFORE_ISSUE', 'FEED_BEFORE_ALLOCATION', 'EVENT_BEFORE_CYCLE_START', 'EVENT_AFTER_CYCLE_END', 'CYCLE_START_AFTER_END', 'CYCLE_DATE_OVERLAP', 'INITIAL_SOURCE_VOIDED_WITH_DOWNSTREAM_FACTS', 'INITIAL_STOCK_SOURCE_REMOVED_WITH_FACTS', 'INITIAL_TRANSFER_SOURCE_REMOVED_WITH_FACTS', 'DOWNSTREAM_LINEAGE_SOURCE_CHANGED', 'LATE_DESTINATION_REOPENED', 'CLOSE_BASIS_REVOKED', 'CLOSURE_CONFLICT']

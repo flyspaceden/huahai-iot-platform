@@ -798,8 +798,8 @@ it('空塘照片显示归塘状态和基地拍摄日，已归档筛选同时保�
   }))
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '照片管理' }))
   const table = await screen.findByRole('region', { name: '照片' })
-  expect(await within(table).findByText('已归档到塘')).toBeVisible(); expect(within(within(table).getByRole('table')).getByText('已归档')).toBeVisible()
-  const emptyPondRow = within(table).getByText('已归档到塘').closest('tr')!
+  expect(await within(table).findByText('已归档到塘/地块')).toBeVisible(); expect(within(within(table).getByRole('table')).getByText('已归档')).toBeVisible()
+  const emptyPondRow = within(table).getByText('已归档到塘/地块').closest('tr')!
   expect(within(emptyPondRow).getByText('不关联养殖轮次')).toBeVisible(); expect(within(emptyPondRow).queryByText('未归档')).not.toBeInTheDocument()
   await act(async () => { fireEvent.change(screen.getByLabelText('归档状态'), { target: { value: 'ASSIGNED' } }) })
   await waitFor(() => expect(requested.at(-1)?.searchParams.get('assignment_state')).toBe('ASSIGNED'))
@@ -807,7 +807,7 @@ it('空塘照片显示归塘状态和基地拍摄日，已归档筛选同时保�
   const filteredTable = await screen.findByRole('region', { name: '照片' })
   fireEvent.click((await within(filteredTable).findAllByRole('button', { name: '查看详情' }))[0])
   const detail = await screen.findByRole('dialog')
-  expect(within(detail).getByText('已归档到塘')).toBeVisible(); expect(within(detail).getByText('空塘')).toBeVisible(); expect(within(within(detail).getByRole('region', { name: '照片拍摄日期依据' })).getByText('2026-10-28')).toBeVisible()
+  expect(within(detail).getByText('已归档到塘/地块')).toBeVisible(); expect(within(detail).getByText('空塘')).toBeVisible(); expect(within(within(detail).getByRole('region', { name: '照片拍摄日期依据' })).getByText('2026-10-28')).toBeVisible()
   expect(within(detail).queryByText('UNIT_ONLY')).not.toBeInTheDocument(); expect(emptyPondPhoto.cycle_id).toBeNull()
   expect(within(detail).queryByRole('button', { name: '更正照片内容与归属' })).not.toBeInTheDocument()
 })

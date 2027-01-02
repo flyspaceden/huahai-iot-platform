@@ -27,7 +27,7 @@ function scopeOptions(bootstrap: ReturnType<typeof useFarmCompany>['bootstrap'],
   const limited = authority.kind === 'STATION_MANAGER' && !authority.all_company
   const stations = limited ? all.filter(s => authority.station_ids.includes(s.id)) : all
   const allowed = new Set(stations.map(s => s.id))
-  const units: ScopeUnit[] = (bootstrap?.units ?? []).filter(active).map(u => ({ id: text(u.unit_id), name: text(u.name) || '未命名的塘', station_id: text(u.station_id) }))
+  const units: ScopeUnit[] = (bootstrap?.units ?? []).filter(active).map(u => ({ id: text(u.unit_id), name: text(u.name) || '未命名的塘或地块', station_id: text(u.station_id) }))
     .filter(u => u.id && (authority.kind !== 'STATION_MANAGER' || allowed.has(u.station_id)))
   return { stations, units }
 }
@@ -270,7 +270,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
 
       {org && view === 'people' && (
         <section className="board-panel" aria-label="公司成员">
-          <ListFrame list={{ ...list, failed: loadError || undefined, retry: () => void load() }} label="人员" unit="人" search="姓名、手机号后四位、塘名" empty={canManage ? '还没有人员。点“添加人员”把第一个人加进来。' : '还没有人员。'}>
+          <ListFrame list={{ ...list, failed: loadError || undefined, retry: () => void load() }} label="人员" unit="人" search="姓名、手机号后四位、塘名、地块名" empty={canManage ? '还没有人员。点“添加人员”把第一个人加进来。' : '还没有人员。'}>
             <Table className="people-table" label="人员名单" columns={columns} rows={list.rows} rowKey="membership_id" list={list}
               onRowClick={m => setPerson({ id: m.membership_id, edit: false })}
               rowTone={m => (m.membership_id === highlight ? 'ok' : undefined)} />

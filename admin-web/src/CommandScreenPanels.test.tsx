@@ -76,7 +76,7 @@ it('本塘已有紧急预警时健康状态不佳也不降低红色优先级',()
  expect(screen.getByText('预警未设置')).toBeVisible()
  expect(screen.getByRole('heading',{name:'溶氧偏低'})).toBeVisible()
 })
-it('其他塘紧急保持红色，不因本塘监测尚未启动而遗漏',()=>{
+it('基地其他紧急保持红色，不因本塘监测尚未启动而遗漏',()=>{
  render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={{...noOtherAlerts,items:[{alert_id:'b',pond_name:'35号塘',title:'缺氧',severity:'CRITICAL'}]}} pondHealth={actualUnconfiguredHealth} onDetails={vi.fn()}/>)
  expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','critical')
  expect(screen.getByRole('heading',{name:'35号塘 · 缺氧'})).toBeVisible()
@@ -167,7 +167,7 @@ it.each([
 ])('预警标题按完整位置分段去重且不吞其他塘：%s', (location_label,title,expected)=>{
  const row={alert_id:'event',location_label,title,severity:'CRITICAL'},before=JSON.stringify(row)
  render(<ScreenAlertOverview snapshot={{alerts:[]}} water={null} readError="" unavailable="" otherAlerts={{items:[row],available:true,message:'',hasMore:false}} onDetails={vi.fn()}/>)
- expect(screen.getByRole('heading',{name:expected})).toBeVisible();expect(screen.getByText('其他塘 · 待处置 · 优先')).toBeVisible();expect(JSON.stringify(row)).toBe(before)
+ expect(screen.getByRole('heading',{name:expected})).toBeVisible();expect(screen.getByText('基地其他 · 待处置 · 优先')).toBeVisible();expect(JSON.stringify(row)).toBe(before)
 })
 it('两行指标名称保留完整可访问文本与真实数值',()=>{
  const name='总溶解固体（TDS）（地址20）'
@@ -217,7 +217,7 @@ it('塘口屏：本塘预警在其他塘紧急下方整组保留，严重在前�
  expect(main.querySelector('.command-alert-item h3')).toHaveAttribute('title','34号塘 · 预警新严重')
  fireEvent.click(screen.getByRole('button',{name:'还有 2 条本塘预警，查看全部预警与处置'}))
  expect(open).toHaveBeenCalledOnce()
- expect(screen.getByRole('region',{name:'其他授权塘紧急摘要'})).toHaveTextContent('35号塘')
+ expect(screen.getByRole('region',{name:'本基地其他位置紧急摘要'})).toHaveTextContent('35号塘')
 })
 it('本塘预警后端还有下一页时，即使当前条目都放得下也提示还有更多',()=>{
  render(<ScreenAlertOverview snapshot={{alerts:[pondAlert('a','WARNING','2026-11-20T01:00:00Z')],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" mainHasMore otherAlerts={{items:[],available:true,message:'',hasMore:false}} onDetails={vi.fn()}/>)

@@ -53,7 +53,7 @@ function ChooseBox({ onRetry }: { onRetry: () => void }) {
             <PickList items={bases} label="基地" query={query} onQuery={setQuery} text={base => [base.name]}>{shown => <ul className="add-box-units">{shown.map(base => <li key={base.station_id}><button type="button" className="add-box-unit" onClick={() => alone(base.station_id)}><b>{base.name}</b></button></li>)}</ul>}</PickList></>
           : fresh ? <><h2 className="add-probe-title">盒子放在哪</h2><PickPlace client={client} org={org} stationId={station} within={!!station} onPick={({ station: base, unit }) => openInstall('add-box', { station_id: base.id, unit_id: unit.unit_id, template: WEATHER })} /></>
             : <>{boxes.length > 0 && <><h2 className="add-probe-title">接在已有的盒子上</h2>
-              <PickList items={boxes} label="盒子、塘" query={query} onQuery={setQuery} text={box => [box.name, box.station_name, box.unit_name, box.serial_no]}>{shown => <ul className="add-box-units">
+              <PickList items={boxes} label="盒子、塘、地块" query={query} onQuery={setQuery} text={box => [box.name, box.station_name, box.unit_name, box.serial_no]}>{shown => <ul className="add-box-units">
                 {shown.map(box => <li key={box.gateway_id}><button type="button" className="add-box-unit" onClick={() => openInstall('add-probe', { device_id: box.gateway_id, template: WEATHER })}>
                   <b>{box.name}</b><span>{[!station && box.station_name, box.unit_name].filter(Boolean).join(' / ')}</span>
                 </button></li>)}

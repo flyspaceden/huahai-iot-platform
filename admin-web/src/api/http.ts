@@ -145,8 +145,8 @@ function requestBlob(path: string, accept: string, text: { network: string; unav
 }
 
 export async function requestScreenDocumentBlob(path: string, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
-  if (!new RegExp('^/screens/' + screenUuid + '/ponds/' + screenUuid + '/documents/' + screenUuid + '/versions/[1-9][0-9]*/original$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件路径不属于当前塘口资料。')
-  return requestBlob(path, 'image/jpeg, image/png, application/pdf', { network: '原件读取失败，请重试。', unavailable: '当前塘口资料暂不可访问，请重新读取。' }, signal)
+  if (!new RegExp('^/screens/' + screenUuid + '/ponds/' + screenUuid + '/documents/' + screenUuid + '/versions/[1-9][0-9]*/original$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件路径不属于当前资料。')
+  return requestBlob(path, 'image/jpeg, image/png, application/pdf', { network: '原件读取失败，请重试。', unavailable: '当前资料暂不可访问，请重新读取。' }, signal)
 }
 
 /** 公司大屏取一张地块相机照片（原图或缩略图）。 */
@@ -270,7 +270,7 @@ const healthReason = (row: Row) => text(row.message, {
   HEALTH_PROBE_TIMEOUT: '健康检查超时，请重试',
 }[String(row.reason_code)] ?? '检查结果待核实')
 
-type ModuleRead<T> = { available: true; data: T } | { available: false; data: T; reason: '无权限' | '模块暂不可用' | '请先选择塘口' | '当前页面未读取' }
+type ModuleRead<T> = { available: true; data: T } | { available: false; data: T; reason: '无权限' | '模块暂不可用' | '请先选择塘口或地块' | '当前页面未读取' }
 // 会一直涨的记录：快照只取最近一页，翻页由页面自己读
 const WINDOWED_PATHS = new Set(['/ingest/messages', '/ingest/rejections', '/audit-logs'])
 async function optionalCollection<T>(path: string, fallback: T[], signal?: AbortSignal): Promise<ModuleRead<T[]>> {
@@ -383,10 +383,10 @@ export const httpAdapter: AdminAdapter = {
       (directory === 'stations' || directory === 'station-only') ? snapshotStations(signal, stationDetails, includeSetupStations, historicalStations) : Promise.resolve<Row[]>([]),
       includeUserNames ? optionalCollection<Row>('/users', [], signal) : read('identity', '/users'),
       read('identity', '/roles'), read('identity', '/permissions'),
-      Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/gateways')?'请先选择塘口':'无权限'}),
-      Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/sensors')?'请先选择塘口':'无权限'}),
+      Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/gateways')?'请先选择塘口或地块':'无权限'}),
+      Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/sensors')?'请先选择塘口或地块':'无权限'}),
       batchRecords, read('inspections', '/inspections'), approvals, read('security', '/alerts'), read('advice', '/decision-advice'), read('feeding', '/feeding-plans'),
-      Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/telemetry/latest')?'请先选择塘口':'无权限'}),
+      Promise.resolve<ModuleRead<Row[]>>({available:false,data:[],reason:operationAllowed(functionAccess,'/telemetry/latest')?'请先选择塘口或地块':'无权限'}),
       read('corrections', '/telemetry-corrections'), read('protocol', '/metrics'), read('protocol', '/metric-change-requests'),
       read('ingress', '/ingest/messages'),
       scopedIngress ? Promise.resolve<ModuleRead<Row[]>>({ available: true, data: [] }) : read('ingress', '/ingest/rejections'), read('health', '/system/health'), read('recovery', '/system/jobs'), read('audit', '/audit-logs'),

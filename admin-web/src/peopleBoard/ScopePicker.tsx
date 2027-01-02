@@ -1,4 +1,4 @@
-// 范围：全公司 / 整个基地 / 指定的塘（§5.5）。场长只看到本基地、没有“全公司”；职责是场长 / 仓管员 / 只看大屏时没有“指定的塘”。
+// 范围：全公司 / 整个基地 / 指定的塘（§5.5）。场长只看到本基地、没有“全公司”；职责是场长 / 仓管员 / 只看大屏时没有“指定的塘和地块”。
 import { useEffect, useState } from 'react'
 import { MANY, PickSearch, matches } from '../devices/PickList'
 import { Button, Checkbox, Segmented, compareValues } from '../design'
@@ -20,7 +20,7 @@ export function scopeModes(role: RoleCode | '', limited: boolean): ScopeMode[] {
   return modes
 }
 
-/** 已有范围 → 可编辑的草稿（旧的组 / 仓库组合按“指定的塘”重新选）。 */
+/** 已有范围 → 可编辑的草稿（旧的组 / 仓库组合按“指定的塘和地块”重新选）。 */
 export function draftFromView(view?: ScopeView, scopeMode?: string): ScopeDraft {
   if (view?.mode === 'ALL_COMPANY' || (!view && scopeMode === 'ALL_COMPANY')) return { mode: 'ALL_COMPANY', station_ids: [], unit_ids: [] }
   if (view?.mode === 'STATIONS') return { mode: 'STATIONS', station_ids: [...view.station_ids], unit_ids: [] }
@@ -30,7 +30,7 @@ export function draftFromView(view?: ScopeView, scopeMode?: string): ScopeDraft 
 /** 填写不完整时的提示；完整返回 ''。 */
 export function scopeProblem(draft: ScopeDraft): string {
   if (draft.mode === 'STATIONS' && !draft.station_ids.length) return '请至少选一个基地'
-  if (draft.mode === 'UNITS' && !draft.unit_ids.length) return '请至少选一口塘'
+  if (draft.mode === 'UNITS' && !draft.unit_ids.length) return '请至少选一个塘或地块'
   return ''
 }
 
@@ -40,7 +40,7 @@ export function toScopeInput(draft: ScopeDraft): ScopeInput {
   return { mode: 'ALL_COMPANY' }
 }
 
-const MODE_LABELS: Record<ScopeMode, string> = { ALL_COMPANY: '全公司', STATIONS: '整个基地', UNITS: '指定的塘' }
+const MODE_LABELS: Record<ScopeMode, string> = { ALL_COMPANY: '全公司', STATIONS: '整个基地', UNITS: '指定的塘和地块' }
 
 export interface ScopePickerProps {
   value: ScopeDraft
@@ -58,7 +58,7 @@ export interface ScopePickerProps {
 export default function ScopePicker({ value, onChange, role, stations, units, limited = false, error, disabled = false }: ScopePickerProps) {
   const modes = scopeModes(role, limited)
   const stationIds = new Set(stations.map(station => station.id))
-  // 换了职责后当前方式不再可选（例如改成场长时的“指定的塘”）：换到最近的一种
+  // 换了职责后当前方式不再可选（例如改成场长时的“指定的塘和地块”）：换到最近的一种
   useEffect(() => {
     if (!modes.includes(value.mode)) onChange({ ...value, mode: modes.includes('STATIONS') ? 'STATIONS' : modes[0] })
   }, [modes.join(), value.mode])
@@ -68,7 +68,7 @@ export default function ScopePicker({ value, onChange, role, stations, units, li
     onChange({ ...value, [field]: on ? [...value[field], ...ids.filter(id => !value[field].includes(id))] : rest })
   }
   const groups: PickGroup[] = stations.map(station => ({ ...station, items: units.filter(unit => unit.station_id === station.id) }))
-  if (!limited) groups.push({ id: '', name: '其他塘', items: units.filter(unit => !stationIds.has(unit.station_id)) })
+  if (!limited) groups.push({ id: '', name: '其他塘和地块', items: units.filter(unit => !stationIds.has(unit.station_id)) })
   const ponds = groups.filter(group => group.items.length).map(group => ({ ...group, items: [...group.items].sort((a, b) => compareValues(a.name, b.name, 'asc')) }))
 
   return (
@@ -80,8 +80,8 @@ export default function ScopePicker({ value, onChange, role, stations, units, li
         ? <PickMany key="stations" what="基地" unit="个" groups={[{ id: 'stations', name: '', items: stations }]} picked={value.station_ids} pick={pick('station_ids')} />
         : <p className="people-muted">还没有可选的基地</p>)}
       {value.mode === 'UNITS' && (ponds.length
-        ? <PickMany key="units" what="塘" unit="口" groups={ponds} picked={value.unit_ids} pick={pick('unit_ids')} />
-        : <p className="people-muted">还没有可选的塘</p>)}
+        ? <PickMany key="units" what="塘和地块" unit="个" groups={ponds} picked={value.unit_ids} pick={pick('unit_ids')} />
+        : <p className="people-muted">还没有可选的塘或地块</p>)}
       {error && <p className="board-error" role="alert">{error}</p>}
     </fieldset>
   )

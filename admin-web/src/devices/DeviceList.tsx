@@ -78,7 +78,7 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
     sorts: {
       name: { label: '名称', of: box => box.name },
       last_data_at: { label: '最近上报', of: box => timeValue(box.last_data_at), first: 'desc' },
-      unit: { label: '所在塘', of: box => box.unit_name && [box.station_name, box.unit_name].filter(Boolean).join(' ') },
+      unit: { label: '所在塘/地块', of: box => box.unit_name && [box.station_name, box.unit_name].filter(Boolean).join(' ') },
     },
   })
   const wanted = list.query.trim()
@@ -112,7 +112,7 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
     {!onDevices ? <WorkOrders client={client} org={org} access={access} onActiveCount={value => { counted.current = true; setOpenOrders(value) }} /> : <>
       {notice && <p role="status" className="device-list-notice">{notice}</p>}
       {error && <ErrorState message={error} onRetry={reload} />}
-      {(board || !error) && <ListFrame list={shown} label="设备" unit="台" search="设备名、编号、塘名、探头" sortable empty="还没有设备">
+      {(board || !error) && <ListFrame list={shown} label="设备" unit="台" search="设备名、编号、塘名、地块名、探头" sortable empty="还没有设备">
         <ul className="devices-card">{list.rows.map(box => <Row key={box.device_id} box={box} access={access} org={org} timed={list.sort?.key === 'last_data_at'} onInstall={() => { setNotice(''); setInstalling(box) }} />)}</ul>
       </ListFrame>}
       {searching && scrapped === 'failed' && !waiting && <ErrorState compact message="已报废的设备没有读取成功。" onRetry={() => setScrapped(null)} />}

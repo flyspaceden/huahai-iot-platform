@@ -15,7 +15,7 @@ import {
 import '../board.css'
 import './alerts.css'
 
-const sourceText = { RESPONSIBLE: '塘负责人', MANUAL: '手动添加', MANAGER: '公司负责人' } as const
+const sourceText = { RESPONSIBLE: '塘/地块负责人', MANUAL: '手动添加', MANAGER: '公司负责人' } as const
 const fieldSourceText = { ...sourceText, RESPONSIBLE: '地块负责人' } as const
 /** 地块可选的土壤四项（土壤温度、湿度、电导率、pH）。 */
 const SOIL_CODES = new Set([41301, 41302, 41303, 41304])

@@ -23,7 +23,7 @@ it.each([
   ['KB_RECOGNITION_DISABLED', 503, 'AI 识别暂未开放。'],
   ['KB_RECOGNITION_PLATFORM_READONLY', 403, '平台账号只能查看和判断，不能发起或重新识别。'],
   ['RESOURCE_NOT_FOUND', 404, '这条识别记录不存在，或你没有查看权限。'],
-  ['KB_RECOGNITION_UNIT_NOT_FOUND', 404, '这个塘现在看不到了，请重新选择'],
+  ['KB_RECOGNITION_UNIT_NOT_FOUND', 404, '这个塘或地块现在看不到了，请重新选择'],
   ['COMMAND_PAYLOAD_CONFLICT', 409, '这次提交和上一次内容不一致，请重试'],
 ])('%s 翻成中文', (code, status, text) => {
   expect(kbErrorMessage(new FarmRequestError(code, 'x', status))).toBe(text)

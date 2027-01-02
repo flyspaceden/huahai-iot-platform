@@ -165,7 +165,7 @@ export const BUILTIN_CATALOG: Catalog = {
     { code: 'WEATHER', label: '天气', hint: '塘或地块所在基地的天气和预报；基地有气象站时还有气象站实测', required: false },
   ],
   presets: [
-    { code: 'BASIC', label: '基础监测', use: '只确认塘在、数据正常', categories: BASIC },
+    { code: 'BASIC', label: '基础监测', use: '只确认塘和地块在、数据正常', categories: BASIC },
     { code: 'UNDERWRITING', label: '承保核验', use: '保前验标', categories: [...BASIC, 'RECORDS', 'PHOTOS', 'DOCUMENTS'] },
     { code: 'RISK', label: '风险预警', use: '保险期内盯风险', categories: [...BASIC, 'ALERTS', 'AI'] },
     { code: 'ALL', label: '全部可看', use: '查勘定损', categories: ['PROFILE', 'READINGS', 'DEVICES', 'ALERTS', 'AI', 'RECORDS', 'PHOTOS', 'DOCUMENTS', 'WEATHER'] },
@@ -181,7 +181,7 @@ const ERROR_TEXT: Record<string, string> = {
   VERSION_CONFLICT: '内容已被别人修改，请刷新后再试',
   INSURER_NAME_TAKEN: '已经有同名的保险公司',
   COMPANY_NOT_GRANTABLE: '这家公司现在不能授权（已停用，或不是水产养殖公司）',
-  GRANT_SCOPE_INVALID: '选的基地或塘不属于这家公司，或已停用',
+  GRANT_SCOPE_INVALID: '选的基地、塘或地块不属于这家公司，或已停用',
   PHONE_BELONGS_TO_FARM: '这个手机号已经是养殖公司的人，不能再加为保险公司的人',
   PHONE_BELONGS_TO_OTHER_INSURER: '这个手机号已经是另一家保险公司的人',
   PHONE_ACTIVE_HERE: '这个人已经在这家保险公司里',

@@ -6,7 +6,7 @@ import { parseScreenFieldSnapshot, type ScreenFieldSnapshot } from './screenFiel
 import { parseScreenPondCatalog, parseScreenPondCritical, parseScreenPondSnapshot, type ScreenPondCatalog, type ScreenPondCritical, type ScreenPondSnapshot } from './screenPondData'
 import type { AuthenticatedUser } from './types'
 const failed = (error: unknown) => error instanceof Error && error.message!=='SCREEN_POND_SCOPE_CHANGED' && /AUTH|FORBIDDEN|SCOPE|HTTP_40[134]/.test(error.message)
-export const screenPondError = (error: unknown, field = false) => error instanceof Error && /SOURCE.*(AMBIGUOUS|REQUIRED)|PHYSICAL.*REQUIRED/.test(error.message) ? '请选择明确的探头来源后重试' : error instanceof Error && /SCOPE_CHANGED/.test(error.message) ? (field ? '权限或配置已变化，正在重新读取目录' : '权限或配置已变化，正在重新读取塘口目录') : failed(error) ? '当前范围已无权查看，请重新进入授权目录' : error instanceof Error && /RESPONSE_INVALID/.test(error.message) ? '数据核验未通过，请重新读取' : '读取暂未成功，请重试'
+export const screenPondError = (error: unknown, field = false) => error instanceof Error && /SOURCE.*(AMBIGUOUS|REQUIRED)|PHYSICAL.*REQUIRED/.test(error.message) ? '请选择明确的探头来源后重试' : error instanceof Error && /SCOPE_CHANGED/.test(error.message) ? (field ? '权限或配置已变化，正在重新读取目录' : '权限或配置已变化，正在重新读取目录') : failed(error) ? '当前范围已无权查看，请重新进入授权目录' : error instanceof Error && /RESPONSE_INVALID/.test(error.message) ? '数据核验未通过，请重新读取' : '读取暂未成功，请重试'
 /** 地块快照 60 秒刷一次（土壤探头几分钟才报一次）；塘口仍 5 秒。 */
 export const FIELD_POLL_MS = 60_000
 export function useScreenPond({ station, organization, account, permissionVersion, enabled }: { station: string; organization?: string; account?: AuthenticatedUser; permissionVersion: string; enabled: boolean }) {
@@ -50,6 +50,6 @@ export function useScreenPond({ station, organization, account, permissionVersio
  const select=(id:string)=>{if(!catalog||catalogState?.scope!==scope||blocked===scope||id&&!catalog.items.some(unit=>unit.unit_id===id))return;if(id)rememberScreenPond(screenPondStore(),memoKey.current,id,catalog.items);else forgetScreenPond(screenPondStore(),memoKey.current);setSelection({scope,id});setSnapshot(null);setField(null);setCritical(null)}
  // 基地里有地块时提示改成“塘口或地块”（只有地块时只说地块）；只有塘口时保持原文
  const kinds=!catalog?.items.some(isFieldUnit)?'塘口':catalog.items.some(unit=>!isFieldUnit(unit))?'塘口或地块':'地块'
- const message=!enabled?'大屏尚未发布':blocked===scope?'当前范围已无权查看，请重新进入授权目录':!catalog?directoryError||'正在读取授权塘口…':!catalog.items.length?'本基地暂无获授权的塘口':!selected?'请选择'+kinds+'查看数据':snapshotError||(selectedField?(!field?'正在读取本地块数据…':''):!snapshot?'正在读取本塘数据…':'')
+ const message=!enabled?'大屏尚未发布':blocked===scope?'当前范围已无权查看，请重新进入授权目录':!catalog?directoryError||'正在读取塘口和地块…':!catalog.items.length?'本基地暂无获授权的塘口或地块':!selected?'请选择'+kinds+'查看数据':snapshotError||(selectedField?(!field?'正在读取本地块数据…':''):!snapshot?'正在读取本塘数据…':'')
  return {catalog,selected,selectedField,field,snapshot,critical,snapshotError,criticalError,message,catalogBusy,select,invalidate,refresh:()=>{mismatch.current='';setRetry(value=>value+1)},scope}
 }

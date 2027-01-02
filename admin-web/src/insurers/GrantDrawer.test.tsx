@@ -134,7 +134,7 @@ it('全选某个基地只选那个基地的；勾得多时先说数量、数据�
   fireEvent.click(await screen.findByRole('button', { name: /^西基地/ }))
   fireEvent.click(screen.getByRole('button', { name: '全选西基地的 20 口塘' }))
   expect(screen.getByText(/^保险公司甲 可以看 华海公司 的 20 口塘；数据：.+；2026-11-17 至 2027-11-16。$/)).toBeVisible()
-  expect(screen.getByLabelText('勾着的塘')).toHaveTextContent(/^西基地：西 1 号塘、.+、西 20 号塘$/)
+  expect(screen.getByLabelText('勾着的塘和地块')).toHaveTextContent(/^西基地：西 1 号塘、.+、西 20 号塘$/)
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存授权' })) })
   expect(mutate.mock.calls[0][2].scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: manyUnits.stations[1].units.map(unit => unit.unit_id) })
 })

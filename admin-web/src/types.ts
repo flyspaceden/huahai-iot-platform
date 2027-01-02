@@ -210,7 +210,7 @@ export interface AdminSnapshot {
     recovery: boolean
   }
   /** A disabled module must explain authorization/route state rather than look empty. */
-  moduleReasons?: Partial<Record<keyof AdminSnapshot['moduleAvailability'], '无权限' | '模块暂不可用' | '请先选择塘口' | '当前页面未读取'>>
+  moduleReasons?: Partial<Record<keyof AdminSnapshot['moduleAvailability'], '无权限' | '模块暂不可用' | '请先选择塘口或地块' | '当前页面未读取'>>
 }
 
 export interface AdminSnapshotOptions {

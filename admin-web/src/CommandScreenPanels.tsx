@@ -200,7 +200,7 @@ function FittedAlertList({ rows, cap, hasMore = false, label, className, lead, e
 }
 /** 预警块里“本塘 / 其他塘”的称呼；选地块时换成地块的说法（默认是塘口原文）。 */
 export type ScreenAlertWords = { current: string; other: string; otherScope: string; disabled?: string; forbidden?: string }
-const POND_ALERT_WORDS: ScreenAlertWords = { current: '本塘', other: '其他塘', otherScope: '其他授权塘' }
+const POND_ALERT_WORDS: ScreenAlertWords = { current: '本塘', other: '基地其他', otherScope: '本基地其他位置' }
 type OtherAlertSummary = { items: NonNullable<CommandSnapshot['alerts']>; available: boolean; message: string; hasMore: boolean }
 
 const countKnown = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0

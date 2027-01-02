@@ -16,7 +16,7 @@ const member = (over: Partial<MemberItem>): MemberItem => ({
   membership_id: 'm1', user_id: 'u1', display_name: '张三', applicant_name: null, contact_phone: null, role_code: 'FARMER',
   status: 'ACTIVE', scope_mode: 'SCOPED', version: 3, identity_kind: 'APP_SEPARATE', admin_user_id: null, is_company_permission_owner: false,
   phone_masked: '+86138****0001', phone_verified: true, wechat_bound: true, can_manage: true, is_self: false,
-  scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p1'], label: '东平基地 1 口塘' }, ...over,
+  scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p1'], label: '东平基地 1 个塘和地块' }, ...over,
 })
 const request = { request_id: 'r1', user_id: 'u9', applicant_name: '示例成员丙', contact_phone: null, phone_masked: '+86137****0002', note: '新来的投喂工', status: 'PENDING', version: 1, created_at: '2026-11-18T01:00:00Z', station_id: 's1', station_name: '东平基地' }
 
@@ -58,7 +58,7 @@ async function fillAdd(name = '示例成员甲', phone = '13600000003') {
 }
 
 it('超管添加人员：先查手机号，再带操作编号和范围添加；完成卡片 + 名单高亮新行', async () => {
-  const added = member({ membership_id: 'm9', display_name: '示例成员甲', phone_masked: '+86136****0003', wechat_bound: false, phone_verified: false, scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p2'], label: '东平基地 1 口塘' } })
+  const added = member({ membership_id: 'm9', display_name: '示例成员甲', phone_masked: '+86136****0003', wechat_bound: false, phone_verified: false, scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p2'], label: '东平基地 1 个塘和地块' } })
   let list = [member({})]
   const calls = mount({ handler: (path, method) => {
     if (path.endsWith('/members/phone-check')) return { outcome: 'NEW' }
@@ -85,15 +85,15 @@ it('公司超管打开人员页：不请求平台专属的职责定义（只读�
   expect(platformRoles).not.toHaveBeenCalled()
 })
 
-it('手机号已在本公司：说明是谁、什么职责，并给 [改职责和塘]，不新增', async () => {
+it('手机号已在本公司：说明是谁、什么职责，并给 [改职责和范围]，不新增', async () => {
   const existing = member({})
   const calls = mount({ handler: path => path.endsWith('/members/phone-check') ? { outcome: 'ACTIVE_HERE', display_name: '张三', member: existing } : undefined })
   const drawer = await fillAdd('张三', '13800000001')
   fireEvent.click(drawer.getByRole('button', { name: '添加' }))
   expect(await drawer.findByText('这个手机号已在本公司：张三，养殖员')).toBeVisible()
   expect(find(calls, '/organizations/o/members', 'POST')).toBeUndefined()
-  fireEvent.click(drawer.getByRole('button', { name: '改职责和塘' }))
-  expect(await screen.findByRole('dialog', { name: '改职责和塘 · 张三' })).toBeVisible()
+  fireEvent.click(drawer.getByRole('button', { name: '改职责和范围' }))
+  expect(await screen.findByRole('dialog', { name: '改职责和范围 · 张三' })).toBeVisible()
 })
 
 it('已停用的人：可恢复或“是另一个人”（先确认后果，再提交 NEW_PERSON）', async () => {
@@ -137,7 +137,7 @@ it('场长：职责里没有“场长”和“公司超级管理员”，范围�
   const cards = drawer.getByRole('radiogroup', { name: '职责' })
   expect(within(cards).getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['技术员', '养殖员', '仓管员', '设备员', '只看', '只看大屏'])
   const scope = drawer.getByRole('radiogroup', { name: '范围' })
-  expect(within(scope).getAllByRole('radio').map(option => option.textContent)).toEqual(['整个基地', '指定的塘'])
+  expect(within(scope).getAllByRole('radio').map(option => option.textContent)).toEqual(['整个基地', '指定的塘和地块'])
   expect(drawer.getByLabelText('1号塘')).toBeVisible()
   expect(drawer.queryByLabelText('3号塘')).not.toBeInTheDocument()
   fireEvent.click(within(scope).getByRole('radio', { name: '整个基地' }))
@@ -175,7 +175,7 @@ it('人员资料：解除微信绑定先写明后果，确认后调用解绑', a
   const calls = mount()
   fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('张三'))
   const drawer = within(await screen.findByRole('dialog', { name: '张三' }))
-  expect(drawer.getByText('东平基地 1 口塘')).toBeVisible()
+  expect(drawer.getByText('东平基地 1 个塘和地块')).toBeVisible()
   fireEvent.click(drawer.getByRole('button', { name: '解除微信绑定' }))
   const confirm = within(await screen.findByRole('alertdialog', { name: '解除 张三 的微信绑定？' }))
   expect(confirm.getByText('对方手机上的小程序会立即退出，之后要重新验证手机号才能登录。')).toBeVisible()
@@ -183,13 +183,13 @@ it('人员资料：解除微信绑定先写明后果，确认后调用解绑', a
   await waitFor(() => expect(find(calls, '/members/m1/wechat-unbind', 'POST')?.[2]).toMatchObject({ expected_version: 3, client_command_id: expect.any(String) }))
 })
 
-it('改职责和塘被服务端拒绝（不只在你管的基地）：原样显示中文原因', async () => {
+it('改职责和范围被服务端拒绝（不只在你管的基地）：原样显示中文原因', async () => {
   const calls = mount({ authority: MANAGER, handler: (path, method) => path.endsWith('/assignment') && method === 'PUT'
     ? new FarmRequestError('MEMBER_OUTSIDE_STATION', '这个人不只在你管的基地，请由公司超级管理员处理', 403) : undefined })
   fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('张三'))
   const drawer = within(await screen.findByRole('dialog', { name: '张三' }))
-  fireEvent.click(drawer.getByRole('button', { name: '改职责和塘' }))
-  const edit = within(await screen.findByRole('dialog', { name: '改职责和塘 · 张三' }))
+  fireEvent.click(drawer.getByRole('button', { name: '改职责和范围' }))
+  const edit = within(await screen.findByRole('dialog', { name: '改职责和范围 · 张三' }))
   expect(edit.getByLabelText('1号塘')).toBeChecked()
   fireEvent.click(edit.getByRole('button', { name: '保存' }))
   expect(await edit.findByRole('alert')).toHaveTextContent('这个人不只在你管的基地，请由公司超级管理员处理')
@@ -201,7 +201,7 @@ it('停用被拒绝（最后一位超级管理员）：说明原因，不是无�
     ? new FarmRequestError('LAST_SUPER_ADMIN', '公司至少要保留一位超级管理员，请先添加另一位超级管理员再操作', 409) : undefined })
   fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('张三'))
   const drawer = within(await screen.findByRole('dialog', { name: '张三' }))
-  expect(drawer.queryByRole('button', { name: '改职责和塘' })).not.toBeInTheDocument()
+  expect(drawer.queryByRole('button', { name: '改职责和范围' })).not.toBeInTheDocument()
   fireEvent.click(drawer.getByRole('button', { name: '停用' }))
   fireEvent.click(within(await screen.findByRole('alertdialog', { name: '停用 张三？' })).getByRole('button', { name: '停用' }))
   expect(await drawer.findByRole('alert')).toHaveTextContent('公司至少要保留一位超级管理员，请先添加另一位超级管理员再操作')
@@ -225,13 +225,13 @@ it('同手机号、或同名但登录方式不同，提示可能是同一个人'
   expect(result.has('e')).toBe(false)
 })
 
-it('只看大屏的成员：资料里没有“个人调整”；选“只看大屏”职责时范围没有“指定的塘”', async () => {
+it('只看大屏的成员：资料里没有“个人调整”；选“只看大屏”职责时范围没有“指定的塘和地块”', async () => {
   mount({ members: [member({ role_code: 'SCREEN_VIEWER', scope: { mode: 'STATIONS', station_ids: ['s1'], unit_ids: [], label: '东平基地' } })] })
   fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('张三'))
   const profile = within(await screen.findByRole('dialog', { name: '张三' }))
   expect(profile.getByText('只看大屏')).toBeVisible()
   expect(profile.queryByRole('button', { name: '调整' })).not.toBeInTheDocument()
-  fireEvent.click(profile.getByRole('button', { name: '改职责和塘' }))
+  fireEvent.click(profile.getByRole('button', { name: '改职责和范围' }))
   const scope = within(await screen.findByRole('radiogroup', { name: '范围' }))
   expect(scope.getAllByRole('radio').map(option => option.textContent)).toEqual(['全公司', '整个基地'])
 })
@@ -333,7 +333,7 @@ it('登录过的人：手机号不能改，写明让本人在小程序里换；�
 })
 
 it('人很多：读完所有页再分页，“可能是同一个人”拿全部人比并排在最前；搜塘名找得到能看它的人；新加的人翻到所在页并标亮', async () => {
-  const many = Array.from({ length: 45 }, (_, i) => member({ membership_id: `n${i}`, display_name: `成员${i}`, scope: { mode: 'UNITS', station_ids: [], unit_ids: [i === 30 ? 'p3' : 'p1'], label: '1 口塘' } }))
+  const many = Array.from({ length: 45 }, (_, i) => member({ membership_id: `n${i}`, display_name: `成员${i}`, scope: { mode: 'UNITS', station_ids: [], unit_ids: [i === 30 ? 'p3' : 'p1'], label: '1 个塘和地块' } }))
   // 同一个人的两条，一条在第一页接口、一条在最后
   many[2] = { ...many[2], contact_phone: '13800000009' }; many[44] = { ...many[44], contact_phone: '138 0000 0009' }
   const added = member({ membership_id: 'm9', display_name: '示例成员甲' })
@@ -392,11 +392,11 @@ it('塘很多：按基地折叠并写明选了几口；“全选”只选搜到�
   render(<Harness />)
   expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
   expect(screen.getByRole('button', { name: '东平基地 已选 1 / 30' })).toBeVisible()
-  expect(screen.getByText(/另外还选着 1 口塘，已停用或你看不到/)).toBeVisible()
+  expect(screen.getByText(/另外还选着 1 个塘和地块，已停用或你看不到/)).toBeVisible()
 
-  fireEvent.change(screen.getByLabelText('搜索塘'), { target: { value: '西平 3' } })
+  fireEvent.change(screen.getByLabelText('搜索塘和地块'), { target: { value: '西平 3' } })
   expect(screen.getAllByRole('checkbox')).toHaveLength(9) // 31–39 号
-  fireEvent.click(screen.getByRole('button', { name: '全选搜到的 9 口塘' }))
+  fireEvent.click(screen.getByRole('button', { name: '全选搜到的 9 个塘和地块' }))
   expect(latest.unit_ids).toEqual(['p2', 'gone', ...Array.from({ length: 9 }, (_, i) => `p${i + 31}`)])
   expect(latest.mode).toBe('UNITS')
 
@@ -408,6 +408,6 @@ it('塘很多：按基地折叠并写明选了几口；“全选”只选搜到�
   expect(latest.unit_ids).toContain('p2')
   fireEvent.click(screen.getByRole('button', { name: '只看已选（10）' }))
   fireEvent.click(screen.getByRole('button', { name: '西平基地 已选 9 / 10' }))
-  expect(screen.getByRole('button', { name: '全选西平基地的 10 口塘' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '全选西平基地的 10 个塘和地块' })).toBeVisible()
   expect(screen.queryByLabelText('2号塘')).not.toBeInTheDocument()
 })

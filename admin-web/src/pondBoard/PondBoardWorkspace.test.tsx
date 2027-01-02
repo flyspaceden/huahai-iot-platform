@@ -75,7 +75,7 @@ it('塘总览的预警角标定时刷新、预警变化后立即刷新、标签�
   await waitFor(() => expect(screen.getByText('5 条预警')).toBeInTheDocument())
 })
 
-it('塘的情况没读到时点“重试”：只重读本页，饲料核销里选好没提交的批号还在', async () => {
+it('塘和地块的情况没读到时点“重试”：只重读本页，饲料核销里选好没提交的批号还在', async () => {
   let cardsDown = false, bootstraps = 0
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
@@ -90,7 +90,7 @@ it('塘的情况没读到时点“重试”：只重读本页，饲料核销里�
   await screen.findByRole('option', { name: /L1/ })
   fireEvent.change(screen.getByRole('combobox', { name: '用的是哪批饲料' }), { target: { value: 's1' } })
   cardsDown = true
-  fireEvent.click(screen.getByRole('checkbox', { name: '只看我负责的塘' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: '只看我负责的塘/地块' }))
   const retry = await screen.findByRole('button', { name: '重试' })
   cardsDown = false
   fireEvent.click(retry)

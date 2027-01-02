@@ -13,7 +13,7 @@ export default function QualityLabUnitPicker({ units, value, readOnly, onChange 
   const picked = new Set(value), known = new Set(units.map(item => item.unit_id))
   const choices: Choice[] = [
     ...units.filter(item => picked.has(item.unit_id) || !readOnly && item.can_edit_lab).map(item => ({ id: item.unit_id, base: item.base_name, name: (item.unit_type && UNIT_TYPE_WORDS[item.unit_type] ? UNIT_TYPE_WORDS[item.unit_type] + ' · ' : '') + item.name, full: unitOptionLabel(item), type: item.unit_type })),
-    ...value.filter(id => !known.has(id)).map(id => ({ id, base: '不在当前目录', name: '塘口标识 ' + abbreviateIdentifier(id), full: '塘口标识 ' + abbreviateIdentifier(id) })),
+    ...value.filter(id => !known.has(id)).map(id => ({ id, base: '不在当前目录', name: '塘口或地块标识 ' + abbreviateIdentifier(id), full: '塘口或地块标识 ' + abbreviateIdentifier(id) })),
   ].sort((a, b) => compareValues(a.base, b.base, 'asc') || compareValues(a.name, b.name, 'asc'))
   const onlyPicked = only && value.length > 0, many = choices.length > FEW
   const list = useListView(onlyPicked ? choices.filter(item => picked.has(item.id)) : choices, {

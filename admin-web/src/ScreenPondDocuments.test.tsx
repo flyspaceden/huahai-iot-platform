@@ -139,7 +139,7 @@ it('treats documents without category fields as pond lab reports',async()=>{
 it('rejects unknown category in response',async()=>{
  mocks.request.mockResolvedValue(documentPage([pondDocument({category:'CERT'} as never)]))
  render(<ScreenPondDocuments frame={frame} unitId={pondIds.a}/>)
- expect(await screen.findByRole('alert')).toHaveTextContent('本塘资料返回不完整')
+ expect(await screen.findByRole('alert')).toHaveTextContent('资料返回不完整')
  expect(screen.queryByText('药残安全检测报告')).not.toBeInTheDocument()
 })
 it('地块“查看化验单”：在列表里就直接预览，不在第一页时提示去“更多资料”找',async()=>{

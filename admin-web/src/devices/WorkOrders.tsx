@@ -118,7 +118,7 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
   return <>
     {notice && <div className="device-list-notice"><p role="status">{notice}</p>{addTo && <Button onClick={() => openNewProbe(addTo.gatewayId, addTo.probe)}>加新探头</Button>}</div>}
     {error && <ErrorState message={error} onRetry={() => { setError(''); void load() }} />}
-    {(lists || !error) && <ListFrame list={list} label="维修单" unit="张" search="设备、塘、问题" sortable empty="还没有维修单"><ul className="devices-card">{list.rows.map(row)}</ul></ListFrame>}
+    {(lists || !error) && <ListFrame list={list} label="维修单" unit="张" search="设备、塘、地块、问题" sortable empty="还没有维修单"><ul className="devices-card">{list.rows.map(row)}</ul></ListFrame>}
     {finishing && <FinishDialog key={finishing.order_id} order={finishing} name={deviceName(finishing)} client={client} org={org} read={read}
       onDone={finished} onClose={() => { setFinishing(null); void load() }}
       onChanged={fresh => {

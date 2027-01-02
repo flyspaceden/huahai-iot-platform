@@ -274,9 +274,9 @@ describe('真实管理 API adapter', () => {
     }))
     const snapshot = await httpAdapter.getSnapshot()
     expect(snapshot.moduleAvailability.gateways).toBe(false)
-    expect(snapshot.moduleReasons?.gateways).toBe('请先选择塘口')
+    expect(snapshot.moduleReasons?.gateways).toBe('请先选择塘口或地块')
     expect(snapshot.moduleAvailability.sensors).toBe(false)
-    expect(snapshot.moduleReasons?.sensors).toBe('请先选择塘口')
+    expect(snapshot.moduleReasons?.sensors).toBe('请先选择塘口或地块')
     expect(snapshot.moduleAvailability.batches).toBe(true)
   })
 
@@ -443,7 +443,7 @@ it('reads bounded latest pages before deciding whether a base has device data',a
  expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-it('全局快照未选塘时绝不预取基地盒子、传感器或latest，不以空数组宣称安全',async()=>{const calls:string[]=[];vi.stubGlobal('fetch',vi.fn((input:string)=>{calls.push(requestPath(input));return Promise.resolve(response([]))}));const snapshot=await httpAdapter.getSnapshot();expect(calls.some(p=>['/gateways','/sensors','/telemetry/latest'].includes(p))).toBe(false);expect(snapshot.gateways).toEqual([]);expect(snapshot.sensors).toEqual([]);expect(snapshot.telemetry).toEqual([]);expect(snapshot.moduleAvailability).toMatchObject({gateways:false,sensors:false,telemetry:false});expect(snapshot.moduleReasons?.telemetry).toBe('请先选择塘口')})
+it('全局快照未选塘时绝不预取基地盒子、传感器或latest，不以空数组宣称安全',async()=>{const calls:string[]=[];vi.stubGlobal('fetch',vi.fn((input:string)=>{calls.push(requestPath(input));return Promise.resolve(response([]))}));const snapshot=await httpAdapter.getSnapshot();expect(calls.some(p=>['/gateways','/sensors','/telemetry/latest'].includes(p))).toBe(false);expect(snapshot.gateways).toEqual([]);expect(snapshot.sensors).toEqual([]);expect(snapshot.telemetry).toEqual([]);expect(snapshot.moduleAvailability).toMatchObject({gateways:false,sensors:false,telemetry:false});expect(snapshot.moduleReasons?.telemetry).toBe('请先选择塘口或地块')})
 
 it('塘内旧设备分页始终保留同一unit，不把第一页误当完整档案',async()=>{const calls:string[]=[];vi.stubGlobal('fetch',vi.fn((input:string)=>{calls.push(input);const u=new URL(input,'http://local');expect(u.searchParams.get('unit_id')).toBe('selected-pond');return Promise.resolve(u.searchParams.has('cursor')?response([{sensor_code:'第二只'}]):response([{sensor_code:'第一只'}],200,{'X-Next-Cursor':'next'}))}));const rows=await httpAdapter.read<{sensor_code:string}[]>('/sensors?station_id=base&unit_id=selected-pond');expect(rows.map(r=>r.sensor_code)).toEqual(['第一只','第二只']);expect(calls).toHaveLength(2)})
 

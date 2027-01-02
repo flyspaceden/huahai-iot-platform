@@ -187,7 +187,7 @@ export function alertTitle(row: Pick<AlertRow, 'kind'> & { unit_type?: string | 
 export function alertHeading(row: AlertRow): string {
   if (row.kind === 'WEATHER') return `${row.station_name || '基地'}（全基地） · ${alertTitle(row)}`
   if (row.kind === 'WATER' && row.unit_type === 'FIELD') return `${row.unit_name ?? '未关联地块'} · ${alertTitle(row)} · ${metricName(row.metric_name)}`
-  return `${row.unit_name ?? '未关联塘'} · ${metricName(row.metric_name)}`
+  return `${row.unit_name ?? '未关联塘或地块'} · ${metricName(row.metric_name)}`
 }
 /** 指标显示名：后端不同来源对 pH 的叫法不一（“水质PH”“水质 pH”“pH”），预警页面、提醒设置、公司默认值统一显示“pH”。 */
 export function metricName(name: string | null | undefined): string {
@@ -231,7 +231,7 @@ export function valueText(value: string | null | undefined): string {
   return Number.isFinite(n) ? n.toLocaleString('zh-CN', { maximumFractionDigits: 3 }) : value
 }
 export const placeText = (row: Pick<AlertRow, 'unit_name' | 'station_name'> & { kind?: AlertKind }) =>
-  row.kind === 'WEATHER' ? `${row.station_name || '基地'}（全基地）` : [row.station_name, row.unit_name].filter(Boolean).join(' · ') || '未关联塘'
+  row.kind === 'WEATHER' ? `${row.station_name || '基地'}（全基地）` : [row.station_name, row.unit_name].filter(Boolean).join(' · ') || '未关联塘或地块'
 
 // ---------------------------------------------------------------- 时间线：通知按“波次”合并
 
