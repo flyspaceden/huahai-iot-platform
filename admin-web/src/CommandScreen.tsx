@@ -145,8 +145,12 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
   const unitKinds = pond?.catalog ? { ponds: pond.catalog.items.some(item => !isFieldUnit(item)), fields: pond.catalog.items.some(isFieldUnit) } : { ponds: true, fields: false }
   const unitWord = !unitKinds.fields ? '塘口' : unitKinds.ponds ? '塘口或地块' : '地块'
   // 遥感弹窗写“地块识别”：看的是当前基地，且基地只有地块，或者塘和地块都有时正选着地块
-  const fieldView = Boolean(pond?.catalog) && unitKinds.fields && (!unitKinds.ponds || fieldMode)
-  const remoteField = fieldView && remoteStation?.station_id === pond?.catalog?.station_id
+  // 目录刷新失败时会暂时清空，同一基地沿用上次确认的类型，弹窗不跳回塘面内容
+  const catalogBase = pond?.catalog?.station_id
+  const lastFieldView = useRef({ base: '', field: false })
+  if (catalogBase) lastFieldView.current = { base: catalogBase, field: unitKinds.fields && (!unitKinds.ponds || fieldMode) }
+  const fieldView = lastFieldView.current.field && lastFieldView.current.base === selectedId
+  const remoteField = fieldView && remoteStation?.station_id === selectedId
   // 摄像头：只列有在用相机的地块；读取方式按基地固定，大屏定时刷新时面板不重读
   const cameraStation = pond?.catalog?.station_id ?? ''
   const cameraSource = useMemo(() => cameraStation ? screenCameraSource(cameraStation) : null, [cameraStation])
