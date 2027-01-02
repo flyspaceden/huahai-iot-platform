@@ -5,6 +5,7 @@ import { boxDetail, boxInfo, boxNetwork, deviceAccess, equipmentAccess, ids, net
 import type { BoxDetail, BoxState, DeviceAccess } from './devices.api'
 import type { BoxDialogProps } from './dialogs/dialogProps'
 import { BoxPage } from './BoxPage'
+import { appStatus } from './box/BoxCards'
 
 const api = vi.hoisted(() => ({ mode: 'api', read: vi.fn(), mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: api }))
@@ -337,6 +338,7 @@ it('升级时自己更新：盒子做完就显示新程序，开始时那句话�
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByText('正在升级，约 3 分钟')).toBeVisible()
     expect(screen.queryByRole('button', { name: '升级到 2.2.0' })).toBeNull()
+    for (const state of ['DELAYED', 'OFFLINE'] as const) expect(appStatus('PENDING_RELEASE', state)).toBe('等盒子联网后升级')
     expect(screen.getByText('弹窗做完了')).toBeVisible()
     detail = { ...one, settings: { ...one.settings, app: { ...one.settings.app!, status: 'HEALTHY', active_version: '2.2.0' } } }
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
@@ -435,6 +437,11 @@ it('用 USB 换程序：两项权限都有才给，ED1 没有', async () => {
     expect(!!button('用 USB 换程序')).toBe(shown)
     view.unmount()
   }
+  // 升级卡住时要能用 USB 救
+  detail = PENDING(detail)
+  const stuck = await open(deviceAccess(['gateway:create', 'gateway:update'], farm))
+  expect(button('用 USB 换程序')).toBeVisible()
+  stuck.unmount()
   detail = boxDetail()
   await open()
   expect(button('用 USB 换程序')).toBeNull()

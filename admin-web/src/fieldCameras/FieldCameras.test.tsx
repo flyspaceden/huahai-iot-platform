@@ -254,10 +254,11 @@ it('加 8:15 这样的时间；离得太近时说明是哪两个', async () => {
   fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
   const pick = (value: string) => { const [hour, minute] = value.split(':').map(Number); fireEvent.change(screen.getByLabelText('其他时间'), { target: { value: String(hour) } }); fireEvent.change(screen.getByLabelText('分钟'), { target: { value: String(minute) } }) }
   const add = (value: string) => { pick(value); fireEvent.click(screen.getByRole('button', { name: '添加' })) }
-  expect(screen.getByRole('button', { name: '添加' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: '添加' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('请先选几点、几分。')
   pick('08:20')
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('08:20 还没添加，请先点“添加”。')
+  await waitFor(() => expect(screen.getAllByRole('alert').at(-1)).toHaveTextContent('08:20 还没添加，请先点“添加”。'))
   add('09:05')
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('09:00 和 09:05 离得太近，至少隔 10 分钟。'))

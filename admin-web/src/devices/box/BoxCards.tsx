@@ -41,7 +41,9 @@ export const APP_STATUS: Record<string, string> = {
   DOWNLOAD_FAILED: '升级没成功', VERIFY_FAILED: '升级没成功', BOOT_FAILED: '升级没成功', ROLLED_BACK: '升级没成功，已自动退回', RECOVERY_REQUIRED: '要到现场恢复',
 }
 /** 平台收到盒子的结果前一直记“等升级”：盒子在线时其实已经在下载，照实说正在升级。 */
-export const appStatus = (status: string, offline: boolean) => status === 'PENDING_RELEASE' && !offline ? APP_STATUS.OFFERED : APP_STATUS[status]
+export const appStatus = (status: string, box: BoxState) => status === 'PENDING_RELEASE' && reachable(box) ? APP_STATUS.OFFERED : APP_STATUS[status]
+/** 读数晚了就可能已经断网，失联 6 小时后才算离线。 */
+export const reachable = (box: BoxState) => !['DELAYED', 'OFFLINE', ...IDLE].includes(box)
 /** 停在这些状态才算做完，也才能再发；别的都是正在做。 */
 export const APP_SETTLED = ['EMPTY', 'HEALTHY', 'DOWNLOAD_FAILED', 'VERIFY_FAILED', 'BOOT_FAILED', 'ROLLED_BACK', 'RECOVERY_REQUIRED']
 /** 同型号最新的程序，比盒子上的新才返回。读不出来时不提示升级，不影响这一页。 */
@@ -96,7 +98,7 @@ export function BoxSettings({ client, org, detail, can, upgrade, placed = false,
   // 程序太旧的 ED2：能改联网方式的人也从这里进，要用 4G 时弹窗会带着先换程序
   const old = ed2 && detail.settings.network?.support === 'UNSUPPORTED' && can('CHANGE_NETWORK') ? detail.settings.network : null
   const edit = (dialog: BoxDialog, name: string) => <Button variant="text" size="sm" aria-label={`改${name}`} onClick={() => onDialog(dialog)}>改</Button>
-  const status = app && appStatus(app.status, box.state === 'OFFLINE'), busy = !!app && !APP_SETTLED.includes(app.status)
+  const status = app && appStatus(app.status, box.state), busy = !!app && !APP_SETTLED.includes(app.status)
   const wifi = wifiName(wifi_ssid_hex)
   return <section className="box-card" aria-label="设置">
     <h2>设置</h2>
