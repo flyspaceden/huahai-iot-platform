@@ -34,11 +34,14 @@ export function BoxPlace({ detail, can, onDialog }: Props) {
   </section>
 }
 
+const UPGRADING = '正在升级，约 3 分钟'
 /** 照实说升级到哪一步；正常时不说。升级弹窗也用这张。 */
 export const APP_STATUS: Record<string, string> = {
-  PENDING_RELEASE: '等盒子联网后升级', OFFERED: '正在升级', RECEIVED: '正在升级', DOWNLOADING: '正在升级', VERIFIED: '正在升级', REBOOT_PENDING: '正在升级', TRIAL_BOOT: '正在升级',
+  PENDING_RELEASE: '等盒子联网后升级', OFFERED: UPGRADING, RECEIVED: UPGRADING, DOWNLOADING: UPGRADING, VERIFIED: UPGRADING, REBOOT_PENDING: UPGRADING, TRIAL_BOOT: UPGRADING,
   DOWNLOAD_FAILED: '升级没成功', VERIFY_FAILED: '升级没成功', BOOT_FAILED: '升级没成功', ROLLED_BACK: '升级没成功，已自动退回', RECOVERY_REQUIRED: '要到现场恢复',
 }
+/** 平台收到盒子的结果前一直记“等升级”：盒子在线时其实已经在下载，照实说正在升级。 */
+export const appStatus = (status: string, offline: boolean) => status === 'PENDING_RELEASE' && !offline ? APP_STATUS.OFFERED : APP_STATUS[status]
 /** 停在这些状态才算做完，也才能再发；别的都是正在做。 */
 export const APP_SETTLED = ['EMPTY', 'HEALTHY', 'DOWNLOAD_FAILED', 'VERIFY_FAILED', 'BOOT_FAILED', 'ROLLED_BACK', 'RECOVERY_REQUIRED']
 /** 同型号最新的程序，比盒子上的新才返回。读不出来时不提示升级，不影响这一页。 */
@@ -93,7 +96,7 @@ export function BoxSettings({ client, org, detail, can, upgrade, placed = false,
   // 程序太旧的 ED2：能改联网方式的人也从这里进，要用 4G 时弹窗会带着先换程序
   const old = ed2 && detail.settings.network?.support === 'UNSUPPORTED' && can('CHANGE_NETWORK') ? detail.settings.network : null
   const edit = (dialog: BoxDialog, name: string) => <Button variant="text" size="sm" aria-label={`改${name}`} onClick={() => onDialog(dialog)}>改</Button>
-  const status = app && APP_STATUS[app.status]
+  const status = app && appStatus(app.status, box.state === 'OFFLINE'), busy = !!app && !APP_SETTLED.includes(app.status)
   const wifi = wifiName(wifi_ssid_hex)
   return <section className="box-card" aria-label="设置">
     <h2>设置</h2>
@@ -107,9 +110,9 @@ export function BoxSettings({ client, org, detail, can, upgrade, placed = false,
       {/* 相机设置经 USB 写进盒子，只有 ED2 带相机模块 */}
       {ed2 && can('CHANGE_WIFI') && <Line name="相机设置" action={edit('camera', '相机设置')}>{''}</Line>}
       <Line name="程序" action={<div className="box-line__actions">
-        {upgrade && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}
-        {ed2 && placed && can('REPLACE_PROGRAM') && <Button variant="text" size="sm" aria-label="用 USB 换程序" onClick={() => onDialog('program')}>用 USB 换</Button>}
-      </div>}>{app?.active_version ?? '—'}{status && <span className="devices-muted">，{status}</span>}</Line>
+        {upgrade && !busy && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}
+        {ed2 && placed && !busy && can('REPLACE_PROGRAM') && <Button variant="text" size="sm" aria-label="用 USB 换程序" onClick={() => onDialog('program')}>用 USB 换</Button>}
+      </div>}>{app?.active_version ?? '—'}{status && <span className="box-network" data-tone={busy ? 'wait' : 'bad'}>{status}</span>}</Line>
       <Line name="型号">{hardware?.display_name ?? '—'}</Line>
     </div>
   </section>

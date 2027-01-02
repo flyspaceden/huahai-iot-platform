@@ -54,7 +54,7 @@ describe('升级程序', () => {
   it('正在升级时不能再点', async () => {
     answer({ '/application-state': { ...state, status: 'DOWNLOADING', desired_version: '2.10.0' }, '/gateway-app-releases': releases, '/gateway-install-bundles': bundles })
     render(<UpgradeDialog {...props} />)
-    expect(await screen.findByText('正在升级（2.10.0）')).toBeInTheDocument()
+    expect(await screen.findByText('正在升级，约 3 分钟（2.10.0）')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /开始升级|退回/ })).not.toBeInTheDocument()
   })
 

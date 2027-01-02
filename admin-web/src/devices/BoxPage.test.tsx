@@ -335,7 +335,8 @@ it('升级时自己更新：盒子做完就显示新程序，开始时那句话�
     detail = { ...one, settings: { ...one.settings, app: { ...one.settings.app!, status: 'PENDING_RELEASE' } } }
     fireEvent.click(screen.getByRole('button', { name: '做完' }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(screen.getByText('，等盒子联网后升级')).toBeVisible()
+    expect(screen.getByText('正在升级，约 3 分钟')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '升级到 2.2.0' })).toBeNull()
     expect(screen.getByText('弹窗做完了')).toBeVisible()
     detail = { ...one, settings: { ...one.settings, app: { ...one.settings.app!, status: 'HEALTHY', active_version: '2.2.0' } } }
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
