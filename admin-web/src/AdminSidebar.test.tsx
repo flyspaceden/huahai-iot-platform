@@ -72,10 +72,10 @@ describe('折叠与记住', () => {
   it('点标题折叠展开并记在本机，重新打开按记住的显示', () => {
     const view = render(<AdminSidebar page="overview" />)
     fireEvent.click(head('养殖生产'))
-    expect(within(nav()).getByRole('link', { name: '塘总览' })).toBeInTheDocument()
+    expect(within(nav()).getByRole('link', { name: '塘/地块总览' })).toBeInTheDocument()
     fireEvent.click(head('养殖生产'))
     expect(head('养殖生产')).toHaveAttribute('aria-expanded', 'false')
-    expect(within(nav()).queryByRole('link', { name: '塘总览' })).not.toBeInTheDocument()
+    expect(within(nav()).queryByRole('link', { name: '塘/地块总览' })).not.toBeInTheDocument()
     fireEvent.click(head('首页'))
     expect(head('首页')).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(head('系统'))

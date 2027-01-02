@@ -11,7 +11,7 @@ export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'tool' | 'review' | 
 export type AdminNavGroup = { group: string; icon: NavIcon; entries: Array<[AdminPage, string]> }
 export const adminNavGroups: AdminNavGroup[] = [
   { group: '首页', icon: 'home', entries: [['overview', '运营总览']] },
-  { group: '养殖生产', icon: 'farm', entries: [['ponds', '塘总览'], ['farm', '更多农事功能'], ['inspections', '检测档案']] },
+  { group: '养殖生产', icon: 'farm', entries: [['ponds', '塘/地块总览'], ['farm', '更多农事功能'], ['inspections', '检测档案']] },
   { group: '预警', icon: 'bell', entries: [['alerts', '预警列表'], ['alert-settings', '提醒设置']] },
   { group: '基地与设备', icon: 'device', entries: [['stations', '基地'], ['devices', '设备'], ['stock', '进出库']] },
   { group: '平台运维', icon: 'tool', entries: [['probe-models', '探头型号'], ['app-versions', '程序版本'], ['access-check', '接入排查']] },

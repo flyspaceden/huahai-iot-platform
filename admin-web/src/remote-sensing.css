@@ -57,3 +57,4 @@
 .rs-standard-reading[data-status=WARNING]{border-color:var(--sc-crit, #ef8b83)}.rs-standard-reading[data-status=WARNING]>strong{color:var(--sc-crit-ink, #ef8b83)}
 .rs-standard-reading:is([data-status=ATTENTION],[data-status=INSUFFICIENT]){border-color:var(--sc-warn, #82633d)}
 .rs-pond-history summary{color:var(--rs-cyan);cursor:pointer}
+.rs-layout-field{grid-template-columns:minmax(0,1fr)}.rs-layout-field .rs-map-section{border-right:0}.rs-layout-field .rs-refresh-status{margin:0 18px 14px}

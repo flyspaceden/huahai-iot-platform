@@ -86,7 +86,7 @@ withApp('整页（演示模式）', () => {
     expect(within(notice).getByRole('heading', { name: '该功能已下线' })).toBeInTheDocument()
     expect(notice).toHaveTextContent(`“${label}”已下线`)
     expect(screen.queryByRole('heading', { name: '运营总览' })).not.toBeInTheDocument()
-    fireEvent.click(within(notice).getByRole('button', { name: '前往塘总览' }))
+    fireEvent.click(within(notice).getByRole('button', { name: '前往塘/地块总览' }))
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('workspace')).toBe('ponds'))
     expect(screen.queryByRole('region', { name: '该功能已下线' })).not.toBeInTheDocument()
   })

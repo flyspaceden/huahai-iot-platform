@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import CommandScreen from './CommandScreen'
 import { PermissionContext } from './PermissionContext'
@@ -27,7 +27,7 @@ beforeEach(() => {
     : path.includes('pond-critical-alerts') ? Promise.resolve(pondCritical(''))
       : Promise.resolve(path.includes('/ponds/d0') ? fieldSnapshotFixture(path.split('/')[4]) : pondSnapshot(pondIds.a)))
 })
-afterEach(() => { vi.unstubAllEnvs() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 const renderScreen = () => render(<PermissionContext.Provider value={access}><CommandScreen account={{ farmEnabled: true, displayName: '看屏人', roles: ['VIEWER'] }} scope="base" title="基地大屏" stations={stations} selectedId={pondIds.base} data={null}/></PermissionContext.Provider>)
 const openRemote = () => fireEvent.click(screen.getByRole('button', { name: '查看遥感' }))
 
@@ -46,4 +46,16 @@ it('只有鱼塘的基地仍写塘面识别', async () => {
   await waitFor(() => expect(remote.calls.at(-1)?.[0]).toBe(true))
   openRemote()
   expect(screen.getByText('塘面识别')).toBeVisible()
+})
+
+it('目录刷新失败时，打开着的地块弹窗不跳回塘面识别', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  renderScreen()
+  await screen.findByRole('option', { name: '荔枝一区' })
+  openRemote()
+  expect(screen.getByText('地块识别')).toBeVisible()
+  api.request.mockImplementation(() => Promise.reject(new Error('ADMIN_NETWORK_UNAVAILABLE')))
+  await act(async () => { await vi.advanceTimersByTimeAsync(31000) })
+  await waitFor(() => expect(screen.queryByRole('option', { name: '荔枝一区' })).not.toBeInTheDocument())
+  expect(screen.getByText('地块识别')).toBeVisible()
 })

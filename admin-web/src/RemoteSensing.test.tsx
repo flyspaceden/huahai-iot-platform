@@ -28,6 +28,22 @@ it('种植基地的弹窗写地块识别',()=>{
   expect(screen.queryByText(/塘面/)).not.toBeInTheDocument()
 })
 
+it('种植基地的弹窗只有卫星图和影像日期，没有水面内容',async()=>{
+  vi.spyOn(adminApi,'read').mockResolvedValue({...detail,pond_catalog_version:undefined})
+  render(<RemoteSensingDialog field summary={summary} stationName="示例果园" onClose={()=>{}}/>)
+  await waitFor(()=>expect(document.querySelector('svg image')).toHaveAttribute('href',detail.image_url))
+  expect(screen.getByText(/影像拍摄于 2026-10-10/)).toBeInTheDocument()
+  expect(document.querySelector('dialog')).not.toHaveTextContent(/水面|塘|候选/)
+  expect(document.querySelector('.rs-water')).toBeNull()
+})
+
+it('地块的感知能力里，遥感只写影像日期',()=>{
+  render(<ScreenCapabilities remoteField observations={[]} remote={summary} onOpenRemote={()=>{}}/>)
+  expect(screen.getByRole('button',{name:/遥感.*卫星影像/})).toHaveTextContent('真实影像 2026-10-10')
+  expect(screen.getByRole('button',{name:'查看影像'})).toBeInTheDocument()
+  expect(document.querySelector('.rs-capability-summary')).not.toHaveTextContent(/水面|候选/)
+})
+
 it('removes another base job while loading a changed catalog scope',async()=>{
   vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[],jobs:[queued]}).mockImplementationOnce(()=>new Promise(()=>{}))
   function View({scope}:{scope:string}){const result=useRemoteCatalog(true,scope);return <span>{result.jobs.map(job=>job.station_id).join(',')||'no-job'}</span>}

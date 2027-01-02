@@ -530,7 +530,7 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
   // 旧版功能（已下线）的旧地址：落在运营总览，但正文显示“该功能已下线”并引导到塘总览
   const retired = page === 'overview' ? retiredFeature : null
   const pondsAllowed = adminPageAllowed('ponds', access)
-  const contentBody = retired ? <RetiredFeature name={retired} pondsLabel={pondsAllowed ? '前往塘总览' : '回到运营总览'} onPonds={() => { setRetiredFeature(null); setPage(pondsAllowed ? 'ponds' : 'overview') }} /> : !adminPageAllowed(page, access, platformAdmin) ? <ModuleUnavailable name="当前功能" reason="无权限" /> : unavailableName ? (
+  const contentBody = retired ? <RetiredFeature name={retired} pondsLabel={pondsAllowed ? '前往塘/地块总览' : '回到运营总览'} onPonds={() => { setRetiredFeature(null); setPage(pondsAllowed ? 'ponds' : 'overview') }} /> : !adminPageAllowed(page, access, platformAdmin) ? <ModuleUnavailable name="当前功能" reason="无权限" /> : unavailableName ? (
     <ModuleUnavailable name={unavailableName} reason={data.moduleReasons?.[unavailableModule[page]!]} />
   ) : page === 'overview' ? (
     <OverviewPage data={scopedData} hasStation={Boolean(selectedStation)} canCreateStation={operationAllowed(access, '/stations', 'POST', canRole(user.roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN']))} onPage={setPage} onDetail={setDetail} />
@@ -556,7 +556,7 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
     /* 在线模式走精简外壳，只有演示模式会到这里 */
     <section className="page-section"><h1>{onlinePages[page]}</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'ponds' ? (
-    adminApi.mode === 'api' ? <CompanyScope><PondBoardWorkspace /></CompanyScope> : <section className="page-section"><h1>塘总览</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><PondBoardWorkspace /></CompanyScope> : <section className="page-section"><h1>塘/地块总览</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'alerts' ? (
     adminApi.mode === 'api' ? <CompanyScope><AlertList /></CompanyScope> : <section className="page-section"><h1>预警列表</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'alert-settings' ? (
