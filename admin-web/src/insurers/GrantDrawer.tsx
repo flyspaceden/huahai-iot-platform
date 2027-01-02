@@ -94,7 +94,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const datesValid = DATE.test(draft.valid_from) && DATE.test(draft.valid_until)
   const orderError = datesValid && draft.valid_until < draft.valid_from ? '结束日期要晚于开始日期。' : ''
   const canSave = Boolean(draft.organization_id && options && picked > 0 && datesValid && !orderError && !busy)
-  const summary = options && options.organization.id === draft.organization_id ? grantSummary(insurer.name, draft, shown, catalog, MANY) : { text: '请先勾选要给看的基地、塘或地块。' }
+  const summary = options && options.organization.id === draft.organization_id ? grantSummary(insurer.name, draft, shown, catalog, MANY) : { text: '请先勾选要给看的基地或塘。' }
 
   async function save() {
     if (!canSave) return
@@ -125,7 +125,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
     <>
       <div className="ins-summary">
         <p role="status">{summary.text}</p>
-        {summary.names && <p className="ins-summary__names" tabIndex={0} aria-label="勾着的塘和地块">{summary.names}</p>}
+        {summary.names && <p className="ins-summary__names" tabIndex={0} aria-label="勾着的塘">{summary.names}</p>}
       </div>
       {error && <p className="ins-error" role="alert">{error}</p>}
       <Button onClick={onClose} disabled={busy}>取消</Button>
@@ -160,13 +160,13 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
         </section>
 
         <section className="ins-step" aria-labelledby="ins-step-scope">
-          <h3 className="ins-step__title" id="ins-step-scope">② 看哪些塘和地块</h3>
+          <h3 className="ins-step__title" id="ins-step-scope">② 看哪些塘</h3>
           {!draft.organization_id
             ? <p className="ins-muted">先选养殖公司。</p>
             : optionsError
-              ? <ErrorState compact title="基地、塘和地块没有读到" message={optionsError} onRetry={() => setOptionsTry(value => value + 1)} />
+              ? <ErrorState compact title="基地和塘没有读到" message={optionsError} onRetry={() => setOptionsTry(value => value + 1)} />
               : !shown
-                ? <Loading compact label="正在读取基地、塘和地块…" />
+                ? <Loading compact label="正在读取基地和塘…" />
                 : <GrantScopePicker key={shown.organization.id} options={shown} scope={draft.scope} onChange={scope => update({ scope })} />}
         </section>
 

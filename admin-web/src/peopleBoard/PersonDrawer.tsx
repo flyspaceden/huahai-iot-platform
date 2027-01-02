@@ -1,4 +1,4 @@
-// 人员资料：姓名、手机号、微信、职责、范围、能做 / 不能做；主按钮 [改职责和范围]，其余：停用 / 恢复、解除微信绑定、
+// 人员资料：姓名、手机号、微信、职责、范围、能做 / 不能做；主按钮 [改职责和塘]，其余：停用 / 恢复、解除微信绑定、
 // 改姓名和手机号（手机号只限没登录过的人）、移出公司。
 // 个人调整只给公司超级管理员和进入公司的平台超级管理员（can_adjust）。危险操作二次确认并写明后果。
 import { useState } from 'react'
@@ -129,11 +129,11 @@ export default function PersonDrawer({ member, startEditing = false, onClose, cl
     {canManage && (member.status === 'ACTIVE'
       ? <Button disabled={busy} onClick={() => setConfirm('stop')}>停用</Button>
       : <Button disabled={busy} loading={busy && !confirm} onClick={restore}>恢复</Button>)}
-    {canEdit && <Button variant="primary" disabled={busy} onClick={() => { setEditing(true); setError('') }}>改职责和范围</Button>}
+    {canEdit && <Button variant="primary" disabled={busy} onClick={() => { setEditing(true); setError('') }}>改职责和塘</Button>}
   </>
 
   return (
-    <Drawer open onClose={() => { if (!busy) onClose() }} closeDisabled={busy} closeOnScrim={!busy} title={editing ? `改职责和范围 · ${name}` : name} size="md" footer={footer} panelClassName="people-drawer">
+    <Drawer open onClose={() => { if (!busy) onClose() }} closeDisabled={busy} closeOnScrim={!busy} title={editing ? `改职责和塘 · ${name}` : name} size="md" footer={footer} panelClassName="people-drawer">
       {editing ? (
         <div className="people-form">
           <RolePicker value={role} onChange={next => { setRole(next); setError('') }} catalog={catalog} roles={roles} allowed={allowedRoles} disabled={busy} />

@@ -20,7 +20,7 @@ function GrantScope({ grant }: { grant: Grant }) {
   const groups = scopeGroups(grant.scope.units)
   return (
     <div className="ins-grant__scope">
-      <p>{groups.map(group => `${group.name} ${group.units.length} 个`).join('、')}<Button size="sm" variant="text" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '看名称'}</Button></p>
+      <p>{groups.map(group => `${group.name} ${group.units.length} 个`).join('、')}<Button size="sm" variant="text" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '看塘名'}</Button></p>
       {open && <ul>{groups.map(group => <li key={group.id}><strong>{group.name}</strong>{group.units.join('、')}</li>)}</ul>}
     </div>
   )
@@ -109,16 +109,16 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
 
   const bar = (
     <div className="ins-bar">
-      <Segmented label="看法" value={view} onChange={next => setView(next as View)} options={[{ value: 'list', label: '按授权看' }, { value: 'matrix', label: '按塘/地块看' }]} />
+      <Segmented label="看法" value={view} onChange={next => setView(next as View)} options={[{ value: 'list', label: '按授权看' }, { value: 'matrix', label: '按塘看' }]} />
       <Button variant="primary" onClick={() => openDrawer(null)}>＋ 新建授权</Button>
     </div>
   )
 
   let body
   if (loadError) body = <ErrorState message={loadError} onRetry={() => setTick(value => value + 1)} retryLabel="重新读取" />
-  else if (view === 'matrix') body = groups ? <GrantMatrix groups={groups} catalog={catalog} scope={insurer.insurer_id} /> : <Loading label="正在读取各塘和地块的授权…" />
+  else if (view === 'matrix') body = groups ? <GrantMatrix groups={groups} catalog={catalog} scope={insurer.insurer_id} /> : <Loading label="正在读取各塘的授权…" />
   else body = (
-    <ListFrame list={list} label="授权" search={(grants?.length ?? 0) > 5 ? '养殖公司、基地、塘名、地块名' : undefined} sortable={(grants?.length ?? 0) > 5} always={live > 0 && past > 0}
+    <ListFrame list={list} label="授权" search={(grants?.length ?? 0) > 5 ? '养殖公司、基地、塘名' : undefined} sortable={(grants?.length ?? 0) > 5} always={live > 0 && past > 0}
       tools={live > 0 && past > 0 && <Segmented label="看哪些授权" value={life} onChange={next => { setPicked(next as Life); list.setPage(1) }}
         options={[{ value: 'live', label: '还有效', count: countOf('live') }, { value: 'past', label: '到期 / 已收回', count: countOf('past') }]} />}
       empty={<EmptyState title="还没有授权。" description="点“新建授权”开始。" />}>
@@ -152,7 +152,7 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
               <div className="ins-grant__acts">
                 {confirming
                   ? <>
-                    <span className="ins-muted">收回后这家保险公司马上看不到这些塘和地块。</span>
+                    <span className="ins-muted">收回后这家保险公司马上看不到这些塘。</span>
                     <Button size="sm" variant="danger" loading={busy === `revoke:${grant.grant_id}`} onClick={() => revoke(grant)}>确认收回</Button>
                     <Button size="sm" disabled={Boolean(busy)} onClick={() => setConfirm(null)}>不收回</Button>
                   </>

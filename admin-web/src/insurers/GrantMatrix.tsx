@@ -11,10 +11,10 @@ export default function GrantMatrix({ groups, catalog, scope }: { groups: Matrix
     filters: companies.size > 1 ? { company: { all: '全部公司', of: ({ group }) => group.organization.id, text: id => companies.get(id) ?? id } } : {},
   })
   return (
-    <ListFrame list={list} label="塘和地块" unit="个" search="塘名、地块名、公司、基地"
-      empty={<EmptyState title="这家保险公司现在看不到任何塘或地块。" description="授权生效或到了开始日期后会出现在这里。" />}>
+    <ListFrame list={list} label="塘和地块" unit="个" search="塘名、公司、基地"
+      empty={<EmptyState title="这家保险公司现在看不到任何塘。" description="授权生效或到了开始日期后会出现在这里。" />}>
       <div className="ins-matrix">
-        <div className="ins-matrix__scroll" role="region" aria-label="按塘/地块看" tabIndex={0}>
+        <div className="ins-matrix__scroll" role="region" aria-label="按塘看" tabIndex={0}>
           <table className="ins-matrix__table">
             <thead>
               <tr>

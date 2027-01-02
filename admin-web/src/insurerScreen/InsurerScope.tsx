@@ -36,6 +36,6 @@ export default function InsurerScope({ units, geometries, selected, insurerName,
         </g>
       })}
     </svg>
-    <p className="isc-muted">只画出授权给 {insurerName} 的塘和地块，这个基地的其他塘和地块不出现。</p>
+    <p className="isc-muted">只画出授权给 {insurerName} 的塘和地块，这个基地的其他塘不出现。</p>
   </>
 }

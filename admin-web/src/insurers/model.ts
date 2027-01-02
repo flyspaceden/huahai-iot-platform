@@ -84,7 +84,7 @@ function scopeCount(scope: Grant['scope']): string {
  */
 export function grantSummary(insurerName: string, draft: GrantBody, options: GrantOptions | ScopeOptions | null, catalog: Catalog, few: number): { text: string; names?: string } {
   const scope = draftScope(draft, options), count = scope.mode === 'STATIONS' ? scope.stations.length : scope.units.length
-  if (!options || count === 0) return { text: '请先勾选要给看的基地、塘或地块。' }
+  if (!options || count === 0) return { text: '请先勾选要给看的基地或塘。' }
   const names = scopeText({ scope }), many = count > few
   return {
     text: `${insurerName} 可以看 ${options.organization.name} 的 ${many ? scopeCount(scope) : names}；数据：${presetLabel(draft.categories, catalog)}；${draft.valid_from} 至 ${draft.valid_until}。`,

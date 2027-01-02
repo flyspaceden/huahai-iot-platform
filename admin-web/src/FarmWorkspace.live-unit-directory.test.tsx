@@ -130,7 +130,7 @@ it('目录撤销所选生产塘授权后不能提交旧选择，其余草稿保�
   fireEvent.change(dialog.getByLabelText('备注'), { target: { value: '需保留的草稿' } })
   f.setUnits([pond('b', '乙塘')]); f.delay(); fireEvent.click(screen.getByRole('button', { name: '刷新工作台' })); await f.pending(); await f.release()
   fireEvent.submit(dialog.getByRole('button', { name: '记录生产作业' }).closest('form')!)
-  expect(await dialog.findByRole('alert')).toHaveTextContent('所选塘已不在当前授权范围，请重新选择。')
+  expect(await dialog.findByRole('alert')).toHaveTextContent('所选塘或地块已不在当前授权范围，请重新选择。')
   expect(dialog.getByLabelText('备注')).toHaveValue('需保留的草稿'); expect(f.writes).toHaveLength(0)
 })
 
