@@ -720,6 +720,7 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
                      "plan_path": plan_path, "os": os_module, "uplink": recorder,
                      "socket": sockets})
         cam = worker.CameraWorker(runtime, settings, mine, wall)
+        cam.set_clocks = False  # 不给相机对时（2.5.3 起看它，更早的程序看 clock_set_day）
         plain_shot = cam._shot
 
         def shot(result):

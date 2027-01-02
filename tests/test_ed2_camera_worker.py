@@ -489,6 +489,24 @@ def test_wrong_password_tried_once_until_settings_change(orchard):
     assert len(bad.authorized()) == 2
 
 
+def test_camera_clock_is_set_after_every_round(orchard):
+    """当天第一轮没连上的相机，下一轮恢复后就对上时；白天断过电的也一样。"""
+    def set_times(number):
+        found = orchard.camera(number).authorized("/cgi-bin/global.cgi?action=setCurrentTime")
+        return [path.split("time=")[1][:15] for _, path, _ in found]
+
+    orchard.camera(2).down = True
+    worker = orchard.attach()
+    orchard.run(worker, at("09:10"))
+    assert set_times(1) == ["2026-12-18%2009"] and set_times(2) == []
+
+    orchard.camera(2).down = False
+    orchard.clock.ms = at("11:00")
+    orchard.run(worker, at("11:10"))
+    assert set_times(1) == ["2026-12-18%2009", "2026-12-18%2011"]
+    assert set_times(2) == ["2026-12-18%2011"]
+
+
 def test_dead_camera_does_not_block_others_and_relay_released(orchard):
     orchard.write_settings(dome_relay=True, relay_do=1, dome_boot_s=90)
     orchard.camera(3).down = True
