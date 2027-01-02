@@ -1047,7 +1047,7 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
                     # 场长通过申请必须用新的 scope（整体替换范围行）；
                     # 旧字段 scope_mode / scopes 会留下原有范围，不接受
                     fail("SCOPE_REQUIRED" if not legacy_scope else "SCOPE_FIELD_NOT_ALLOWED",
-                         "请选择范围（整个基地或指定的塘）后再通过", 422)
+                         "请选择范围（整个基地或指定的塘和地块）后再通过", 422)
                 row = tx.one(
                     """UPDATE farm.company_join_requests SET
 status=%s,decided_by=%s,decided_at=now(),decision_note=%s,version=version+1 WHERE

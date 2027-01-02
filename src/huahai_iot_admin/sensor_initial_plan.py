@@ -55,7 +55,7 @@ def build_initial_probe_plan(
 ):
     """job与initial_buses只来自已授权服务器事实；first-bus策略由服务端决定。"""
     if str(settings.unit_id) != str(job.get("unit_id")):
-        raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "任务不属于当前塘口。")
+        raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "任务不属于当前塘口或地块。")
     if job.get("can_edit") is not True:
         raise MetadataRepositoryError(409, "SENSOR_INITIAL_CLOSED", "本次首次配置已结束。")
     if type(job.get("version")) is not int or job["version"] != settings.expected_task_version:

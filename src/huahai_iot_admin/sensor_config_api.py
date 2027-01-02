@@ -272,7 +272,7 @@ def install_sensor_config_routes(
     ):
         del principal  # Dependency execution is the authentication boundary.
         if require_pond_context and unit_id is None:
-            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
         value = await invoke(repository.get, str(gateway_id), str(unit_id)) if unit_id else await invoke(repository.get, str(gateway_id))
         return result(request, value)
 
@@ -285,7 +285,7 @@ def install_sensor_config_routes(
     ):
         del principal  # Dependency execution is the authentication/CSRF boundary.
         if require_pond_context and payload.unit_id is None:
-            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
         args = (str(gateway_id), payload.desired, payload.expected_revision)
         plan = await invoke(repository.preview, *args, str(payload.unit_id)) if payload.unit_id else await invoke(repository.preview, *args)
         return result(request, preview_json(plan))
@@ -299,7 +299,7 @@ def install_sensor_config_routes(
     ):
         del principal  # Dependency execution is the authentication/CSRF boundary.
         if require_pond_context and payload.unit_id is None:
-            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
         await require_published_templates(payload.desired, str(gateway_id), str(payload.unit_id) if payload.unit_id else None)
         key = idempotency_key(request)
         args = (

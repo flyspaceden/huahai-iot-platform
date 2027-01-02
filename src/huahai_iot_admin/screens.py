@@ -109,7 +109,7 @@ def install_screen_routes(
 
     def fail(code=404, reason="RESOURCE_NOT_FOUND"):
         message = (
-            "请先选择塘口后查看监测数据。" if reason == "POND_REQUIRED"
+            "请先选择塘口或地块后查看监测数据。" if reason == "POND_REQUIRED"
             else "大屏资源不存在或当前不可访问" if code == 404 else reason
         )
         raise api_error(code, reason, message)
@@ -262,7 +262,7 @@ def install_screen_routes(
             "mode": "LAYOUT_ONLY", "selection_state": "POND_SELECTION_REQUIRED",
             "observations": [], "devices": [], "alerts": [], "inspections": [], "advice": [],
             "channels": [], "history_channels": [], "legacy_observations": [], "legacy_alerts": [],
-            "data_truth": station.data_truth, "truth_label": "布局预览，选塘后查看数据",
+            "data_truth": station.data_truth, "truth_label": "布局预览，选塘或地块后查看数据",
             "module_status": {
                 name: "POND_SELECTION_REQUIRED" if name in config["modules"] else "DISABLED"
                 for name in ("overview", "metrics", "trends", "devices", "alerts", "inspections", "advice")
@@ -982,7 +982,7 @@ def install_screen_routes(
                 if any(current[key] != metadata[key] for key in (
                     "scope_fingerprint", "unit_id", "document_id", "version", "asset_id", "sha256", "byte_size", "content_type",
                 )):
-                    raise FarmError("SCREEN_POND_SCOPE_CHANGED", "资料或塘口权限已变化，请重新读取", 409)
+                    raise FarmError("SCREEN_POND_SCOPE_CHANGED", "资料或查看权限已变化，请重新读取", 409)
                 return Response(content, media_type=current["content_type"],
                                 headers=screen_pond_documents.original_headers(current))
             try:

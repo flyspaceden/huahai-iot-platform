@@ -44,7 +44,7 @@ class CollectionConfigurationAdapter:
             (gateway_id,),
         )
         if not isinstance(value, dict) or not value.get("unit_id") or not value.get("organization_id"):
-            raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "当前设备所在塘不可访问。")
+            raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "当前设备所在的塘或地块不可访问。")
         self._require_function("gateway:update", value["organization_id"])
         return value
 
