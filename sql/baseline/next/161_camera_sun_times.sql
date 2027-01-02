@@ -7,7 +7,7 @@
 --   farm._camera_sun(纬度, 经度, 日期)          那天日出、日落是北京时间第几分钟（只算数，误差约 2 分钟）
 --   farm._camera_day_minutes(盒子, 公司, 日期)  那天一共拍哪些时刻；没有计划行时返回空
 --   farm.camera_sun_times(盒子, 日期)           给 huahai_farm_runtime：页面显示
---   farm.camera_day_minutes(盒子, 日期)         给 huahai_farm_runtime：例行任务建轮次
+--   farm.camera_day_minutes(盒子, 日期)         给 huahai_farm_runtime：盒子那天实际会拍哪些，例行任务建轮次用
 -- 160 的两个函数只改注明的一处：计划触发器（允许没有手动时间）、camera_intake_plan（清单用当天全部时刻）。
 --
 -- 依赖 160。不动 farm.history_projection_contract 登记的对象。可重复执行。
@@ -83,9 +83,11 @@ CREATE OR REPLACE FUNCTION farm.camera_sun_times(
   CROSS JOIN LATERAL farm._camera_sun(t.latitude::double precision, t.longitude::double precision, p_day) s
   WHERE g.gateway_id = p_gateway AND t.organization_id = farm.company()
 $$;
+-- 盒子隔夜断网时照上次取到的清单拍，所以日期最晚算到它最近一次来取的那天
 CREATE OR REPLACE FUNCTION farm.camera_day_minutes(p_gateway uuid, p_day date) RETURNS smallint[]
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'pg_temp' AS $$
-  SELECT farm._camera_day_minutes(p_gateway, farm.company(), p_day)
+  SELECT farm._camera_day_minutes(p_gateway, farm.company(), least(p_day, (
+    SELECT (f.fetched_at AT TIME ZONE 'Asia/Shanghai')::date FROM farm.camera_plan_fetches f WHERE f.gateway_id = p_gateway)))
 $$;
 DO $$
 DECLARE f text;

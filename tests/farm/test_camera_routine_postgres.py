@@ -97,25 +97,39 @@ def test_creates_due_rounds_once(scene):
     assert run(now + timedelta(hours=1))["rounds_created"] == 1
 
 
-def test_sun_times_change_with_the_day(scene):
-    org, gateway = scene.farm.org, scene.farm.gateway
+def test_sun_times_follow_what_the_box_last_fetched(scene):
+    org, gateway, base = scene.farm.org, scene.farm.gateway, (21.9, 110.8)
+
+    def run(now):
+        task_scopes.execute(
+            scene.service, {"organization_id": org, "station_id": None},
+            lambda actor, company, station: camera_routine_once(
+                scene.service, {"user_id": actor, "_independent_runtime_task": True}, company, now=now))
+        with _owner() as c:
+            return [r["scheduled_at"] for r in c.execute(
+                "SELECT scheduled_at FROM farm.camera_rounds WHERE gateway_id=%s ORDER BY scheduled_at", (gateway,))]
+
+    def sun(day):
+        with _owner() as c:
+            return c.execute("SELECT * FROM farm._camera_sun(%s::float8,%s::float8,%s)", (*base, day)).fetchone()
+
+    def base_changed(at):
+        with _owner() as c:
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute("UPDATE iot.stations SET updated_at=%s WHERE station_id=%s", (at, scene.farm.station))
+
     with _owner() as c:
-        c.execute("UPDATE iot.stations SET latitude=21.9,longitude=110.8 WHERE station_id=%s", (scene.farm.station,))
+        c.execute("UPDATE iot.stations SET latitude=%s,longitude=%s WHERE station_id=%s", (*base, scene.farm.station))
         _insert(c, "farm.camera_schedules", gateway_id=gateway, organization_id=org, capture_minutes=[], ai_minutes=[],
                 at_sunrise=True, at_sunset=True, updated_by=scene.farm.user, updated_at=TODAY - timedelta(days=2))
-        days = [c.execute("SELECT * FROM farm._camera_sun(21.9::float8,110.8::float8,%s)", (day.date(),)).fetchone()
-                for day in (TODAY - timedelta(days=1), TODAY)]
-    task_scopes.execute(
-        scene.service, {"organization_id": org, "station_id": None},
-        lambda actor, company, station: camera_routine_once(
-            scene.service, {"user_id": actor, "_independent_runtime_task": True}, company,
-            now=TODAY + timedelta(hours=12)))
-    with _owner() as c:
-        made = [r["scheduled_at"] for r in c.execute(
-            "SELECT scheduled_at FROM farm.camera_rounds WHERE gateway_id=%s ORDER BY scheduled_at", (gateway,))]
-    assert made == [TODAY - timedelta(days=1) + timedelta(minutes=days[0]["sunrise"]),
-                    TODAY - timedelta(days=1) + timedelta(minutes=days[0]["sunset"]),
-                    TODAY + timedelta(minutes=days[1]["sunrise"])]
+        # 盒子 60 天前取过清单，之后一直断网：照那天的日出日落拍
+        _insert(c, "farm.camera_plan_fetches", gateway_id=gateway, fetched_at=TODAY - timedelta(days=60) + timedelta(hours=12))
+    base_changed(TODAY + timedelta(hours=22))
+    assert run(TODAY + timedelta(hours=23)) == []  # 基地刚改过位置，今天已经过去的不补
+    base_changed(TODAY - timedelta(days=1))
+    old = sun((TODAY - timedelta(days=60)).date())
+    assert old != sun(TODAY.date())
+    assert run(TODAY + timedelta(hours=23)) == [TODAY + timedelta(minutes=old[k]) for k in ("sunrise", "sunset")]
 
 
 def test_scope_only_companies_with_cameras(scene):
