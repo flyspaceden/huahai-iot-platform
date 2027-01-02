@@ -63,7 +63,7 @@ _ERRORS: dict[str, tuple[int, str]] = {
     "VERSION_CONFLICT": (409, "内容已被别人修改，请刷新后再试"),
     "INSURER_NAME_TAKEN": (409, "已经有同名的保险公司"),
     "COMPANY_NOT_GRANTABLE": (422, "这家公司现在不能授权（已停用，或不是水产养殖公司）"),
-    "GRANT_SCOPE_INVALID": (422, "选的基地或塘不属于这家公司，或已停用"),
+    "GRANT_SCOPE_INVALID": (422, "选的基地、塘或地块不属于这家公司，或已停用"),
     "PHONE_BELONGS_TO_FARM": (409, "这个手机号已经是养殖公司的人，不能再加为保险公司的人"),
     "PHONE_BELONGS_TO_OTHER_INSURER": (409, "这个手机号已经是另一家保险公司的人"),
     "PHONE_ACTIVE_HERE": (409, "这个人已经在这家保险公司里"),

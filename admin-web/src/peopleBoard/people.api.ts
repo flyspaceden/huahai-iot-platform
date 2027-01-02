@@ -4,7 +4,7 @@
 //   F3  GET  ORG/members/{id}                          一个人
 //   F4  POST ORG/members/phone-check                   添加前查手机号（只读）
 //   F5  POST ORG/members                               添加人员
-//   F6  PUT  ORG/members/{id}/assignment               改职责和塘
+//   F6  PUT  ORG/members/{id}/assignment               改职责和范围
 //   F7  PATCH ORG/members/{id}                         停用 / 恢复（恢复无号时带新手机号）
 //   F8  POST ORG/members/{id}/wechat-unbind            解除微信绑定
 //   F12 GET  ORG/join-requests?status=PENDING          待批准（带申请的基地）

@@ -46,7 +46,7 @@ def _ordered(codes) -> list[str]:
 
 
 PRESETS: tuple[dict[str, Any], ...] = (
-    {"code": "BASIC", "label": "基础监测", "use": "只确认塘在、数据正常",
+    {"code": "BASIC", "label": "基础监测", "use": "只确认塘和地块在、数据正常",
      "categories": _ordered(_BASIC)},
     {"code": "UNDERWRITING", "label": "承保核验", "use": "保前验标：养了什么、养了多少",
      "categories": _ordered(_BASIC + ["RECORDS", "PHOTOS", "DOCUMENTS"])},

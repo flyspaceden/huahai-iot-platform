@@ -85,15 +85,15 @@ it('公司超管打开人员页：不请求平台专属的职责定义（只读�
   expect(platformRoles).not.toHaveBeenCalled()
 })
 
-it('手机号已在本公司：说明是谁、什么职责，并给 [改职责和塘]，不新增', async () => {
+it('手机号已在本公司：说明是谁、什么职责，并给 [改职责和范围]，不新增', async () => {
   const existing = member({})
   const calls = mount({ handler: path => path.endsWith('/members/phone-check') ? { outcome: 'ACTIVE_HERE', display_name: '张三', member: existing } : undefined })
   const drawer = await fillAdd('张三', '13800000001')
   fireEvent.click(drawer.getByRole('button', { name: '添加' }))
   expect(await drawer.findByText('这个手机号已在本公司：张三，养殖员')).toBeVisible()
   expect(find(calls, '/organizations/o/members', 'POST')).toBeUndefined()
-  fireEvent.click(drawer.getByRole('button', { name: '改职责和塘' }))
-  expect(await screen.findByRole('dialog', { name: '改职责和塘 · 张三' })).toBeVisible()
+  fireEvent.click(drawer.getByRole('button', { name: '改职责和范围' }))
+  expect(await screen.findByRole('dialog', { name: '改职责和范围 · 张三' })).toBeVisible()
 })
 
 it('已停用的人：可恢复或“是另一个人”（先确认后果，再提交 NEW_PERSON）', async () => {
@@ -183,13 +183,13 @@ it('人员资料：解除微信绑定先写明后果，确认后调用解绑', a
   await waitFor(() => expect(find(calls, '/members/m1/wechat-unbind', 'POST')?.[2]).toMatchObject({ expected_version: 3, client_command_id: expect.any(String) }))
 })
 
-it('改职责和塘被服务端拒绝（不只在你管的基地）：原样显示中文原因', async () => {
+it('改职责和范围被服务端拒绝（不只在你管的基地）：原样显示中文原因', async () => {
   const calls = mount({ authority: MANAGER, handler: (path, method) => path.endsWith('/assignment') && method === 'PUT'
     ? new FarmRequestError('MEMBER_OUTSIDE_STATION', '这个人不只在你管的基地，请由公司超级管理员处理', 403) : undefined })
   fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('张三'))
   const drawer = within(await screen.findByRole('dialog', { name: '张三' }))
-  fireEvent.click(drawer.getByRole('button', { name: '改职责和塘' }))
-  const edit = within(await screen.findByRole('dialog', { name: '改职责和塘 · 张三' }))
+  fireEvent.click(drawer.getByRole('button', { name: '改职责和范围' }))
+  const edit = within(await screen.findByRole('dialog', { name: '改职责和范围 · 张三' }))
   expect(edit.getByLabelText('1号塘')).toBeChecked()
   fireEvent.click(edit.getByRole('button', { name: '保存' }))
   expect(await edit.findByRole('alert')).toHaveTextContent('这个人不只在你管的基地，请由公司超级管理员处理')
@@ -201,7 +201,7 @@ it('停用被拒绝（最后一位超级管理员）：说明原因，不是无�
     ? new FarmRequestError('LAST_SUPER_ADMIN', '公司至少要保留一位超级管理员，请先添加另一位超级管理员再操作', 409) : undefined })
   fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('张三'))
   const drawer = within(await screen.findByRole('dialog', { name: '张三' }))
-  expect(drawer.queryByRole('button', { name: '改职责和塘' })).not.toBeInTheDocument()
+  expect(drawer.queryByRole('button', { name: '改职责和范围' })).not.toBeInTheDocument()
   fireEvent.click(drawer.getByRole('button', { name: '停用' }))
   fireEvent.click(within(await screen.findByRole('alertdialog', { name: '停用 张三？' })).getByRole('button', { name: '停用' }))
   expect(await drawer.findByRole('alert')).toHaveTextContent('公司至少要保留一位超级管理员，请先添加另一位超级管理员再操作')
@@ -231,7 +231,7 @@ it('只看大屏的成员：资料里没有“个人调整”；选“只看大�
   const profile = within(await screen.findByRole('dialog', { name: '张三' }))
   expect(profile.getByText('只看大屏')).toBeVisible()
   expect(profile.queryByRole('button', { name: '调整' })).not.toBeInTheDocument()
-  fireEvent.click(profile.getByRole('button', { name: '改职责和塘' }))
+  fireEvent.click(profile.getByRole('button', { name: '改职责和范围' }))
   const scope = within(await screen.findByRole('radiogroup', { name: '范围' }))
   expect(scope.getAllByRole('radio').map(option => option.textContent)).toEqual(['全公司', '整个基地'])
 })
