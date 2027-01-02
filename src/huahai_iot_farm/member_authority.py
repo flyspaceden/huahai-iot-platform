@@ -38,7 +38,7 @@ ROLE_FORBIDDEN = ("ROLE_NOT_ASSIGNABLE", "场长只能安排技术员、养殖�
 SCOPE_OUTSIDE = ("SCOPE_OUTSIDE_STATION", "只能安排到你管的基地", 403)
 SCOPE_REQUIRED = ("SCOPE_REQUIRED", "请选择范围", 422)
 SCOPE_MODE = ("SCOPE_MODE_NOT_ALLOWED", "场长和仓管员的范围只能是全公司或整个基地", 422)
-SCREEN_SCOPE = ("SCOPE_MODE_NOT_ALLOWED", "“只看大屏”的范围只能是全公司或整个基地，不能只选塘、组或仓库", 422)
+SCREEN_SCOPE = ("SCOPE_MODE_NOT_ALLOWED", "“只看大屏”的范围只能是全公司或整个基地，不能只选塘、地块、组或仓库", 422)
 RESERVED = ("SUPER_ADMIN_ROLE_RESERVED", "公司超级管理员请在‘公司设置’里添加", 409)
 
 # 一条范围行落在哪个基地：站 = 本身；组 / 塘 / 仓库 = 所在基地（公司级仓库为空）
@@ -313,7 +313,7 @@ def check_assignment(tx, role_code, scope):
             )
         }
         if len(unit_stations) != len(units):
-            fail("VALIDATION_FAILED", "所选塘不存在或不属于本公司", 422)
+            fail("VALIDATION_FAILED", "所选塘或地块不存在或不属于本公司", 422)
     if auth.is_station_manager:
         if scope.mode == "ALL_COMPANY":
             fail(*SCOPE_OUTSIDE)

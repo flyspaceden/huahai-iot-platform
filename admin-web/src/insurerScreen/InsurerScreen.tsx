@@ -10,7 +10,7 @@ import { alertStateText, insurerAlertName, bases, overview } from './model'
 import './insurerScreen.css'
 
 const REFRESH_MS = 60_000
-const EMPTY = '暂时没有可以查看的塘。授权生效后会出现在这里。'
+const EMPTY = '暂时没有可以查看的塘或地块。授权生效后会出现在这里。'
 const GONE = '已不能查看，请联系平台'
 
 /** 每 60 秒加一；页面不可见时不加，重新可见时马上加一次。 */

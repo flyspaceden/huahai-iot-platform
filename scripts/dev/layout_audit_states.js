@@ -238,13 +238,13 @@
     await tryOpen(out, '添加人员抽屉', '添加人员', main)
     await tryOpen(out, '通过申请抽屉', '通过', main)
     await tryOpen(out, '不通过对话框', '不通过', main)
-    // 人员资料抽屉：资料 → 停用确认 → 改职责和塘
+    // 人员资料抽屉：资料 → 停用确认 → 改职责和范围
     let person = await openPerson()
     if (person) {
       out.push(audit('人员资料抽屉'))
       await click('停用', person); out.push(audit('停用确认'))
       await click('取消', overlay(), 300)
-      await click('改职责和塘', person, 700); out.push(audit('改职责和塘'))
+      await click('改职责和范围', person, 700); out.push(audit('改职责和范围'))
       await closeOverlay()
     }
     // 个人调整抽屉：初始 → 打开一项（多给高亮 + 底部摘要）→ 进阶 / 运维

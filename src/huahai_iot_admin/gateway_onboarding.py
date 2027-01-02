@@ -198,7 +198,7 @@ class OnboardingRepository:
     def _initial_session(self, value):
         context = current_pond_request.get()
         if context is None:
-            raise MetadataRepositoryError(422, "POND_REQUIRED", "请先选择塘口。")
+            raise MetadataRepositoryError(422, "POND_REQUIRED", "请先选择塘口或地块。")
         return self._pond_session(value, context.unit_id, initial=True)
 
     def get(self, session, initial=False):
@@ -275,10 +275,10 @@ def install_onboarding_routes(
     @app.get(prefix + "/gateway-onboardings")
     async def listing(request: Request, station_id: UUID, unit_id: UUID | None = None, principal=authenticated_dependency):
         if require_pond_context and unit_id is None:
-            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
         if request.query_params.get("initial") == "true":
             if unit_id is None:
-                raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+                raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
             rows = await invoke(repository.list_for_pond, str(station_id), str(unit_id), True)
             # 旧接入页要求每一行都是本人的完整会话，所以别人的要明确要才给。
             if request.query_params.get("others") == "true":
@@ -300,7 +300,7 @@ def install_onboarding_routes(
                                  body.install_position, body.serial_no, key, trace)
             return success(request, state, status_code=201)
         if require_pond_context and body.unit_id is None:
-            raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
+            raise api_error(422, "POND_REQUIRED", "请先选择塘口或地块。")
         if body.unit_id is not None:
             if body.station_id is not None:
                 state = await invoke(repository.create_for_pond, str(body.station_id), str(body.unit_id),

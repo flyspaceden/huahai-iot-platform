@@ -196,7 +196,7 @@ it('人员页改职责（场长）：职责卡片没有公司超级管理员和�
   const profile = within(await screen.findByRole('dialog', { name: '示例成员甲' }))
   // 不是超管：人员资料里没有个人调整
   expect(profile.queryByRole('button', { name: '调整' })).not.toBeInTheDocument()
-  fireEvent.click(profile.getByRole('button', { name: '改职责和塘' }))
+  fireEvent.click(profile.getByRole('button', { name: '改职责和范围' }))
   const picker = within(await screen.findByRole('radiogroup', { name: '职责' }))
   expect(picker.getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['技术员', '养殖员', '仓管员', '设备员', '只看', '只看大屏'])
   expect(picker.getByRole('radio', { name: '养殖员' })).toHaveAttribute('aria-checked', 'true')

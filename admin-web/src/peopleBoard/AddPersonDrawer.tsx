@@ -1,5 +1,5 @@
 // 添加人员（姓名、手机号、职责、范围 4 项）与“通过申请”（同一张表，姓名手机号带出不可改，按钮“通过并加入”）。
-// 添加前先查手机号：已在本公司 → 给 [改职责和塘]；是已停用的人 → [恢复] 或 [是另一个人]（二次确认）。
+// 添加前先查手机号：已在本公司 → 给 [改职责和范围]；是已停用的人 → [恢复] 或 [是另一个人]（二次确认）。
 import { useRef, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../api/farm'
 import { Button, Dialog, Drawer, TextField } from '../design'
@@ -134,7 +134,7 @@ export default function AddPersonDrawer({ mode, onClose, client, org, authority,
           {check?.outcome === 'ACTIVE_HERE' && (
             <div className="people-callout" role="alert">
               <p>这个手机号已在本公司：{who}{check.member ? `，${roleLabel(check.member.role_code)}` : ''}</p>
-              {check.member?.can_manage && <Button size="sm" onClick={() => onEditExisting(check.member!)}>改职责和塘</Button>}
+              {check.member?.can_manage && <Button size="sm" onClick={() => onEditExisting(check.member!)}>改职责和范围</Button>}
             </div>
           )}
           {check?.outcome === 'STOPPED' && (
