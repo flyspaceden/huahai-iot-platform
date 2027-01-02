@@ -901,6 +901,7 @@ def check_worker(worker, store_module, lan, settings, probe, card_ok):
     parts = {"store": store, "lan": lan, "relay": None, "mount": lambda: "OK", "free_bytes": free_bytes,
              "uplink": None, "plan_path": plan_path, "os": os}
     cam = worker.CameraWorker(runtime, settings, parts, wall)
+    cam.set_clocks = False  # 不给相机对时（2.5.3 起看它，更早的程序看 clock_set_day）
     begin = time.ticks_ms()
     started = False
     while time.ticks_diff(time.ticks_ms(), begin) < 180000:

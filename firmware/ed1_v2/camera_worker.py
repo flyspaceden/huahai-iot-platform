@@ -342,6 +342,7 @@ class CameraWorker:
         self.preset_wait_ms = settings["preset_wait_s"] * SECOND
         self.state = {"round_at": None, "done_targets": [], "failures": [], "auth_locked": {},
                       "clock_set_day": None}
+        self.set_clocks = True  # 现场检查脚本关掉它，不动相机的钟
         self.card_ok = False
         self.card_tried = None
         self.pending_count = 0
@@ -955,20 +956,15 @@ class CameraWorker:
         self._end_round()
 
     def _clock_or_end(self):
-        """每天第一轮拍完后给每台没锁、这一轮连得上的相机对一次时；继电器这时还合着。"""
+        """每一轮拍完后给每台没锁、这一轮连得上的相机对一次时；继电器这时还合着。
+
+        每轮都对：相机断过电，钟就回到 2000 年；只在当天第一轮对，那时没连上的相机要错一整天。"""
         round_ = self.round
-        day = round_["round_at"][0:4] + round_["round_at"][5:7] + round_["round_at"][8:10]
         if round_["clocks"] is None:
-            if self.state.get("clock_set_day") == day or not self.plan:
-                round_["clocks"] = []
-            else:
-                cameras = sorted(self.plan["cameras"], key=lambda c: c["slot_no"])
-                round_["clocks"] = [(c["slot_no"], c["lan_address"]) for c in cameras
-                                    if not self._locked(c["slot_no"]) and c["slot_no"] not in round_["dead"]]
-                round_["clock_day"] = day
+            cameras = self.plan["cameras"] if self.plan and self.set_clocks else []
+            round_["clocks"] = [(c["slot_no"], c["lan_address"]) for c in sorted(cameras, key=lambda c: c["slot_no"])
+                                if not self._locked(c["slot_no"]) and c["slot_no"] not in round_["dead"]]
         if not round_["clocks"]:
-            if round_.get("clock_day"):
-                self.state["clock_set_day"] = round_["clock_day"]
             self._end_round()
             return False
         camera_no, address = round_["clocks"][0]
