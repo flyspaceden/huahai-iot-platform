@@ -4,7 +4,7 @@ import { usePondApi } from '../../AdminPondContext'
 import { Button } from '../../design'
 import { TRY_AGAIN, useCommand } from '../../useCommand'
 import { newer } from '../../versions'
-import { APP_SETTLED, APP_STATUS } from '../box/BoxCards'
+import { APP_SETTLED, appStatus, reachable } from '../box/BoxCards'
 import type { BoxDialogProps } from './dialogProps'
 import { DialogForm, explained, InBoxPond, Reading, useLoaded } from './shared'
 import { readProgram, statePath, UPGRADE_TEXT, type AppState } from './useProgram'
@@ -28,6 +28,7 @@ function Upgrade({ detail: { box }, onClose, onDone }: BoxDialogProps) {
 
   if (!state) return <DialogForm title="升级程序" description={box.name} onClose={onClose}><Reading {...loaded} /></DialogForm>
   const working = !APP_SETTLED.includes(state.status), able = state.capability_ready && !working
+  const status = appStatus(state.status, box.state)
   const target = goBack ? state.previous_version : able && latest && (!state.active_version || newer(latest, state.active_version)) ? latest : null
   const back = state.previous_version ? direction(state.previous_version, state.active_version) : ''
   const submit = async () => {
@@ -35,13 +36,13 @@ function Upgrade({ detail: { box }, onClose, onDone }: BoxDialogProps) {
       ? api.mutate(`/gateway-app-deployments/${state.deployment_id}/rollback`, 'POST', { expected_version: state.deployment_version }, { idempotencyKey: key })
       : api.mutate('/gateway-app-deployments', 'POST', { gateway_id: box.gateway_id, release_version: target, expected_version: state.deployment_version }, { idempotencyKey: key })).then(() => true as const), UPGRADE_TEXT),
     async () => { setPolled(await api.read<AppState>(path)); return undefined })
-    if (sent) onDone(`开始${goBack ? back : `升级到 ${target}`}，盒子联网后自己做完`)
+    if (sent) onDone(`开始${goBack ? back : `升级到 ${target}`}，${reachable(box.state) ? '约 3 分钟' : '盒子联网后自己做完'}`)
   }
   return <DialogForm title={goBack ? back : '升级程序'} description={box.name} submitLabel={target ? goBack ? back : '开始升级' : undefined} busy={busy} uncertain={uncertain} error={error}
     actions={!goBack && able && back && state.previous_version !== target && state.deployment_id && <Button variant="text" disabled={busy || uncertain} onClick={() => setGoBack(true)}>{back}</Button>}
     onSubmit={() => { void submit() }} onClose={onClose}>
     <p className="device-dialog-version">{state.active_version ?? '版本未知'}{target && ` → ${target}`}</p>
-    {APP_STATUS[state.status] && <p role="status">{APP_STATUS[state.status]}{working && state.desired_version && `（${state.desired_version}）`}</p>}
+    {status && <p role="status">{status}{working && state.desired_version && `（${state.desired_version}）`}</p>}
     {target ? <p>会短暂停止读数，完成后自动恢复。{!goBack && state.active_version && `不成功会自动退回 ${state.active_version}。`}</p>
       : !working && (!state.capability_ready ? <p>这台盒子还不能远程升级，请联系平台。</p> : latest ? <p>已经是最新版本。</p> : <p>这种盒子还没有新程序。</p>)}
   </DialogForm>
