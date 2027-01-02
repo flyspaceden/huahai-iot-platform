@@ -111,7 +111,7 @@ export function BoxSettings({ client, org, detail, can, upgrade, placed = false,
       {ed2 && can('CHANGE_WIFI') && <Line name="相机设置" action={edit('camera', '相机设置')}>{''}</Line>}
       <Line name="程序" action={<div className="box-line__actions">
         {upgrade && !busy && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}
-        {ed2 && placed && !busy && can('REPLACE_PROGRAM') && <Button variant="text" size="sm" aria-label="用 USB 换程序" onClick={() => onDialog('program')}>用 USB 换</Button>}
+        {ed2 && placed && can('REPLACE_PROGRAM') && <Button variant="text" size="sm" aria-label="用 USB 换程序" onClick={() => onDialog('program')}>用 USB 换</Button>}
       </div>}>{app?.active_version ?? '—'}{status && <span className="box-network" data-tone={busy ? 'wait' : 'bad'}>{status}</span>}</Line>
       <Line name="型号">{hardware?.display_name ?? '—'}</Line>
     </div>
