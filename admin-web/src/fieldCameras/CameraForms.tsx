@@ -150,8 +150,11 @@ function TreeForm({ api, section, tree, onClose, onSaved }: Shared & { tree?: Sa
 
 const timeName = (minute: number) => minute % 60 ? timeOfDay(minute) : `${minute / 60}点`
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour * 60), MIN_GAP = 10, MAX_TIMES = 48
-function Times({ label, times, value, onChange, children }: { label: string; times: number[]; value: number[]; onChange: (next: number[]) => void; children?: ReactNode }) {
-  return <div className="field-cameras-hours" role="group" aria-label={label}><strong>{label}</strong><div>{times.map(time => <button key={time} type="button" aria-pressed={value.includes(time)} onClick={() => onChange(value.includes(time) ? value.filter(row => row !== time) : [...value, time].sort((a, b) => a - b))}>{timeName(time)}</button>)}</div>{children}</div>
+function Times({ label, times, value, onChange, onRemove, children }: { label: string; times: number[]; value: number[]; onChange: (next: number[]) => void; onRemove?: (time: number) => void; children?: ReactNode }) {
+  return <div className="field-cameras-hours" role="group" aria-label={label}><strong>{label}</strong><div>{times.map(time => <span key={time}>
+    <button type="button" aria-pressed={value.includes(time)} onClick={() => onChange(value.includes(time) ? value.filter(row => row !== time) : [...value, time].sort((a, b) => a - b))}>{timeName(time)}</button>
+    {onRemove && <button type="button" className="field-cameras-time-remove" aria-label={`删除 ${timeName(time)}`} onClick={() => onRemove(time)}>×</button>}
+  </span>)}</div>{children}</div>
 }
 /** 挨得太近的两个时间（跨零点也算）；没有时为 null。times 从早到晚。 */
 function tooClose(times: number[]) {
@@ -160,26 +163,30 @@ function tooClose(times: number[]) {
 }
 
 const HOUR_OPTIONS = [{ value: '', label: '几点' }, ...HOURS.map(time => ({ value: String(time / 60), label: `${time / 60}点` }))]
-const MINUTE_OPTIONS = [{ value: '', label: '几分' }, ...Array.from({ length: 60 }, (_, minute) => ({ value: String(minute), label: `${String(minute).padStart(2, '0')}分` }))]
+const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, minute) => ({ value: String(minute), label: `${String(minute).padStart(2, '0')}分` }))
 function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; onSaved: () => void }) {
   const [draft, setDraft] = useState<Schedule>(box.schedule ?? DEFAULT_SCHEDULE)
   // Safari 的时间框空着时也显示灰色的 12:30，看着像填好了，所以用两个下拉框
-  const [adding, setAdding] = useState({ hour: '', minute: '' }), [addError, setAddError] = useState('')
+  const [adding, setAdding] = useState({ hour: '', minute: '0' }), [addError, setAddError] = useState('')
   const { busy, error, submit } = useSubmit(api, onSaved)
-  // 加过的非整点时间点掉后还留在原处，保存前能点回来
-  const [extra, setExtra] = useState(() => draft.capture_minutes.filter(time => time % 60))
+  // 只列计划里的时间；点掉的先留在原处，保存前能点回来；删除的用“其他时间”加回来
+  const [times, setShown] = useState(draft.capture_minutes)
   const canMinutes = !!box.times?.supported
   const setTimes = (capture_minutes: number[]) => setDraft({ ...draft, capture_minutes, ai_minutes: draft.ai_minutes.filter(time => capture_minutes.includes(time)) })
   function add() {
-    if (!adding.hour || !adding.minute) return setAddError('请先选几点、几分。')
+    if (!adding.hour) return setAddError('请先选几点。')
     const time = Number(adding.hour) * 60 + Number(adding.minute)
     setAddError('')
-    if (time % 60 && !extra.includes(time)) setExtra([...extra, time].sort((a, b) => a - b))
+    if (!times.includes(time)) setShown([...times, time].sort((a, b) => a - b))
     if (!draft.capture_minutes.includes(time)) setTimes([...draft.capture_minutes, time].sort((a, b) => a - b))
-    setAdding({ hour: '', minute: '' })
+    setAdding({ hour: '', minute: '0' })
+  }
+  function remove(time: number) {
+    setShown(times.filter(row => row !== time))
+    setTimes(draft.capture_minutes.filter(row => row !== time))
   }
   const save = () => submit(() => {
-    if (adding.hour && adding.minute) return `${timeOfDay(Number(adding.hour) * 60 + Number(adding.minute))} 还没添加，请先点“添加”。`
+    if (adding.hour) return `${timeOfDay(Number(adding.hour) * 60 + Number(adding.minute))} 还没添加，请先点“添加”。`
     if (!draft.capture_minutes.length) return '至少选一个拍照时间。'
     if (draft.capture_minutes.length > MAX_TIMES) return `一天最多拍 ${MAX_TIMES} 次。`
     const close = tooClose(draft.capture_minutes)
@@ -190,13 +197,14 @@ function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; o
   })
   return <form className="field-cameras-form" aria-label={`${box.name}拍照计划`} onSubmit={event => { event.preventDefault(); void save() }}>
     <h3>{box.name}</h3>
-    <Times label="几点拍" times={[...HOURS, ...extra]} value={draft.capture_minutes} onChange={setTimes}>
-      {canMinutes ? <div className="field-cameras-add-time">
+    <Times label="几点拍" times={times} value={draft.capture_minutes} onChange={setTimes} onRemove={remove}>
+      <div className="field-cameras-add-time">
         <Select label="其他时间" value={adding.hour} options={HOUR_OPTIONS} onChange={event => setAdding({ ...adding, hour: event.target.value })} />
-        <Select label="分钟" value={adding.minute} options={MINUTE_OPTIONS} onChange={event => setAdding({ ...adding, minute: event.target.value })} />
+        {canMinutes && <Select label="分钟" value={adding.minute} options={MINUTE_OPTIONS} onChange={event => setAdding({ ...adding, minute: event.target.value })} />}
         <Button onClick={add}>添加</Button>
-        {addError && !(adding.hour && adding.minute) && <span role="alert" className="form-error">{addError}</span>}
-      </div> : <span>盒子程序升级后，可以加 8:15 这样的时间</span>}
+        {addError && !adding.hour && <span role="alert" className="form-error">{addError}</span>}
+      </div>
+      {!canMinutes && <span>盒子程序升级后，可以加 8:15 这样的时间</span>}
     </Times>
     <Times label="交给 AI 的轮次" times={draft.capture_minutes} value={draft.ai_minutes} onChange={ai_minutes => setDraft({ ...draft, ai_minutes })} />
     <div className="field-cameras-night">

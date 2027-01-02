@@ -62,7 +62,8 @@ it('改拍照计划带上版本号', async () => {
   const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'PUT /units/u1/camera-boxes/g1/schedule': { ...SECTION.boxes[0].schedule, version: 2 } })
   render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
   fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
-  fireEvent.click(within(screen.getByRole('group', { name: '几点拍' })).getByRole('button', { name: '5点' }))
+  fireEvent.change(screen.getByLabelText('其他时间'), { target: { value: '5' } })
+  fireEvent.click(screen.getByRole('button', { name: '添加' }))
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
   await waitFor(() => expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(true))
   const put = m.calls.find(call => call.key === 'PUT /units/u1/camera-boxes/g1/schedule')!
@@ -74,8 +75,10 @@ it('schedule form accepts more than 12 hours', async () => {
   const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'PUT /units/u1/camera-boxes/g1/schedule': { ...SECTION.boxes[0].schedule, version: 2 } })
   render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
   fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
-  const hours = within(screen.getByRole('group', { name: '几点拍' }))
-  for (const hour of [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18]) fireEvent.click(hours.getByRole('button', { name: hour + '点' }))
+  for (const hour of [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18]) {
+    fireEvent.change(screen.getByLabelText('其他时间'), { target: { value: String(hour) } })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+  }
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
   await waitFor(() => expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(true))
   const put = m.calls.find(call => call.key === 'PUT /units/u1/camera-boxes/g1/schedule')!
@@ -255,7 +258,7 @@ it('加 8:15 这样的时间；离得太近时说明是哪两个', async () => {
   const pick = (value: string) => { const [hour, minute] = value.split(':').map(Number); fireEvent.change(screen.getByLabelText('其他时间'), { target: { value: String(hour) } }); fireEvent.change(screen.getByLabelText('分钟'), { target: { value: String(minute) } }) }
   const add = (value: string) => { pick(value); fireEvent.click(screen.getByRole('button', { name: '添加' })) }
   fireEvent.click(screen.getByRole('button', { name: '添加' }))
-  expect(screen.getByRole('alert')).toHaveTextContent('请先选几点、几分。')
+  expect(screen.getByRole('alert')).toHaveTextContent('请先选几点。')
   pick('08:20')
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
   await waitFor(() => expect(screen.getAllByRole('alert').at(-1)).toHaveTextContent('08:20 还没添加，请先点“添加”。'))
@@ -269,6 +272,22 @@ it('加 8:15 这样的时间；离得太近时说明是哪两个', async () => {
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
   await waitFor(() => expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(true))
   expect(m.calls.find(call => call.key.startsWith('PUT '))!.body).toMatchObject({ capture_minutes: [420, 495, 540, 660, 780, 900, 1020], ai_minutes: [495, 660, 900] })
+})
+
+it('时间块右上角的 × 把它从计划里删掉，能再加回来', async () => {
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'PUT /units/u1/camera-boxes/g1/schedule': { ...SECTION.boxes[0].schedule, version: 2 } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
+  const times = within(screen.getByRole('group', { name: '几点拍' }))
+  expect(times.queryByRole('button', { name: '8点' })).toBeNull()
+  for (const name of ['删除 7点', '删除 11点']) fireEvent.click(times.getByRole('button', { name }))
+  expect(times.queryByRole('button', { name: '11点' })).toBeNull()
+  fireEvent.change(screen.getByLabelText('其他时间'), { target: { value: '7' } })
+  fireEvent.click(screen.getByRole('button', { name: '添加' }))
+  expect(times.getByRole('button', { name: '7点', pressed: true })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
+  await waitFor(() => expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(true))
+  expect(m.calls.find(call => call.key.startsWith('PUT '))!.body).toMatchObject({ capture_minutes: [420, 540, 780, 900, 1020], ai_minutes: [900] })
 })
 
 it('马上拍一次：通知盒子，拍完显示结果；盒子程序旧时不能点', async () => {
@@ -290,5 +309,5 @@ it('马上拍一次：通知盒子，拍完显示结果；盒子程序旧时不�
   render(<FieldCameras client={old.client} company="org" unitId="u1" canEdit />)
   expect(await screen.findByRole('button', { name: '马上拍一次' })).toBeDisabled()
   fireEvent.click(screen.getByRole('tab', { name: '拍照计划' }))
-  expect(screen.queryByLabelText('其他时间')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('分钟')).not.toBeInTheDocument()
 })
