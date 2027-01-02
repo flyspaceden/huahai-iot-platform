@@ -184,7 +184,7 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
         row.pop("gateway_id"): row
         for row in tx.all(
             """SELECT gateway_id,capture_minutes,ai_minutes,capture_hours,ai_hours,to_char(night_start,'HH24:MI') AS night_start,
-            to_char(night_end,'HH24:MI') AS night_end,version FROM farm.camera_schedules
+            to_char(night_end,'HH24:MI') AS night_end,version,at_sunrise,at_sunset FROM farm.camera_schedules
             WHERE organization_id=%s AND gateway_id=ANY(%s)""",
             (tx.org, gateways),
         )
@@ -214,6 +214,10 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
         ]
         # 能不能填非整点时间、能不能马上拍；只读成员用不到，给 null
         box["times"] = camera_registry.box_times(tx, box["gateway_id"]) if can_edit else None
+        # 今天的日出日落，和今天一共拍哪些时刻（手动的加日出日落）；没设过计划时 day_minutes 为 null
+        box["sun"] = camera_registry.sun_times(tx, box["gateway_id"], today)
+        box["day_minutes"] = tx.one(
+            "SELECT farm.camera_day_minutes(%s,%s) AS minutes", (box["gateway_id"], today))["minutes"]
         box["rounds_today"] = [
             _round_today(r, numbers, now) for r in own
             if r["expected"] and r["scheduled_at"].astimezone(BEIJING).date() == today

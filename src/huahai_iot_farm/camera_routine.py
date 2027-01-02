@@ -17,9 +17,10 @@ log = logging.getLogger(__name__)
 LOCAL = ZoneInfo("Asia/Shanghai")
 DEFAULT_CAPTURE_MINUTES = (420, 540, 660, 780, 900, 1020)  # 没有拍照计划行时用，和 farm.camera_schedules 的列默认值一致
 
-# 一台盒子的拍照时间（当天第几分钟）和 since = 这台盒子最早有视角可拍的时刻（含已拆的相机）：更早的建不出轮次，不用去试
+# 一台盒子昨天、今天各拍哪些时刻（当天第几分钟，日出日落每天不同，迁移 161；没有计划行时为空）和 since = 这台盒子最早有视角可拍的时刻（含已拆的相机）：更早的建不出轮次，不用去试
 PLAN = """
-SELECT s.capture_minutes, s.updated_at AS plan_changed_at,
+SELECT farm.camera_day_minutes(%(gateway)s, %(today)s::date - 1) AS yesterday,
+       farm.camera_day_minutes(%(gateway)s, %(today)s::date) AS today, s.updated_at AS plan_changed_at,
        (SELECT min(greatest(c.activated_at, v.created_at)) FROM farm.cameras c
         JOIN farm.camera_views v ON v.organization_id=c.organization_id AND v.camera_id=c.camera_id
         WHERE c.organization_id=%(org)s AND c.gateway_id=%(gateway)s) AS since
@@ -36,16 +37,17 @@ def _due(plan, now):
     if plan["since"] is None:  # 还没有视角
         return []
     today = now.astimezone(LOCAL).replace(hour=0, minute=0, second=0, microsecond=0)
-    minutes = sorted(set(plan["capture_minutes"] or DEFAULT_CAPTURE_MINUTES))
-    slots = [day + timedelta(minutes=minute) for day in (today - timedelta(days=1), today) for minute in minutes]
     changed = plan["plan_changed_at"]
+    slots = [day + timedelta(minutes=minute)
+             for day, minutes in ((today - timedelta(days=1), plan["yesterday"]), (today, plan["today"]))
+             for minute in (DEFAULT_CAPTURE_MINUTES if changed is None else minutes)]
     return [slot for slot in slots
             if plan["since"] <= slot <= now and (changed is None or slot > changed)]
 
 
 def _create_rounds(tx, gateway_id, now):
     """只对还没有的时刻建轮次；返回这次新建的个数（那一刻一个视角都没有时库函数返回空，不算）。"""
-    slots = _due(tx.one(PLAN, {"org": tx.org, "gateway": gateway_id}), now)
+    slots = _due(tx.one(PLAN, {"org": tx.org, "gateway": gateway_id, "today": now.astimezone(LOCAL).date()}), now)
     if not slots:
         return 0
     existing = {row["scheduled_at"] for row in tx.all(

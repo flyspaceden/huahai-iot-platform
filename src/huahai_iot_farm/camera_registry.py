@@ -3,6 +3,7 @@
 都从一块地（unit_type='FIELD'）进来：要“修改单元”权限、看得到这块地；相机和盒子必须在这块地的基地。
 平台不收也不存相机密码：请求体多出来的字段一律 422。"""
 
+from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address
 from typing import Annotated, Literal
 from uuid import UUID
@@ -14,6 +15,8 @@ from . import media
 from . import models as m
 from . import pond_map_service as maps
 from .repository import FarmError, fail
+
+BEIJING = timezone(timedelta(hours=8))
 
 Hour = Annotated[int, Field(strict=True, ge=0, le=23)]
 Minute = Annotated[int, Field(strict=True, ge=0, le=1439)]
@@ -73,21 +76,24 @@ class TreeUpdate(m.Command):
 class ScheduleSave(m.Command):
     expected_version: int = Field(strict=True, ge=0)
     # 当天第几分钟（8:15 = 495）；旧版网页改的是 capture_hours、ai_hours，分钟原样带回
-    capture_minutes: list[Minute] | None = Field(default=None, min_length=1, max_length=48)
+    capture_minutes: list[Minute] | None = Field(default=None, max_length=48)
     ai_minutes: list[Minute] = Field(default=[], max_length=48)
     capture_hours: list[Hour] | None = Field(default=None, max_length=24)
     ai_hours: list[Hour] = Field(default=[], max_length=24)
+    # 每天日出、日落各拍一次（迁移 161）；旧版网页不带，留着原来的
+    at_sunrise: bool | None = None
+    at_sunset: bool | None = None
     night_start: ClockTime
     night_end: ClockTime
 
     @model_validator(mode="after")
     def times_fit(self):
         times, ai = self.times()
-        if not times:
+        if not times and not (self.at_sunrise or self.at_sunset):
             raise ValueError("至少要有一个拍照时间")
         if not set(ai) <= set(times):
             raise ValueError("AI 轮次只能从拍照轮次里选")
-        if any(later - at < MIN_GAP for at, later in zip(times, [*times[1:], times[0] + 1440], strict=True)):
+        if any(later - at < MIN_GAP for at, later in zip(times, [*times[1:], *(at + 1440 for at in times[:1])], strict=True)):
             raise ValueError("两个拍照时间至少隔 10 分钟")
         return self
 
@@ -108,13 +114,14 @@ CAMERA = "camera_id,slot_no,kind,model,host(lan_address) AS lan_address,status,v
 TREE = "tree_id,code,name,note,location_asset_id,status,version"
 SCHEDULE = (
     "capture_minutes,ai_minutes,capture_hours,ai_hours,to_char(night_start,'HH24:MI') AS night_start,"
-    "to_char(night_end,'HH24:MI') AS night_end,version"
+    "to_char(night_end,'HH24:MI') AS night_end,version,at_sunrise,at_sunset"
 )
 VIEW_KEYS = ("view_id", "camera_id", "camera_no", "preset_no", "purpose", "sample_tree_id", "name", "active")
 
 # 拍照时间、马上拍一次：原因码 → (HTTP 状态, 中文提示)
 CAPTURE_REJECTED = {
     "CAMERA_TIMES_NOT_SUPPORTED": (409, "盒子程序还不支持，请先升级盒子"),
+    "CAMERA_SUN_NO_LOCATION": (422, "这个基地还没填位置，算不出日出日落"),
     "CAMERA_CAPTURE_BOX_OFFLINE": (409, "盒子不在线，请检查盒子电源和网络"),
     "CAMERA_CAPTURE_TOO_SOON": (409, "刚拍过，3 分钟后再试"),
     "CAMERA_CAPTURE_NO_VIEW": (422, "这台盒子还没有视角，请先添加"),
@@ -337,6 +344,12 @@ def box_times(tx, gateway_id) -> dict:
     return tx.one("SELECT farm.camera_box_times(%s) AS state", (gateway_id,))["state"]
 
 
+def sun_times(tx, gateway_id, day) -> dict | None:
+    """那天日出、日落是北京时间第几分钟；基地没填位置时为 None（迁移 161）。"""
+    sun = tx.one("SELECT sunrise,sunset FROM farm.camera_sun_times(%s,%s)", (gateway_id, day))
+    return dict(sun) if sun and sun["sunrise"] is not None else None
+
+
 def _reject_capture(code):
     status, message = CAPTURE_REJECTED[code]
     fail(code, message, status)
@@ -370,26 +383,33 @@ def save_schedule(tx, unit_id: UUID, gateway_id: UUID, body: ScheduleSave) -> di
 
     def apply():
         before = tx.one(
-            "SELECT version FROM farm.camera_schedules WHERE organization_id=%s AND gateway_id=%s FOR UPDATE",
+            "SELECT version,at_sunrise,at_sunset FROM farm.camera_schedules WHERE organization_id=%s AND gateway_id=%s FOR UPDATE",
             (tx.org, gateway_id),
         )
         _version(before["version"] if before else 0, body.expected_version)
         times, ai = body.times()
-        if any(at % 60 for at in times) and not box_times(tx, gateway_id)["supported"]:
+        kept = before or {"at_sunrise": False, "at_sunset": False}
+        sunrise = kept["at_sunrise"] if body.at_sunrise is None else body.at_sunrise
+        sunset = kept["at_sunset"] if body.at_sunset is None else body.at_sunset
+        # 已经开着的不再拦：盒子退回旧程序、基地位置被清掉时，别的设置还能改
+        added = (sunrise and not kept["at_sunrise"]) or (sunset and not kept["at_sunset"])
+        if (added or any(at % 60 for at in times)) and not box_times(tx, gateway_id)["supported"]:
             _reject_capture("CAMERA_TIMES_NOT_SUPPORTED")
-        values = (times, ai, body.night_start, body.night_end, tx.actor)
+        if (added or not times) and not sun_times(tx, gateway_id, datetime.now(BEIJING).date()):
+            _reject_capture("CAMERA_SUN_NO_LOCATION")
+        values = (times, ai, body.night_start, body.night_end, sunrise, sunset, tx.actor)
         if before:
             return _write(
                 tx,
                 f"""UPDATE farm.camera_schedules SET capture_minutes=%s,ai_minutes=%s,night_start=%s,night_end=%s,
-                updated_by=%s,updated_at=clock_timestamp(),version=version+1
+                at_sunrise=%s,at_sunset=%s,updated_by=%s,updated_at=clock_timestamp(),version=version+1
                 WHERE organization_id=%s AND gateway_id=%s RETURNING {SCHEDULE}""",
                 (*values, tx.org, gateway_id),
             )
         return _write(
             tx,
-            f"""INSERT INTO farm.camera_schedules(capture_minutes,ai_minutes,night_start,night_end,updated_by,
-            organization_id,gateway_id) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING {SCHEDULE}""",
+            f"""INSERT INTO farm.camera_schedules(capture_minutes,ai_minutes,night_start,night_end,at_sunrise,at_sunset,updated_by,
+            organization_id,gateway_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {SCHEDULE}""",
             (*values, tx.org, gateway_id),
         )
 

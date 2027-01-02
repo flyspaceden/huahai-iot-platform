@@ -8,10 +8,10 @@ import { shortDateTime } from '../timeText'
 export type CameraKind = 'BULLET' | 'PTZ'
 export type Camera = { camera_id: string; slot_no: number; kind: CameraKind; model: string | null; lan_address: string; status: 'ACTIVE' | 'REMOVED'; version: number; last_photo_at: string | null; offline: boolean }
 /** capture_minutes、ai_minutes 是当天第几分钟（8:15 = 495）。 */
-export type Schedule = { capture_minutes: number[]; ai_minutes: number[]; night_start: string; night_end: string; version: number }
+export type Schedule = { capture_minutes: number[]; ai_minutes: number[]; night_start: string; night_end: string; version: number; /** 每天日出、日落各拍一次；旧后端没有这两项。 */ at_sunrise?: boolean; at_sunset?: boolean }
 export type RoundState = 'WAITING' | 'COMPLETE' | 'PARTIAL' | 'NOT_RECEIVED'
 export type Round = { scheduled_at: string; ai_round: boolean; expected: number; received: number; state: RoundState; missing: { camera_no: number | null; preset_no: number | null; reason: string | null }[] }
-export type CameraBox = { gateway_id: string; name: string; auth_status: string; schedule: Schedule | null; cameras: Camera[]; rounds_today: Round[]; /** 程序支不支持非整点时间和“马上拍一次”；没有编辑权限时为 null。 */ times?: { online: boolean; supported: boolean } | null }
+export type CameraBox = { gateway_id: string; name: string; auth_status: string; schedule: Schedule | null; cameras: Camera[]; rounds_today: Round[]; /** 程序支不支持非整点时间和“马上拍一次”；没有编辑权限时为 null。 */ times?: { online: boolean; supported: boolean } | null; /** 今天日出、日落是第几分钟；基地没填位置时为 null；旧后端没有这一项。 */ sun?: { sunrise: number; sunset: number } | null; /** 今天一共拍哪些时刻：手动的加日出日落。 */ day_minutes?: number[] | null }
 /** 能不能在后台调这台球机：READY 能调；OFFLINE 盒子离线；UNSUPPORTED 盒子程序不支持；OCCUPIED 别人在调。停用视角、枪机为 null。 */
 export type PtzAdjust = 'READY' | 'OFFLINE' | 'UNSUPPORTED' | 'OCCUPIED'
 export type CameraView = {
