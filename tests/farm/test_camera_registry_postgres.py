@@ -130,7 +130,7 @@ def test_manager_registers_camera_view_tree_and_schedule(s):
     plan = s.url(f"camera-boxes/{s.box}/schedule")
     assert data(m.put(plan, json=schedule())) == {
         "capture_hours": [7, 9, 11], "ai_hours": [11], "capture_minutes": [420, 540, 660], "ai_minutes": [660],
-        "night_start": "19:00", "night_end": "06:00", "version": 1,
+        "night_start": "19:00", "night_end": "06:00", "version": 1, "at_sunrise": False, "at_sunset": False,
     }
     assert error(m.put(plan, json=schedule()), 409) == "VERSION_CONFLICT"
     assert data(m.put(plan, json=schedule(expected_version=1, ai_hours=[])))["version"] == 2
@@ -252,6 +252,43 @@ def test_minute_times_need_a_box_that_supports_them(s):
     del old_page["version"]
     assert data(m.put(plan, json=command(expected_version=1, **old_page)))["capture_minutes"] == [420, 495, 540, 880]
     assert data(m.put(plan, json=schedule(expected_version=2)))["capture_minutes"] == [420, 540, 660]
+
+
+def test_sunrise_and_sunset_follow_the_base_location(s):
+    plan, m = s.url(f"camera-boxes/{s.box}/schedule"), s.manager
+    data(m.post(s.url("cameras"), json=camera(s.box)))
+
+    def place(latitude, longitude):
+        with owner() as c:
+            c.execute("UPDATE iot.stations SET latitude=%s,longitude=%s WHERE station_id="
+                      "(SELECT station_id FROM iot.gateways WHERE gateway_id=%s)", (latitude, longitude, s.box))
+
+    def shown():
+        return next(b for b in data(m.get(s.url("cameras")))["boxes"] if b["gateway_id"] == s.box)
+
+    place(None, None)
+    hello(s.box, camera_ptz_v1=True)
+    assert error(m.put(plan, json=minutes(at_sunrise=True)), 409) == "CAMERA_TIMES_NOT_SUPPORTED"
+    hello(s.box, camera_times_v1=True)
+    assert error(m.put(plan, json=minutes(at_sunrise=True)), 422) == "CAMERA_SUN_NO_LOCATION"
+    place(21.9, 110.8)
+    only_sun = minutes(capture_minutes=[], ai_minutes=[], at_sunrise=True, at_sunset=True)
+    assert data(m.put(plan, json=only_sun))["capture_minutes"] == []
+    box = shown()
+    sun = box["sun"]
+    assert 350 <= sun["sunrise"] <= 440 and 1060 <= sun["sunset"] <= 1165
+    assert box["day_minutes"] == [sun["sunrise"], sun["sunset"]]
+    # 旧网页不带这两项：留着；离手动时间不到 10 分钟时只拍手动的
+    near = sun["sunset"] - 5
+    saved = data(m.put(plan, json=minutes(1, capture_minutes=[near], ai_minutes=[])))
+    assert (saved["at_sunrise"], saved["at_sunset"]) == (True, True)
+    assert shown()["day_minutes"] == [sun["sunrise"], near]
+    with owner() as c:  # 盒子取到的就是当天全部时刻
+        node = c.execute("SELECT node_id FROM iot.gateways WHERE gateway_id=%s", (s.box,)).fetchone()["node_id"]
+        got = c.execute("SELECT farm.camera_intake_plan(%s,%s) AS plan", (node, uuid4().hex)).fetchone()["plan"]
+    assert got["schedule"]["capture_minutes"] == [sun["sunrise"], near]
+    assert error(m.put(plan, json=minutes(2, capture_minutes=[], at_sunrise=False, at_sunset=False)), 422)
+    data(m.put(plan, json=schedule(expected_version=2)))  # 改回整点，别挡住 160 的回退用例
 
 
 def test_capture_now_reaches_the_box_once(s):

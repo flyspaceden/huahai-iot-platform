@@ -122,7 +122,7 @@ export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: Pt
     finish()
   }
 
-  const soon = captureSoon(box?.schedule?.capture_minutes)
+  const soon = captureSoon(box?.day_minutes ?? box?.schedule?.capture_minutes)
   const off = !!busy || !!blocked
   const key = (label: string, direction: PtzDirection) => <Button disabled={off} onClick={() => send('STEP', direction)}>{label}</Button>
   return <Dialog open onClose={close} title={`调整：${view.name}（${view.camera_no}号球机）`} size="md"

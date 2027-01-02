@@ -290,6 +290,27 @@ it('时间块右上角的 × 把它从计划里删掉，能再加回来', async 
   expect(m.calls.find(call => call.key.startsWith('PUT '))!.body).toMatchObject({ capture_minutes: [420, 540, 780, 900, 1020], ai_minutes: [900] })
 })
 
+it('日出、日落自动拍：显示今天的时刻，离手动时间太近时说明，可以一个手动时间都不留', async () => {
+  const box = { ...SECTION.boxes[0], schedule: { ...SECTION.boxes[0].schedule, capture_minutes: [435], ai_minutes: [], at_sunrise: false, at_sunset: false }, sun: { sunrise: 440, sunset: 1085 } }
+  const m = mockClient({ 'GET /units/u1/cameras': { ...SECTION, boxes: [box] }, 'PUT /units/u1/camera-boxes/g1/schedule': { ...box.schedule, version: 2 } })
+  const page = render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
+  const auto = within(screen.getByRole('group', { name: '每天自动' }))
+  fireEvent.click(auto.getByRole('button', { name: '日出 07:20' }))
+  fireEvent.click(auto.getByRole('button', { name: '日落 18:05' }))
+  expect(auto.getByText('今天日出和 07:15 离得太近，只拍 07:15')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '删除 07:15' }))
+  expect(auto.queryByText(/离得太近/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
+  await waitFor(() => expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(true))
+  expect(m.calls.find(call => call.key.startsWith('PUT '))!.body).toMatchObject({ capture_minutes: [], at_sunrise: true, at_sunset: true })
+  page.unmount()
+  const nowhere = mockClient({ 'GET /units/u1/cameras': { ...SECTION, boxes: [{ ...box, sun: null }] } })
+  render(<FieldCameras client={nowhere.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
+  expect(screen.getByRole('button', { name: '日出' })).toBeDisabled()
+})
+
 it('马上拍一次：通知盒子，拍完显示结果；盒子程序旧时不能点', async () => {
   const at = '2026-12-11T10:12:00+08:00'
   const section = (state: string) => ({ ...SECTION, boxes: [{ ...SECTION.boxes[0], rounds_today: [{ scheduled_at: at, ai_round: false, expected: 3, received: state === 'COMPLETE' ? 3 : 0, state, missing: [] }] }] })

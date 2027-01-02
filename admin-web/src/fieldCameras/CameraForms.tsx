@@ -162,6 +162,10 @@ function tooClose(times: number[]) {
   return index < 0 ? null : [times[index], times[index + 1] ?? times[0]]
 }
 
+/** 日出或日落离手动时间不到 10 分钟时不另拍，和后端（迁移 161）一样。 */
+const nearby = (sun: number, times: number[]) => times.find(time => Math.abs(time - sun) < MIN_GAP || Math.abs(time - sun) > 24 * 60 - MIN_GAP)
+const SUN = [{ key: 'at_sunrise', label: '日出', time: 'sunrise' }, { key: 'at_sunset', label: '日落', time: 'sunset' }] as const
+
 const HOUR_OPTIONS = [{ value: '', label: '几点' }, ...HOURS.map(time => ({ value: String(time / 60), label: `${time / 60}点` }))]
 const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, minute) => ({ value: String(minute), label: `${String(minute).padStart(2, '0')}分` }))
 function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; onSaved: () => void }) {
@@ -187,13 +191,13 @@ function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; o
   }
   const save = () => submit(() => {
     if (adding.hour) return `${timeOfDay(Number(adding.hour) * 60 + Number(adding.minute))} 还没添加，请先点“添加”。`
-    if (!draft.capture_minutes.length) return '至少选一个拍照时间。'
+    if (!draft.capture_minutes.length && !draft.at_sunrise && !draft.at_sunset) return '至少选一个拍照时间。'
     if (draft.capture_minutes.length > MAX_TIMES) return `一天最多拍 ${MAX_TIMES} 次。`
     const close = tooClose(draft.capture_minutes)
     if (close) return `${timeOfDay(close[0])} 和 ${timeOfDay(close[1])} 离得太近，至少隔 ${MIN_GAP} 分钟。`
     if (!draft.night_start || !draft.night_end) return '请填写夜间时段。'
     const { version, ...plan } = draft
-    return { method: 'PUT', path: `/camera-boxes/${encodeURIComponent(box.gateway_id)}/schedule`, body: { expected_version: version, capture_minutes: plan.capture_minutes, ai_minutes: plan.ai_minutes, night_start: plan.night_start, night_end: plan.night_end } }
+    return { method: 'PUT', path: `/camera-boxes/${encodeURIComponent(box.gateway_id)}/schedule`, body: { expected_version: version, capture_minutes: plan.capture_minutes, ai_minutes: plan.ai_minutes, night_start: plan.night_start, night_end: plan.night_end, at_sunrise: plan.at_sunrise, at_sunset: plan.at_sunset } }
   })
   return <form className="field-cameras-form" aria-label={`${box.name}拍照计划`} onSubmit={event => { event.preventDefault(); void save() }}>
     <h3>{box.name}</h3>
@@ -206,6 +210,11 @@ function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; o
       </div>
       {!canMinutes && <span>盒子程序升级后，可以加 8:15 这样的时间</span>}
     </Times>
+    {box.sun !== undefined && <div className="field-cameras-hours" role="group" aria-label="每天自动"><strong>每天自动</strong>
+      <div>{SUN.map(({ key, label, time }) => <button key={key} type="button" aria-pressed={!!draft[key]} disabled={!draft[key] && (!box.sun || !canMinutes)} onClick={() => setDraft({ ...draft, [key]: !draft[key] })}>{label}{box.sun && ` ${timeOfDay(box.sun[time])}`}</button>)}</div>
+      {!box.sun && <span>这个基地还没填位置，算不出日出日落</span>}
+      {box.sun && SUN.map(({ key, label, time }) => { const near = draft[key] ? nearby(box.sun![time], draft.capture_minutes) : undefined; return near !== undefined && <span key={key}>今天{label}和 {timeName(near)} 离得太近，只拍 {timeName(near)}</span> })}
+    </div>}
     <Times label="交给 AI 的轮次" times={draft.capture_minutes} value={draft.ai_minutes} onChange={ai_minutes => setDraft({ ...draft, ai_minutes })} />
     <div className="field-cameras-night">
       <TextField label="夜间开始" type="time" value={draft.night_start} onChange={event => setDraft({ ...draft, night_start: event.target.value })} />
