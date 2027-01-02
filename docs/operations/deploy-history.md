@@ -117,6 +117,9 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 2027-01-02 | 每天日出、日落自动拍照（PR #91） | `2164f475` / `farm-20270102-sun-times` | 161（加两列、四个函数，改两个函数） | 不变 | `index-CQsZUk08.js` → `index-DyPLnODy.js` | 不变 | 先 `deploy.py rollback web --name sun-times-web --date 20270102 --yes`，再 `rollback backend --name sun-times` 同日期；迁移见 `docs/DEPLOYMENT.md` 第 41 章 |
+| 2027-01-02 | 保险授权、保险公司大屏、人员权限的文字把地块也写上（PR #89） | `3b862a32` / `farm-20270102-access-wording` | — | 不变 | `index-CXzgBBiu.js` → `index-CQsZUk08.js` | 不变 | `deploy.py rollback web --name access-wording-web --date 20270102 --yes`，再 `rollback backend --name access-wording` 同日期（先退后面的） |
+| 2027-01-02 | 塘和地块都包括的地方不再只写塘（PR #86）；盒子设置窄屏排版、升级进度、加拍照时间改成两个下拉框（PR #88）；拍照时间块右上角加“×”（PR #90） | `2f1273ad` / `farm-20270102-pond-field-wording` | — | 不变 | `index-CryOUwWB.js` → `index-CXzgBBiu.js` | 不变 | `deploy.py rollback web --name time-blocks-web --date 20270102 --yes`，再 `rollback backend --name pond-field-wording` 同日期（先退后面的） |
 | 2027-01-02 | 种植基地的遥感只看卫星图和影像日期，不再显示水面内容；“塘总览”改叫“塘/地块总览”（PR #84），只更新网页 | 不变 | — | 不变 | `index-B8JuZQX6.js` → `index-CryOUwWB.js` | 不变 | `deploy.py rollback web --name field-remote-content --date 20270102 --yes`；要再往前退，先退这一次 |
 | 2027-01-02 | 种植基地的遥感弹窗写“地块识别”（PR #81）；单个基地的大屏选中地块时也读取遥感（PR #82），都只更新网页 | 不变 | — | 不变 | `index-K4NDuPAS.js` → `index-D0PDQBy7.js` → `index-B8JuZQX6.js` | 不变 | 先 `deploy.py rollback web --name field-screen-remote --date 20270102 --yes`（只退 #82），再退 #81 用 `--name remote-plot-title` 同日期 |
 | 2027-01-01 | 自己定拍照时间（精确到分钟）、“马上拍一次”；相机列表可以直接删除相机（PR #79）；下发服务换到新目录；登记 2.5.2-ed2 | `17e49f05` / `farm-20270101-camera-times` | 160（加两列、两张表） | 不变 | `index-BvUIk5ok.js` → `index-K4NDuPAS.js` | 不变 | 先 `deploy.py rollback web --name camera-times-web --date 20270101 --yes`，再 `rollback backend --name camera-times` 同日期；下发服务和迁移见 `docs/DEPLOYMENT.md` 第 40 章 |
