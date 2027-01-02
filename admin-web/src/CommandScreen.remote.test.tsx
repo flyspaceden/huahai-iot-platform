@@ -59,3 +59,12 @@ it('目录刷新失败时，打开着的地块弹窗不跳回塘面识别', asyn
   await waitFor(() => expect(screen.queryByRole('option', { name: '荔枝一区' })).not.toBeInTheDocument())
   expect(screen.getByText('地块识别')).toBeVisible()
 })
+
+it('有地块的基地还没选时，紧急预警说的是本基地；选中塘口后只说其他塘', async () => {
+  types = ['POND', 'FIELD']
+  renderScreen()
+  expect(await screen.findByRole('region', { name: '本基地紧急摘要' })).toBeVisible()
+  const select = screen.getByRole('combobox', { name: /塘口或地块/ })
+  fireEvent.change(select, { target: { value: pondIds.a } })
+  expect(await screen.findByRole('region', { name: '其他授权塘紧急摘要' })).toBeVisible()
+})

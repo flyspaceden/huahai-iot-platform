@@ -683,9 +683,9 @@ def photos_for_unit(tx, photo_ids, unit_id, purpose):
         photo_unit = photo.get("unit_id")
         if unit_id is not None and photo_unit is None:
             # 没有归到塘的照片证明不了是这口塘拍的（两端上传凭证照片时都带了塘）
-            fail("PHOTO_INVALID", f"照片没有归到这口塘，不能作为{purpose}", 422)
+            fail("PHOTO_INVALID", f"照片没有归到这个塘或地块，不能作为{purpose}", 422)
         if photo_unit is not None and str(photo_unit) != str(unit_id):
-            fail("PHOTO_INVALID", f"照片属于其他塘，不能作为{purpose}", 422)
+            fail("PHOTO_INVALID", f"照片属于别的塘或地块，不能作为{purpose}", 422)
         if photo.get("operation") == "VOID":
             fail("PHOTO_INVALID", f"照片已作废，不能作为{purpose}", 422)
     return seen

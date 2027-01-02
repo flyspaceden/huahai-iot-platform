@@ -352,7 +352,7 @@ export function ActionForm({ action, client, names, inventoryChoices, liveUnits,
       if(action.registryGroup)await verifyRegistryGroup()
       const body: Record<string, unknown> = submittedBody.current ?? (action.payload ? action.payload(values) : Object.fromEntries(Object.entries(values).filter(([, value]) => value !== '')))
       if(action.registryGroup&&body.station_id!==action.registryGroup.stationId)throw new FarmRequestError('VALIDATION_FAILED','请选择原基地后再新增管理组。',422)
-      if (!submittedBody.current && liveProductionUnits && values.unit_id && !productionUnit) throw new Error('所选塘已不在当前授权范围，请重新选择。')
+      if (!submittedBody.current && liveProductionUnits && values.unit_id && !productionUnit) throw new Error('所选塘或地块已不在当前授权范围，请重新选择。')
       if (!submittedBody.current && photoAssignment && values.unit_id && values.cycle_id && !photoCaptureKnown) throw new Error('请先填写拍摄时间，再选择养殖轮次。')
       if (!submittedBody.current && !photoCyclesReady) throw new Error(currentPhotoCycles?.error || '请完整读取所选塘的养殖轮次后再提交。')
       if (!submittedBody.current && narrowInventory && !inventoryReady) throw new Error(inventoryError || '请完整读取本次库存操作选项。')

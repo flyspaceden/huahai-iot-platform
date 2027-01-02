@@ -626,7 +626,7 @@ def test_handle_validation_and_photos(database, clients):
     loose = post(clients["farmer"], "/photos", command(asset_id=asset, capture_kind="CAMERA"))["photo_id"]
     with pytest.raises(FarmError) as unassigned:  # 没有归到塘的照片不能当这口塘的处理凭证
         svc(database, FARMER, lambda tx: alert_cases.handle(tx, a, handle_body(1, photo_ids=[UUID(loose)])))
-    assert unassigned.value.code == "PHOTO_INVALID" and "没有归到这口塘" in unassigned.value.message
+    assert unassigned.value.code == "PHOTO_INVALID" and "没有归到这个塘或地块" in unassigned.value.message
     image = io.BytesIO()
     Image.new("RGB", (10, 10), "olive").save(image, format="PNG")
     asset = upload(clients["farmer"], image.getvalue())

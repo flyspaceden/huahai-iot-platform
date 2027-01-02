@@ -1073,7 +1073,7 @@ def _reject_deploy_before_retire(tx, old):
         and timeline.instant(row["occurred_at"]) > deployed_at
         for row in _live_gateway_events(tx, gateway_id, {"RETIRE"})
     ):
-        fail("COLLECTION_RETIRED_AFTER", "这个盒子在这次换塘之后已拆回或报废，不能再更正或作废这次换塘", 409)
+        fail("COLLECTION_RETIRED_AFTER", "这个盒子在这次换位置之后已拆回或报废，不能再更正或作废这次换位置", 409)
 
 
 def _reject_before_removal(recorded, sensor_id, when, old=None):
@@ -1721,7 +1721,7 @@ def correct(tx, identifier, body: m.ChangeCorrection):
                 "target_technical_asset_id",
             )
         ):
-            fail("VALIDATION_FAILED", "换塘更正不能包含探头接入字段", 422)
+            fail("VALIDATION_FAILED", "换位置更正不能包含探头接入字段", 422)
         target = tx.resource("unit", body.target_unit_id or payload["target_unit_id"])
         identity.station(tx, target["station_id"], write=True)
         if target["status"] != "ACTIVE":

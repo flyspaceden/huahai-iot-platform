@@ -584,7 +584,7 @@ def assign(
                 state = "UNIT_ONLY"
         else:
             if not reliable_time:
-                fail("VALIDATION_FAILED", "请先补充可靠的拍摄时间，再将照片仅归到塘口", 422)
+                fail("VALIDATION_FAILED", "请先补充可靠的拍摄时间，再将照片仅归到塘口或地块", 422)
             if unresolved_cycle_dates(tx, unit_id):
                 fail("VERSION_CONFLICT", "塘口轮次日期存在矛盾，暂不能确定轮次归属，请先核对轮次", 409)
             if cycles_at(tx, unit_id, when):
@@ -771,7 +771,7 @@ def correct_photo(tx, photo_id, body: m.PhotoCorrection):
         ) and photo["assignment_version"] != body.expected_assignment_version:
             fail("VERSION_CONFLICT", "照片归属已有新版", 409)
         if changes_assignment and not body.clear_assignment and not body.unit_id:
-            fail("VALIDATION_FAILED", "手工归属必须指定塘口", 422)
+            fail("VALIDATION_FAILED", "手工归属必须指定塘口或地块", 422)
         record_id, revision = tx.new_revision(
             "PHOTO",
             old["occurred_at"],

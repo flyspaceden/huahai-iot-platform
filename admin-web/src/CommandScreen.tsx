@@ -45,6 +45,8 @@ export type CommandSnapshot = {layout_only?:boolean; revision_id?: string; obser
 export type CommandData = { demo?: boolean; slug: string; boot: { revision: { revision_id: string; config?: CommandConfig } }; snapshot: CommandSnapshot; metrics: PlatformMetric[]; channels: PlatformChannel[] }
 // 选地块时预警块的称呼（不出现“塘”）
 const FIELD_ALERT_WORDS: ScreenAlertWords = { current: '本地块', other: '基地其他', otherScope: '本基地其他位置', disabled: '本基地预警栏目未启用', forbidden: '当前无权查看本地块预警' }
+// 塘和地块都有、还没选时：紧急预警是整个基地的
+const BASE_ALERT_WORDS: ScreenAlertWords = { current: '当前', other: '本基地', otherScope: '本基地' }
 const clock = (date = new Date()) => new Intl.DateTimeFormat('zh-CN', { timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false }).format(date)
 const text = (value: unknown, fallback = '未提供') => typeof value === 'string' || typeof value === 'number' ? String(value) : fallback
 function Panel({ eyebrow, title, children, extra, className = '' }: { eyebrow?: string; title: string; children: ReactNode; extra?: ReactNode; className?: string }) {
@@ -129,11 +131,14 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
   const explanationId = detail === 'alerts' && alertExplanation?.context === explanationScope ? alertExplanation.id : ''
   useEffect(() => setAlertExplanation(null), [explanationScope])
   const criticalStatus = pond?.critical?.module_status
+  // 选中塘口时后端只给其他塘的紧急预警；没选时塘和地块都算，有地块的基地就说“本基地”
+  const wholeBase = Boolean(pond && !pond.selected && pond.catalog?.items.some(isFieldUnit))
+  const otherPlace = !wholeBase ? { urgent: '其他塘紧急预警', forbidden: '无权查看其他塘预警' } : { urgent: '本基地紧急预警', forbidden: '无权查看本基地预警' }
   const otherAlerts = pond ? {
     items: pond.critical?.items.map(row => ({...row})) ?? [],
     hasMore: pond.critical?.has_more ?? false,
     available: criticalStatus === 'OK' || criticalStatus === 'NO_DATA',
-    message: criticalStatus === 'DISABLED' ? '本基地预警栏目未启用' : criticalStatus === 'FORBIDDEN' ? '无权查看本基地其他预警' : pond.criticalError ? '本基地其他紧急预警读取失败' : !pond.catalog ? pond.message : '正在读取本基地其他紧急预警…',
+    message: criticalStatus === 'DISABLED' ? '本基地预警栏目未启用' : criticalStatus === 'FORBIDDEN' ? otherPlace.forbidden : pond.criticalError ? otherPlace.urgent + '读取失败' : !pond.catalog ? pond.message : `正在读取${otherPlace.urgent}…`,
   } : undefined
   const alertUnavailable = pond?.snapshotError ? '本塘预警暂不可用' : unavailable
   // 选中地块：中间和右侧换成地块画面；严重预警不排除当前单元，这里去掉本地块自己的（已在本地块预警里）
@@ -177,7 +182,7 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
       {/* 方案 D：左半边整列是地图；右半边从上到下是 AI预警与处置 → 传感器最近读数 → AI 水质分析，超高时右栏内部滚动 */}
       {mapPanel}
       <div className="command-side-column">
-        <ScreenAlertOverview snapshot={snapshot} water={water} readError={waterMonitor.error} unavailable={alertUnavailable} otherAlerts={otherAlerts} pondHealth={pond ? pond.snapshot?.alert_page?.health ?? null : undefined} mainHasMore={pond?.snapshot?.alert_page?.has_more} onDetails={() => openDetail('alerts')}/>
+        <ScreenAlertOverview snapshot={snapshot} water={water} readError={waterMonitor.error} unavailable={alertUnavailable} otherAlerts={otherAlerts} pondHealth={pond ? pond.snapshot?.alert_page?.health ?? null : undefined} mainHasMore={pond?.snapshot?.alert_page?.has_more} words={wholeBase ? BASE_ALERT_WORDS : undefined} onDetails={() => openDetail('alerts')}/>
         <ScreenSensorOverview title={layoutOnly?'指标与趋势':undefined} key={screenScope + ':' + (pond?.selected ?? '')} observations={!config || config.modules?.includes('metrics') !== false ? observations : []} metrics={data?.metrics ?? []} channels={data?.channels ?? []} message={pond ? pond.message || (status.metrics==='UNAVAILABLE'?'本塘传感器数据暂不可用':moduleMessage('metrics', '本塘暂无有效读数')) : unavailable || moduleMessage('metrics', '当前基地暂无观测')} onDetails={key => openDetail('telemetry', key)}/>
         {pond && <WaterAnalysisPanel key={'water:' + screenScope + ':' + pond.selected} value={waterAnalysis} onDetails={() => openDetail('water')}/>}
       </div>

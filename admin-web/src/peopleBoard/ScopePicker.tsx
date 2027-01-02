@@ -80,7 +80,7 @@ export default function ScopePicker({ value, onChange, role, stations, units, li
         ? <PickMany key="stations" what="基地" unit="个" groups={[{ id: 'stations', name: '', items: stations }]} picked={value.station_ids} pick={pick('station_ids')} />
         : <p className="people-muted">还没有可选的基地</p>)}
       {value.mode === 'UNITS' && (ponds.length
-        ? <PickMany key="units" what="塘和地块" unit="个" groups={ponds} picked={value.unit_ids} pick={pick('unit_ids')} />
+        ? <PickMany key="units" what="塘/地块" unit="个" groups={ponds} picked={value.unit_ids} pick={pick('unit_ids')} />
         : <p className="people-muted">还没有可选的塘或地块</p>)}
       {error && <p className="board-error" role="alert">{error}</p>}
     </fieldset>
